@@ -103,7 +103,7 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 }
 
 func systemPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-service")
+	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
 	return gm.Pact(t, "qits-maintenance-goservice", nil,
 		contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("getBumpStanding"),

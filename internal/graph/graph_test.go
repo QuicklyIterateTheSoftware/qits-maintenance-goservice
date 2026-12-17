@@ -408,3 +408,97 @@ func TestArchiveBlockersAndRepositoryDependents(t *testing.T) {
 		t.Fatalf("unexpected repository dependents: %+v", repDeps)
 	}
 }
+
+func TestArchiveBlockersTransferredCoordinate(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 19, 0, 0, 0, time.UTC)
+	older := now.Add(-24 * time.Hour)
+	svc := graph.Service{Q: store.New(pool)}
+
+	_, err := pool.Exec(ctx, `
+		INSERT INTO mt_repository (name, catalog_id, archetype, status, last_scan_at, dependency_bumps) VALUES
+			('legacy-service', 'cat-legacy', 'SERVICE', 'OK', $1, true),
+			('replacement-goservice', 'cat-repl', 'SERVICE', 'OK', $1, true),
+			('maven-consumer', 'cat-mcons', 'SERVICE', 'OK', $1, true),
+			('go-consumer', 'cat-gcons', 'SERVICE', 'OK', $1, true)
+	`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Legacy Java repo published earlier versions; Go replacement took over both coordinates later.
+	_, err = pool.Exec(ctx, `
+		INSERT INTO mt_artifact (id, ecosystem, name, version, repository, occurred_at, sbom_status) VALUES
+			($1, 'maven', 'eu.wohlben.qits:widget-golden-masters', '2026.1210.100000', 'legacy-service', $5, 'INGESTED'),
+			($2, 'go', 'qits.wohlben.eu/widget-golden-masters', '2026.1210.100000', 'legacy-service', $5, 'INGESTED'),
+			($3, 'maven', 'eu.wohlben.qits:widget-golden-masters', '2026.1217.184118', 'replacement-goservice', $6, 'INGESTED'),
+			($4, 'go', 'qits.wohlben.eu/widget-golden-masters', '2026.1217.184118', 'replacement-goservice', $6, 'INGESTED')
+	`, ids.New(), ids.New(), ids.New(), ids.New(), older, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mavenPinID := ids.New()
+	goPinID := ids.New()
+	_, err = pool.Exec(ctx, `
+		INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location) VALUES
+			($1, 'maven-consumer', 'pom.xml', 'maven', 'eu.wohlben.qits:widget-golden-masters', '2026.1210.100000', 'INTERNAL', 'dep'),
+			($2, 'go-consumer', 'go.mod', 'go', 'qits.wohlben.eu/widget-golden-masters', 'v0.20261210.100000', 'INTERNAL', 'require')
+	`, mavenPinID, goPinID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// (a) Archiving legacy-service is still blocked while consumers pin versions published by legacy-service.
+	legacyBlockers, err := svc.ArchiveBlockers(ctx, "legacy-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !legacyBlockers.Blocked || len(legacyBlockers.Blockers) != 2 {
+		t.Fatalf("expected legacy-service blocked by 2 consumers on old versions, got %+v", legacyBlockers)
+	}
+	if legacyBlockers.Blockers[0].Repository != "go-consumer" || len(legacyBlockers.Blockers[0].Pins) != 1 || legacyBlockers.Blockers[0].Pins[0] != "qits.wohlben.eu/widget-golden-masters" {
+		t.Errorf("unexpected legacy blocker[0]: %+v", legacyBlockers.Blockers[0])
+	}
+	if legacyBlockers.Blockers[1].Repository != "maven-consumer" || len(legacyBlockers.Blockers[1].Pins) != 1 || legacyBlockers.Blockers[1].Pins[0] != "eu.wohlben.qits:widget-golden-masters" {
+		t.Errorf("unexpected legacy blocker[1]: %+v", legacyBlockers.Blockers[1])
+	}
+
+	// (c) Archiving replacement-goservice (current latest publisher) is blocked for any pin of its coordinates,
+	// even while consumers still pin older versions.
+	replBlockers, err := svc.ArchiveBlockers(ctx, "replacement-goservice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !replBlockers.Blocked || len(replBlockers.Blockers) != 2 {
+		t.Fatalf("expected replacement-goservice blocked by 2 consumers, got %+v", replBlockers)
+	}
+
+	// (b) Once consumers bump to versions published by replacement-goservice, legacy-service is unblocked.
+	_, err = pool.Exec(ctx, `UPDATE mt_pin SET version = '2026.1217.184118' WHERE id = $1`, mavenPinID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `UPDATE mt_pin SET version = 'v0.20261217.184118' WHERE id = $1`, goPinID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	legacyBlockers, err = svc.ArchiveBlockers(ctx, "legacy-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacyBlockers.Blocked || len(legacyBlockers.Blockers) != 0 {
+		t.Fatalf("expected legacy-service unblocked after consumers moved to replacement versions, got %+v", legacyBlockers)
+	}
+
+	// replacement-goservice remains blocked because it is the current owner of both coordinates.
+	replBlockers, err = svc.ArchiveBlockers(ctx, "replacement-goservice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !replBlockers.Blocked || len(replBlockers.Blockers) != 2 {
+		t.Fatalf("expected replacement-goservice still blocked by 2 consumers, got %+v", replBlockers)
+	}
+}

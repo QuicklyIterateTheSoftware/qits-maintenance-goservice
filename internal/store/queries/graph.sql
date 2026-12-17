@@ -684,12 +684,31 @@ target_spellings AS (
     WHERE r.catalog_id IS NOT NULL AND btrim(r.catalog_id) <> ''
       AND UPPER(r2.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 ),
+latest_publisher AS (
+    SELECT DISTINCT ON (LOWER(a.ecosystem), a.name)
+        LOWER(a.ecosystem)::text AS ecosystem,
+        a.name::text AS name,
+        COALESCE(sm.canonical, a.repository)::text AS owner_repo
+    FROM mt_artifact a
+    LEFT JOIN spelling_map sm ON sm.spelling = a.repository
+    WHERE a.repository IS NOT NULL
+      AND btrim(a.repository) <> ''
+      AND LOWER(a.ecosystem) IN ('maven', 'npm', 'docker', 'go')
+    ORDER BY LOWER(a.ecosystem), a.name, a.occurred_at DESC NULLS LAST, a.id DESC
+),
 published_coords AS (
-    SELECT 'gitlink'::text AS ecosystem, canonical_name::text AS name FROM target
+    SELECT 'gitlink'::text AS ecosystem, canonical_name::text AS name, true AS current_owner FROM target
     UNION
-    SELECT DISTINCT LOWER(a.ecosystem)::text AS ecosystem, a.name::text AS name
+    SELECT DISTINCT
+        LOWER(a.ecosystem)::text AS ecosystem,
+        a.name::text AS name,
+        COALESCE(lp.owner_repo = t.canonical_name, false) AS current_owner
     FROM mt_artifact a
     JOIN target_spellings ts ON ts.spelling = a.repository
+    CROSS JOIN target t
+    LEFT JOIN latest_publisher lp
+      ON lp.ecosystem = LOWER(a.ecosystem)
+     AND lp.name = a.name
     WHERE LOWER(a.ecosystem) IN ('maven', 'npm', 'docker', 'go')
 ),
 pact_blockers AS (
@@ -709,6 +728,20 @@ pin_blockers AS (
      AND p.name = pc.name
     LEFT JOIN spelling_map sm ON sm.spelling = p.repository
     WHERE UPPER(p.kind) = 'INTERNAL'
+      AND (
+          pc.current_owner
+          OR EXISTS (
+              SELECT 1
+              FROM mt_artifact a2
+              JOIN target_spellings ts2 ON ts2.spelling = a2.repository
+              WHERE LOWER(a2.ecosystem) = LOWER(p.ecosystem)
+                AND a2.name = p.name
+                AND (
+                    a2.version = p.version
+                    OR (LOWER(p.ecosystem) = 'go' AND mt_go_spelling(a2.version) = mt_go_spelling(p.version))
+                )
+          )
+      )
 ),
 combined AS (
     SELECT repo, true AS is_pact, NULL::text AS pin_name FROM pact_blockers
