@@ -1,0 +1,244 @@
+-- Write, SBOM ingest, SBOM check, scan, eventstream, and dispatcher queries (qits-4039).
+
+-- name: GetArtifact :one
+SELECT * FROM mt_artifact WHERE id = $1;
+
+-- name: UpsertArtifact :one
+INSERT INTO mt_artifact (
+    id, ecosystem, name, version, repository, project_id, section, run_id, occurred_at, sbom_status
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, 'PENDING'
+)
+ON CONFLICT (ecosystem, name, version) DO UPDATE SET
+    repository = COALESCE(mt_artifact.repository, EXCLUDED.repository),
+    project_id = COALESCE(mt_artifact.project_id, EXCLUDED.project_id),
+    section = COALESCE(mt_artifact.section, EXCLUDED.section),
+    run_id = COALESCE(mt_artifact.run_id, EXCLUDED.run_id)
+RETURNING id;
+
+-- name: RequeueArtifact :one
+INSERT INTO mt_artifact (
+    id, ecosystem, name, version, repository, occurred_at, sbom_status, sbom_error, ingested_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, 'PENDING', NULL, NULL
+)
+ON CONFLICT (ecosystem, name, version) DO UPDATE SET
+    sbom_status = 'PENDING',
+    sbom_error = NULL,
+    ingested_at = NULL
+RETURNING id;
+
+-- name: MarkArtifactMissing :exec
+UPDATE mt_artifact
+SET sbom_status = 'MISSING', sbom_error = NULL, ingested_at = NULL
+WHERE id = $1;
+
+-- name: MarkArtifactFailed :exec
+UPDATE mt_artifact
+SET sbom_status = 'FAILED', sbom_error = $2, ingested_at = NULL
+WHERE id = $1;
+
+-- name: MarkArtifactIngested :exec
+UPDATE mt_artifact
+SET sbom_status = 'INGESTED', sbom_error = NULL, ingested_at = $2
+WHERE id = $1;
+
+-- name: SetArtifactProject :exec
+UPDATE mt_artifact
+SET project_id = $2
+WHERE id = $1;
+
+-- name: DeleteArtifactGraph :exec
+DELETE FROM mt_artifact_component WHERE artifact_id = $1;
+
+-- name: DeleteArtifactEdges :exec
+DELETE FROM mt_artifact_edge WHERE artifact_id = $1;
+
+-- name: InsertArtifactComponent :exec
+INSERT INTO mt_artifact_component (
+    id, artifact_id, bom_ref, purl, ecosystem, name, version, direct
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: InsertArtifactEdge :exec
+INSERT INTO mt_artifact_edge (
+    id, artifact_id, parent_component_id, child_component_id
+) VALUES ($1, $2, $3, $4);
+
+-- name: ListPendingArtifacts :many
+SELECT id, ecosystem, name, version
+FROM mt_artifact
+WHERE UPPER(sbom_status) = 'PENDING'
+ORDER BY occurred_at ASC
+LIMIT $1;
+
+-- name: ListSbomCheckCandidates :many
+SELECT *
+FROM mt_artifact
+WHERE LOWER(ecosystem) = ANY(sqlc.arg(types)::text[])
+  AND LOWER(COALESCE(section, 'artifacts')) <> 'contracts'
+  AND UPPER(sbom_status) IN ('MISSING', 'FAILED', 'PENDING')
+ORDER BY occurred_at ASC, ecosystem ASC, name ASC, version ASC;
+
+-- name: ListOpenSbomTickets :many
+SELECT *
+FROM mt_sbom_ticket
+WHERE closed_at IS NULL
+ORDER BY project_id ASC, ecosystem ASC, name ASC;
+
+-- name: GetSbomTicketByCoordinate :one
+SELECT *
+FROM mt_sbom_ticket
+WHERE project_id = $1 AND ecosystem = $2 AND name = $3;
+
+-- name: UpsertSbomTicket :exec
+INSERT INTO mt_sbom_ticket (
+    id, project_id, ecosystem, name, ticket_id, ticket_slug, opened_at, closed_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, NULL)
+ON CONFLICT (project_id, ecosystem, name) DO UPDATE SET
+    id = EXCLUDED.id,
+    ticket_id = EXCLUDED.ticket_id,
+    ticket_slug = EXCLUDED.ticket_slug,
+    opened_at = EXCLUDED.opened_at,
+    closed_at = NULL;
+
+-- name: CloseSbomTicket :exec
+UPDATE mt_sbom_ticket
+SET closed_at = $2
+WHERE id = $1;
+
+-- name: ListSbomTicketVersions :many
+SELECT ticket_row, version, reason, reported_at
+FROM mt_sbom_ticket_version
+WHERE ticket_row = $1
+ORDER BY reported_at ASC, version ASC;
+
+-- name: InsertSbomTicketVersion :exec
+INSERT INTO mt_sbom_ticket_version (ticket_row, version, reason, reported_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (ticket_row, version) DO NOTHING;
+
+-- name: DeleteSbomTicketVersions :exec
+DELETE FROM mt_sbom_ticket_version WHERE ticket_row = $1;
+
+-- name: DeleteMainPinsByRepository :exec
+DELETE FROM mt_main_pin WHERE repository = $1;
+
+-- name: InsertMainPin :exec
+INSERT INTO mt_main_pin (
+    id, repository, sha, ecosystem, name, version, manifest_path, via, kind
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: DeleteGitlinkPinsByRepository :exec
+DELETE FROM mt_gitlink_pin WHERE repository = $1;
+
+-- name: InsertGitlinkPin :exec
+INSERT INTO mt_gitlink_pin (
+    id, repository, gitlink_path, submodule, sha, ecosystem, name, version, manifest_path
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9);
+
+-- name: UpsertGitlinkTree :exec
+INSERT INTO mt_gitlink_tree (id, submodule, sha, pins, read_at)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (submodule, sha) DO UPDATE SET
+    pins = EXCLUDED.pins,
+    read_at = EXCLUDED.read_at;
+
+-- name: DeletePactEdgesByConsumer :exec
+DELETE FROM mt_pact_edge WHERE consumer_repository = $1;
+
+-- name: InsertPactEdge :exec
+INSERT INTO mt_pact_edge (id, consumer_repository, provider_repository)
+VALUES ($1, $2, $3)
+ON CONFLICT (consumer_repository, provider_repository) DO NOTHING;
+
+-- name: UpsertRelease :one
+INSERT INTO mt_release (id, repository, version, sha, occurred_at, on_main)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (repository, version) DO UPDATE SET
+    sha = EXCLUDED.sha,
+    occurred_at = EXCLUDED.occurred_at,
+    on_main = mt_release.on_main OR EXCLUDED.on_main
+RETURNING id;
+
+-- name: MarkReleaseOnMain :exec
+UPDATE mt_release
+SET on_main = TRUE
+WHERE repository = $1 AND version = $2;
+
+-- name: DeleteReleasePins :exec
+DELETE FROM mt_release_pin WHERE release_id = $1;
+
+-- name: InsertReleasePin :exec
+INSERT INTO mt_release_pin (id, release_id, ecosystem, name, version)
+VALUES ($1, $2, $3, $4, $5);
+
+-- name: UpsertFinalizedRelease :exec
+INSERT INTO mt_finalized_release (id, repository, version, finalized_at)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (repository, version) DO NOTHING;
+
+-- name: HasFinalizedRelease :one
+SELECT EXISTS (
+    SELECT 1 FROM mt_finalized_release
+    WHERE repository = $1 AND version = $2
+)::boolean AS exists;
+
+-- name: UpsertPublishedArtifact :exec
+INSERT INTO mt_published_artifact (id, repository, ecosystem, name, version, published_at, adopted_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (repository, ecosystem, name, version) DO UPDATE SET
+    adopted_at = COALESCE(mt_published_artifact.adopted_at, EXCLUDED.adopted_at);
+
+-- name: ListUnadoptedPublishedByRelease :many
+SELECT *
+FROM mt_published_artifact
+WHERE repository = $1 AND version = $2 AND adopted_at IS NULL
+ORDER BY ecosystem ASC, name ASC;
+
+-- name: MarkPublishedArtifactAdopted :exec
+UPDATE mt_published_artifact
+SET adopted_at = $2
+WHERE id = $1;
+
+-- name: SetRepositoryStatus :exec
+UPDATE mt_repository
+SET status = $2, message = $3
+WHERE name = $1;
+
+-- name: SetRepositoryOwedSince :exec
+UPDATE mt_repository
+SET owed_since = $2
+WHERE name = $1;
+
+-- name: SetRepositoryReofferOwedAt :exec
+UPDATE mt_repository
+SET reoffer_owed_at = $2
+WHERE name = $1;
+
+-- name: UpsertReleaseRequestMemo :exec
+INSERT INTO mt_release_request (
+    request_id, repository, opened, purpose, branch, changes, opened_at,
+    upstream_restarts, upstream_restarted_at, withdrawn_at, withdrawn_reason, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+)
+ON CONFLICT (request_id) DO UPDATE SET
+    opened = EXCLUDED.opened,
+    purpose = EXCLUDED.purpose,
+    branch = EXCLUDED.branch,
+    changes = EXCLUDED.changes,
+    opened_at = COALESCE(mt_release_request.opened_at, EXCLUDED.opened_at),
+    upstream_restarts = EXCLUDED.upstream_restarts,
+    upstream_restarted_at = EXCLUDED.upstream_restarted_at,
+    withdrawn_at = EXCLUDED.withdrawn_at,
+    withdrawn_reason = EXCLUDED.withdrawn_reason,
+    updated_at = EXCLUDED.updated_at;
+
+-- name: ListDistinctPinsForLatestRefresh :many
+-- Distinct (ecosystem, name, kind) to refresh against registries (bounded to requested kinds).
+SELECT DISTINCT ecosystem, name, kind
+FROM mt_pin
+WHERE UPPER(kind) = ANY(sqlc.arg(kinds)::text[])
+  AND LOWER(ecosystem) IN ('maven', 'npm', 'docker', 'go')
+  AND (sqlc.arg(repository)::text = '' OR repository = sqlc.arg(repository)::text)
+ORDER BY ecosystem ASC, name ASC;

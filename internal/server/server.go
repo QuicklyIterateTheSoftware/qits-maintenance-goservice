@@ -18,10 +18,14 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-maintenance-goservice/docs"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/upstream"
 )
 
@@ -59,14 +63,18 @@ var (
 
 // Deps are the dependencies injected into the HTTP server.
 type Deps struct {
-	Auth      *auth.Validator
-	Graph     graph.Service
-	Reads     reads.Service
-	Adoption  adoption.Service
-	Inventory inventory.Service
-	Proxy     *upstream.Proxy
-	Probes    *health.Registry
-	Log       *slog.Logger
+	Auth          *auth.Validator
+	Graph         graph.Service
+	Reads         reads.Service
+	Adoption      adoption.Service
+	Inventory     inventory.Service
+	DeployedPacts *deployedpacts.Service
+	Sbom          sbom.Service
+	SbomCheck     *sbomcheck.Service
+	Scan          scan.Service
+	Proxy         *upstream.Proxy
+	Probes        *health.Registry
+	Log           *slog.Logger
 }
 
 // Mux is the subset of *http.ServeMux needed to register routes (compatible with contracts.Mux).
@@ -377,15 +385,123 @@ func Register(mux Mux, d Deps) {
 		writeJSON(w, http.StatusOK, resp)
 	}))
 
-	// Remaining OpenAPI routes — wired for OpenAPI parity and toggle-gated proxy fallback
-	// until each domain package lands in Go.
-	mux.Handle("POST /maintenance/api/artifacts/ingest", fallback(WriteRoles))
+	mux.Handle("POST /maintenance/api/artifacts/ingest", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Ecosystem string `json:"ecosystem"`
+			Name      string `json:"name"`
+			Version   string `json:"version"`
+		}
+		if r.Body == nil || json.NewDecoder(r.Body).Decode(&req) != nil {
+			writeError(w, http.StatusBadRequest, "an ingest names an ecosystem, a name and a version")
+			return
+		}
+		if !sbom.Addressable(req.Ecosystem) {
+			writeError(w, http.StatusBadRequest, "unknown ecosystem '"+req.Ecosystem+"'")
+			return
+		}
+		typ := strings.ToLower(strings.TrimSpace(req.Ecosystem))
+		name := strings.TrimSpace(req.Name)
+		ver := strings.TrimSpace(req.Version)
+		if name == "" || ver == "" {
+			writeError(w, http.StatusBadRequest, "an ingest names both a name and a version")
+			return
+		}
+		name = d.Sbom.ArtifactName(typ, name)
+		id, err := d.Sbom.Requeue(r.Context(), typ, name, ver, nil)
+		if err != nil {
+			logError(d.Log, "ingest artifact sbom failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to queue sbom ingest")
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+	}))
+
+	mux.Handle("GET /maintenance/api/deployed-pacts", gate(ReadWithCIRoles, func(w http.ResponseWriter, r *http.Request) {
+		provider := r.URL.Query().Get("provider")
+		resp, err := d.DeployedPacts.Of(r.Context(), provider)
+		if err != nil {
+			writeDeployedPactsError(w, d.Log, "list deployed pacts failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/deployed-pacts/interactions", gate(ReadWithCIRoles, func(w http.ResponseWriter, r *http.Request) {
+		provider := r.URL.Query().Get("provider")
+		resp, err := d.DeployedPacts.Interactions(r.Context(), provider)
+		if err != nil {
+			writeDeployedPactsError(w, d.Log, "list deployed pact interactions failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/userflows/traces", gate(ReadWithCIRoles, func(w http.ResponseWriter, r *http.Request) {
+		consumer := r.URL.Query().Get("consumer")
+		interaction := r.URL.Query().Get("interaction")
+		resp, err := d.DeployedPacts.Traces(r.Context(), consumer, interaction)
+		if err != nil {
+			writeDeployedPactsError(w, d.Log, "list userflow traces failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("POST /maintenance/api/sbom-check/runs", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {
+		report, err := d.SbomCheck.Run(r.Context())
+		if err != nil {
+			if errors.Is(err, sbomcheck.ErrFailed) {
+				writeError(w, http.StatusBadGateway, err.Error())
+				return
+			}
+			logError(d.Log, "run sbom check failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to run sbom check")
+			return
+		}
+		writeJSON(w, http.StatusOK, report)
+	}))
+
+	mux.Handle("POST /maintenance/api/scans", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Scope      string `json:"scope"`
+			Repository string `json:"repository"`
+		}
+		if r.Body != nil {
+			_ = json.NewDecoder(r.Body).Decode(&req)
+		}
+		scope := strings.ToUpper(strings.TrimSpace(req.Scope))
+		if scope == "" {
+			scope = "ALL"
+		}
+		if scope != "INTERNAL" && scope != "EXTERNAL" && scope != "ALL" {
+			writeError(w, http.StatusBadRequest, "scope must be INTERNAL, EXTERNAL or ALL, not '"+req.Scope+"'")
+			return
+		}
+		id, err := d.Scan.Request(r.Context(), scope, strings.TrimSpace(req.Repository), "MANUAL")
+		if err != nil {
+			logError(d.Log, "request scan failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to queue scan")
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+	}))
+
+	// Remaining route (getBumpStanding) — Step 4.
 	mux.Handle("GET /maintenance/api/bumps/standing", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/deployed-pacts", fallback(ReadWithCIRoles))
-	mux.Handle("GET /maintenance/api/deployed-pacts/interactions", fallback(ReadWithCIRoles))
-	mux.Handle("POST /maintenance/api/sbom-check/runs", fallback(WriteRoles))
-	mux.Handle("POST /maintenance/api/scans", fallback(WriteRoles))
-	mux.Handle("GET /maintenance/api/userflows/traces", fallback(ReadWithCIRoles))
+}
+
+func writeDeployedPactsError(w http.ResponseWriter, log *slog.Logger, msg string, err error) {
+	switch {
+	case errors.Is(err, deployedpacts.ErrBadRequest):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, deployedpacts.ErrPactJarUnreadable):
+		writeError(w, http.StatusBadGateway, err.Error())
+	case errors.Is(err, deployedpacts.ErrDeploymentsDown):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		logError(log, msg, err)
+		writeError(w, http.StatusInternalServerError, msg)
+	}
 }
 
 func parseLimit(raw string, def int) int {

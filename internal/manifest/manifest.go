@@ -1,0 +1,601 @@
+// Package manifest parses dependency manifests (pom.xml, package.json,
+// package-lock.json, Dockerfile, go.mod, .gitmodules) and repository config
+// files (.config/qits/release.yml, .config/qits/maintenance.yml).
+package manifest
+
+import (
+	"encoding/json"
+	"encoding/xml"
+	"regexp"
+	"sort"
+	"strings"
+
+	"gopkg.in/yaml.v3"
+
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
+)
+
+// OwnershipRules classifies a coordinate as INTERNAL vs EXTERNAL.
+type OwnershipRules struct {
+	MavenGroups   []string
+	NPMScopes     []string
+	ImagePrefixes []string
+	GoPrefixes    []string
+}
+
+// Classify returns INTERNAL or EXTERNAL for a resolved coordinate.
+func (o OwnershipRules) Classify(eco, name string) string {
+	switch strings.ToLower(eco) {
+	case version.EcosystemGitlink:
+		return pending.KindInternal
+	case version.EcosystemMaven:
+		group := name
+		if i := strings.IndexByte(name, ':'); i >= 0 {
+			group = name[:i]
+		}
+		for _, g := range o.MavenGroups {
+			if group == g || strings.HasPrefix(group, g+".") {
+				return pending.KindInternal
+			}
+		}
+		return pending.KindExternal
+	case version.EcosystemNPM:
+		for _, scope := range o.NPMScopes {
+			if strings.HasPrefix(name, scope+"/") {
+				return pending.KindInternal
+			}
+		}
+		return pending.KindExternal
+	case version.EcosystemDocker:
+		for _, pref := range o.ImagePrefixes {
+			if strings.HasPrefix(name, pref) {
+				return pending.KindInternal
+			}
+		}
+		return pending.KindExternal
+	case version.EcosystemGo:
+		for _, pref := range o.GoPrefixes {
+			if name == pref || strings.HasPrefix(name, pref+"/") {
+				return pending.KindInternal
+			}
+		}
+		return pending.KindExternal
+	default:
+		return pending.KindUnresolved
+	}
+}
+
+// ParsedPin is a dependency pin extracted from a manifest file.
+type ParsedPin struct {
+	ManifestPath string
+	Ecosystem    string
+	Name         string
+	Version      string
+	Range        *string
+	Kind         string
+	Location     string
+}
+
+// ReleasePacts is the parsed contracts.pacts section of .config/qits/release.yml.
+type ReleasePacts struct {
+	Providers []string
+	Problem   string
+}
+
+// ParseReleasePacts extracts sorted provider repository names from contracts.pacts.
+func ParseReleasePacts(raw string) ReleasePacts {
+	if strings.TrimSpace(raw) == "" {
+		return ReleasePacts{}
+	}
+	var root any
+	if err := yaml.Unmarshal([]byte(raw), &root); err != nil {
+		return ReleasePacts{Problem: ".config/qits/release.yml is not valid yaml: " + strings.ReplaceAll(err.Error(), "\n", " ")}
+	}
+	if root == nil {
+		return ReleasePacts{}
+	}
+	rootMap, ok := root.(map[string]any)
+	if !ok {
+		return ReleasePacts{Problem: ".config/qits/release.yml is not a mapping"}
+	}
+	rawContracts, exists := rootMap["contracts"]
+	if !exists || rawContracts == nil {
+		return ReleasePacts{}
+	}
+	contractsMap, ok := rawContracts.(map[string]any)
+	if !ok {
+		return ReleasePacts{Problem: "`contracts` in .config/qits/release.yml is not a mapping"}
+	}
+	rawPacts, exists := contractsMap["pacts"]
+	if !exists || rawPacts == nil {
+		return ReleasePacts{}
+	}
+	pactsMap, ok := rawPacts.(map[string]any)
+	if !ok {
+		return ReleasePacts{Problem: "`contracts.pacts` in .config/qits/release.yml is not a mapping"}
+	}
+	seen := make(map[string]bool)
+	var providers []string
+	for k := range pactsMap {
+		name := strings.TrimSpace(k)
+		if name != "" && !seen[name] {
+			seen[name] = true
+			providers = append(providers, name)
+		}
+	}
+	sort.Strings(providers)
+	return ReleasePacts{Providers: providers}
+}
+
+// MaintenanceGroup is a custom group declared in .config/qits/maintenance.yml.
+type MaintenanceGroup struct {
+	Name     string
+	Patterns []string
+}
+
+// MaintenanceFile is the parsed .config/qits/maintenance.yml.
+type MaintenanceFile struct {
+	Groups          []MaintenanceGroup
+	Holds           []string
+	DependencyBumps *bool
+	BumpsReason     string
+}
+
+// ParseMaintenanceConfig parses .config/qits/maintenance.yml.
+func ParseMaintenanceConfig(raw string) (MaintenanceFile, error) {
+	if strings.TrimSpace(raw) == "" {
+		return MaintenanceFile{}, nil
+	}
+	var doc struct {
+		Groups []struct {
+			Name string   `yaml:"name"`
+			Deps []string `yaml:"deps"`
+		} `yaml:"groups"`
+		Hold                  []string `yaml:"hold"`
+		DependencyBumps       *bool    `yaml:"dependency-bumps"`
+		DependencyBumpsReason string   `yaml:"dependency-bumps-reason"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
+		return MaintenanceFile{}, err
+	}
+	var out MaintenanceFile
+	for _, g := range doc.Groups {
+		name := strings.TrimSpace(g.Name)
+		if name == "" {
+			continue
+		}
+		var pats []string
+		for _, p := range g.Deps {
+			if t := strings.TrimSpace(p); t != "" {
+				pats = append(pats, t)
+			}
+		}
+		out.Groups = append(out.Groups, MaintenanceGroup{Name: name, Patterns: pats})
+	}
+	for _, h := range doc.Hold {
+		if t := strings.TrimSpace(h); t != "" {
+			out.Holds = append(out.Holds, t)
+		}
+	}
+	out.DependencyBumps = doc.DependencyBumps
+	out.BumpsReason = strings.TrimSpace(doc.DependencyBumpsReason)
+	return out, nil
+}
+
+// --- pom.xml parser ----------------------------------------------------------
+
+type pomProject struct {
+	Parent *struct {
+		GroupID    string `xml:"groupId"`
+		ArtifactID string `xml:"artifactId"`
+		Version    string `xml:"version"`
+	} `xml:"parent"`
+	Properties struct {
+		Inner []pomProperty `xml:",any"`
+	} `xml:"properties"`
+	DepMgmt struct {
+		Deps []pomDep `xml:"dependencies>dependency"`
+	} `xml:"dependencyManagement"`
+	Deps []pomDep `xml:"dependencies>dependency"`
+}
+
+type pomProperty struct {
+	XMLName xml.Name
+	Value   string `xml:",chardata"`
+}
+
+type pomDep struct {
+	GroupID    string `xml:"groupId"`
+	ArtifactID string `xml:"artifactId"`
+	Version    string `xml:"version"`
+}
+
+var reMavenPropRef = regexp.MustCompile(`^\$\{([^}]+)\}$`)
+
+// ParsePom extracts Maven dependency pins from a pom.xml file.
+func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps map[string]string) ([]ParsedPin, map[string]string) {
+	var proj pomProject
+	if err := xml.Unmarshal([]byte(content), &proj); err != nil {
+		return nil, parentProps
+	}
+	props := make(map[string]string, len(parentProps)+len(proj.Properties.Inner))
+	for k, v := range parentProps {
+		props[k] = v
+	}
+	for _, p := range proj.Properties.Inner {
+		name := strings.TrimSpace(p.XMLName.Local)
+		val := strings.TrimSpace(p.Value)
+		if name != "" && val != "" {
+			props[name] = val
+		}
+	}
+
+	var pins []ParsedPin
+	seen := make(map[string]bool)
+	addDep := func(groupID, artifactID, rawVer, defaultLoc string) {
+		g := resolveProp(strings.TrimSpace(groupID), props)
+		a := resolveProp(strings.TrimSpace(artifactID), props)
+		v := strings.TrimSpace(rawVer)
+		if g == "" || a == "" || v == "" {
+			return
+		}
+		coord := g + ":" + a
+		loc := defaultLoc
+		kind := ""
+		resolved := v
+		if m := reMavenPropRef.FindStringSubmatch(v); m != nil {
+			propName := m[1]
+			if propName == "project.version" || propName == "revision" {
+				kind = pending.KindReactor
+				resolved = v
+			} else if pv, ok := props[propName]; ok && !strings.Contains(pv, "${") {
+				resolved = pv
+				loc = pending.LocationPrefixProperty + propName
+				kind = rules.Classify(version.EcosystemMaven, coord)
+			} else {
+				kind = pending.KindUnresolved
+				resolved = v
+			}
+		} else if strings.Contains(v, "${") {
+			kind = pending.KindUnresolved
+		} else {
+			kind = rules.Classify(version.EcosystemMaven, coord)
+		}
+		key := coord + "\x00" + loc
+		if seen[key] {
+			return
+		}
+		seen[key] = true
+		pins = append(pins, ParsedPin{
+			ManifestPath: manifestPath,
+			Ecosystem:    version.EcosystemMaven,
+			Name:         coord,
+			Version:      resolved,
+			Kind:         kind,
+			Location:     loc,
+		})
+	}
+
+	if proj.Parent != nil {
+		addDep(proj.Parent.GroupID, proj.Parent.ArtifactID, proj.Parent.Version, "parent")
+	}
+	for _, d := range proj.DepMgmt.Deps {
+		addDep(d.GroupID, d.ArtifactID, d.Version, "dependencyManagement:"+strings.TrimSpace(d.GroupID)+":"+strings.TrimSpace(d.ArtifactID))
+	}
+	for _, d := range proj.Deps {
+		addDep(d.GroupID, d.ArtifactID, d.Version, "dependency:"+strings.TrimSpace(d.GroupID)+":"+strings.TrimSpace(d.ArtifactID))
+	}
+	return pins, props
+}
+
+func resolveProp(s string, props map[string]string) string {
+	if m := reMavenPropRef.FindStringSubmatch(s); m != nil {
+		if pv, ok := props[m[1]]; ok {
+			return pv
+		}
+	}
+	return s
+}
+
+// --- package.json + package-lock.json parser ---------------------------------
+
+// ParsePackageJSON extracts npm pins from package.json, resolving ranges via package-lock.json when provided.
+func ParsePackageJSON(manifestPath, pkgContent, lockContent string, rules OwnershipRules) []ParsedPin {
+	var pkg struct {
+		Dependencies    map[string]string `json:"dependencies"`
+		DevDependencies map[string]string `json:"devDependencies"`
+	}
+	if err := json.Unmarshal([]byte(pkgContent), &pkg); err != nil {
+		return nil
+	}
+	locked := parsePackageLockVersions(lockContent)
+	var pins []ParsedPin
+	addSection := func(section string, deps map[string]string) {
+		names := make([]string, 0, len(deps))
+		for n := range deps {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			rawSpec := strings.TrimSpace(deps[name])
+			if rawSpec == "" {
+				continue
+			}
+			ver := cleanNPMSpec(rawSpec)
+			var rangePtr *string
+			if rawSpec != ver {
+				r := rawSpec
+				rangePtr = &r
+			}
+			if lv, ok := locked[name]; ok && lv != "" {
+				ver = lv
+			}
+			kind := rules.Classify(version.EcosystemNPM, name)
+			if !version.Readable(version.EcosystemNPM, ver) {
+				kind = pending.KindUnresolved
+			}
+			pins = append(pins, ParsedPin{
+				ManifestPath: manifestPath,
+				Ecosystem:    version.EcosystemNPM,
+				Name:         name,
+				Version:      ver,
+				Range:        rangePtr,
+				Kind:         kind,
+				Location:     section + ":" + name,
+			})
+		}
+	}
+	addSection("dependencies", pkg.Dependencies)
+	addSection("devDependencies", pkg.DevDependencies)
+	return pins
+}
+
+func parsePackageLockVersions(lockContent string) map[string]string {
+	if strings.TrimSpace(lockContent) == "" {
+		return nil
+	}
+	var lock struct {
+		Packages map[string]struct {
+			Version string `json:"version"`
+		} `json:"packages"`
+		Dependencies map[string]struct {
+			Version string `json:"version"`
+		} `json:"dependencies"`
+	}
+	if err := json.Unmarshal([]byte(lockContent), &lock); err != nil {
+		return nil
+	}
+	out := make(map[string]string)
+	for path, info := range lock.Packages {
+		if info.Version == "" || !strings.HasPrefix(path, "node_modules/") {
+			continue
+		}
+		name := strings.TrimPrefix(path, "node_modules/")
+		if strings.Contains(name, "node_modules/") {
+			continue
+		}
+		out[name] = info.Version
+	}
+	for name, info := range lock.Dependencies {
+		if info.Version != "" && out[name] == "" {
+			out[name] = info.Version
+		}
+	}
+	return out
+}
+
+func cleanNPMSpec(spec string) string {
+	return strings.TrimLeft(strings.TrimSpace(spec), "^~=")
+}
+
+// --- Dockerfile parser -------------------------------------------------------
+
+var reDockerArg = regexp.MustCompile(`(?i)^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$`)
+var reDockerFrom = regexp.MustCompile(`(?i)^\s*FROM\s+(?:--[^\s]+\s+)*([^\s]+)(?:\s+AS\s+([^\s]+))?`)
+var reDockerVar = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+
+// ParseDockerfile extracts container image FROM pins from a Dockerfile.
+func ParseDockerfile(manifestPath, content string, rules OwnershipRules) []ParsedPin {
+	args := make(map[string]string)
+	stages := make(map[string]bool)
+	var pins []ParsedPin
+	lines := strings.Split(content, "\n")
+	for idx, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if m := reDockerArg.FindStringSubmatch(trimmed); m != nil {
+			args[m[1]] = strings.Trim(strings.TrimSpace(m[2]), `"'`)
+			continue
+		}
+		if m := reDockerFrom.FindStringSubmatch(trimmed); m != nil {
+			rawRef := m[1]
+			if alias := strings.TrimSpace(m[2]); alias != "" {
+				stages[strings.ToLower(alias)] = true
+			}
+			ref := reDockerVar.ReplaceAllStringFunc(rawRef, func(tok string) string {
+				sub := reDockerVar.FindStringSubmatch(tok)
+				if v, ok := args[sub[1]]; ok && v != "" {
+					return v
+				}
+				return tok
+			})
+			if strings.EqualFold(ref, "scratch") || stages[strings.ToLower(ref)] {
+				continue
+			}
+			// Drop digest if present.
+			if at := strings.IndexByte(ref, '@'); at >= 0 {
+				continue
+			}
+			// Strip leading registry host (contains dot or colon before first slash).
+			name, tag, ok := splitDockerImage(ref)
+			if !ok {
+				continue
+			}
+			kind := rules.Classify(version.EcosystemDocker, name)
+			if strings.Contains(tag, "$") || !version.Readable(version.EcosystemDocker, tag) {
+				kind = pending.KindUnresolved
+			}
+			pins = append(pins, ParsedPin{
+				ManifestPath: manifestPath,
+				Ecosystem:    version.EcosystemDocker,
+				Name:         name,
+				Version:      tag,
+				Kind:         kind,
+				Location:     "FROM:" + string(rune('0'+(idx+1)%10)),
+			})
+		}
+	}
+	// Fix line-number location cleanly.
+	for i := range pins {
+		pins[i].Location = "FROM:" + pins[i].Name
+	}
+	return pins
+}
+
+func splitDockerImage(ref string) (string, string, bool) {
+	colon := strings.LastIndexByte(ref, ':')
+	lastSlash := strings.LastIndexByte(ref, '/')
+	if colon <= lastSlash || colon <= 0 {
+		return "", "", false
+	}
+	name := ref[:colon]
+	tag := ref[colon+1:]
+	if firstSlash := strings.IndexByte(name, '/'); firstSlash > 0 {
+		host := name[:firstSlash]
+		if strings.ContainsAny(host, ".:") || strings.Contains(host, "$") {
+			name = name[firstSlash+1:]
+		}
+	}
+	if name == "" || tag == "" {
+		return "", "", false
+	}
+	return name, tag, true
+}
+
+// --- go.mod parser -----------------------------------------------------------
+
+// ParseGoMod extracts direct require pins from go.mod.
+func ParseGoMod(manifestPath, content string, rules OwnershipRules) []ParsedPin {
+	var pins []ParsedPin
+	inBlock := false
+	for _, rawLine := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "//") {
+			continue
+		}
+		indirect := strings.Contains(line, "// indirect")
+		if idx := strings.Index(line, "//"); idx >= 0 {
+			line = strings.TrimSpace(line[:idx])
+		}
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "require (") || line == "require(" {
+			inBlock = true
+			continue
+		}
+		if inBlock {
+			if line == ")" {
+				inBlock = false
+				continue
+			}
+			if indirect {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 2 {
+				modPath, ver := fields[0], fields[1]
+				pins = append(pins, ParsedPin{
+					ManifestPath: manifestPath,
+					Ecosystem:    version.EcosystemGo,
+					Name:         modPath,
+					Version:      ver,
+					Kind:         rules.Classify(version.EcosystemGo, modPath),
+					Location:     "require:" + modPath,
+				})
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "require ") && !indirect {
+			fields := strings.Fields(strings.TrimPrefix(line, "require "))
+			if len(fields) >= 2 {
+				modPath, ver := fields[0], fields[1]
+				pins = append(pins, ParsedPin{
+					ManifestPath: manifestPath,
+					Ecosystem:    version.EcosystemGo,
+					Name:         modPath,
+					Version:      ver,
+					Kind:         rules.Classify(version.EcosystemGo, modPath),
+					Location:     "require:" + modPath,
+				})
+			}
+		}
+	}
+	return pins
+}
+
+// --- .gitmodules parser ------------------------------------------------------
+
+// GitmoduleEntry describes one submodule entry from .gitmodules.
+type GitmoduleEntry struct {
+	Name string
+	Path string
+	URL  string
+}
+
+var reSubmoduleHeader = regexp.MustCompile(`^\[\s*submodule\s+"([^"]+)"\s*\]$`)
+
+// ParseGitmodules parses .gitmodules entries.
+func ParseGitmodules(content string) []GitmoduleEntry {
+	var out []GitmoduleEntry
+	var cur *GitmoduleEntry
+	flush := func() {
+		if cur != nil && cur.Path != "" {
+			if cur.Name == "" {
+				cur.Name = repoFromURL(cur.URL)
+			}
+			out = append(out, *cur)
+		}
+	}
+	for _, raw := range strings.Split(content, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
+			continue
+		}
+		if m := reSubmoduleHeader.FindStringSubmatch(line); m != nil {
+			flush()
+			cur = &GitmoduleEntry{Name: strings.TrimSpace(m[1])}
+			continue
+		}
+		if cur == nil {
+			continue
+		}
+		if eq := strings.IndexByte(line, '='); eq > 0 {
+			k := strings.ToLower(strings.TrimSpace(line[:eq]))
+			v := strings.TrimSpace(line[eq+1:])
+			switch k {
+			case "path":
+				cur.Path = v
+			case "url":
+				cur.URL = v
+				if derived := repoFromURL(v); derived != "" {
+					cur.Name = derived
+				}
+			}
+		}
+	}
+	flush()
+	return out
+}
+
+func repoFromURL(u string) string {
+	u = strings.TrimSpace(u)
+	u = strings.TrimSuffix(u, ".git")
+	if i := strings.LastIndexByte(u, '/'); i >= 0 {
+		u = u[i+1:]
+	}
+	return strings.TrimSpace(u)
+}

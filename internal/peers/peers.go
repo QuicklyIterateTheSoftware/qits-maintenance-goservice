@@ -1,0 +1,563 @@
+// Package peers implements authenticated HTTP clients to all platform peer
+// services (deployments, githost, projects, release, system, artifacts/sboms,
+// and hosted/mirrored registries) using qits-integrations-golib/httpx.
+package peers
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/xml"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
+)
+
+const maxBodyBytes = 32 << 20 // 32 MiB cap for jars / SBOMs
+
+// Client wraps one shared httpx.Client and the configured peer origins.
+type Client struct {
+	HTTP *http.Client
+	Cfg  config.Config
+}
+
+// New constructs a Client using tokens for service-to-service auth.
+func New(cfg config.Config, tokens *auth.ClientCredentials) *Client {
+	hc := httpx.NewClient(tokens)
+	if cfg.CallTimeout > 0 {
+		hc.Timeout = cfg.CallTimeout
+	} else {
+		hc.Timeout = 60 * time.Second
+	}
+	return &Client{HTTP: hc, Cfg: cfg}
+}
+
+func (c *Client) get(ctx context.Context, rawURL string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, nil, err
+	}
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	return resp.StatusCode, body, err
+}
+
+func (c *Client) postJSON(ctx context.Context, rawURL string, payload any) (int, []byte, error) {
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(b))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	return resp.StatusCode, body, err
+}
+
+// --- inventory.DeployedReader ------------------------------------------------
+
+// ByApplication reads GET /deployments/api/pins from qits-deployments.
+func (c *Client) ByApplication(ctx context.Context) (map[string][]string, error) {
+	if c.Cfg.DeploymentsURL == "" {
+		return nil, errors.New("qits-deployments URL is not configured")
+	}
+	status, body, err := c.get(ctx, c.Cfg.DeploymentsURL+"/deployments/api/pins")
+	if err != nil {
+		return nil, fmt.Errorf("qits-deployments unreachable: %w", err)
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("qits-deployments answered %d", status)
+	}
+	var doc struct {
+		Pins []struct {
+			ApplicationName string   `json:"applicationName"`
+			Shas            []string `json:"shas"`
+		} `json:"pins"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Pins == nil {
+		return nil, errors.New("qits-deployments answer carries no 'pins' array")
+	}
+	out := make(map[string][]string, len(doc.Pins))
+	for _, p := range doc.Pins {
+		if p.Shas == nil {
+			return nil, errors.New("a pin carries no 'shas' array")
+		}
+		app := strings.TrimSpace(p.ApplicationName)
+		for _, s := range p.Shas {
+			if v := strings.TrimSpace(s); v != "" {
+				out[app] = append(out[app], v)
+			}
+		}
+	}
+	return out, nil
+}
+
+// --- deployedpacts.JarFetcher ------------------------------------------------
+
+// DownloadJar downloads a Maven jar from the hosted Maven registry.
+func (c *Client) DownloadJar(ctx context.Context, groupID, artifactID, ver string) deployedpacts.JarDownload {
+	jarPath := "/" + strings.ReplaceAll(groupID, ".", "/") + "/" + artifactID + "/" + ver + "/" + artifactID + "-" + ver + ".jar"
+	u := c.Cfg.MavenRegistryURL + jarPath
+	if c.Cfg.MavenRegistryURL == "" {
+		return deployedpacts.JarDownload{URL: u, Failure: "maven registry URL is not configured"}
+	}
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return deployedpacts.JarDownload{URL: u, Failure: err.Error()}
+	}
+	if status == http.StatusNotFound {
+		return deployedpacts.JarDownload{URL: u, NotFound: true}
+	}
+	if status < 200 || status >= 300 {
+		return deployedpacts.JarDownload{URL: u, Failure: fmt.Sprintf("HTTP %d", status)}
+	}
+	return deployedpacts.JarDownload{OK: true, Body: body, URL: u}
+}
+
+// --- deployedpacts.ReleaseBlobReader & scan.RepoReader -----------------------
+
+// ReadBlob fetches one file from githost at ref.
+func (c *Client) ReadBlob(ctx context.Context, project, repo, ref, filePath string) deployedpacts.BlobLookup {
+	content, ok, err := c.readGithostBlob(ctx, project, repo, ref, filePath)
+	if err != nil {
+		return deployedpacts.BlobLookup{Error: err.Error()}
+	}
+	if !ok {
+		return deployedpacts.BlobLookup{Absent: true}
+	}
+	return deployedpacts.BlobLookup{Found: true, Content: content}
+}
+
+func (c *Client) readGithostBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error) {
+	if c.Cfg.GithostURL == "" {
+		return "", false, errors.New("githost URL is not configured")
+	}
+	q := url.Values{}
+	q.Set("ref", ref)
+	q.Set("path", filePath)
+	u := fmt.Sprintf("%s/githost/api/repositories/%s/%s/blob?%s",
+		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo), q.Encode())
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return "", false, err
+	}
+	if status == http.StatusNotFound {
+		return "", false, nil
+	}
+	if status < 200 || status >= 300 {
+		return "", false, fmt.Errorf("githost answered %d", status)
+	}
+	var doc struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return string(body), true, nil
+	}
+	if strings.EqualFold(doc.Encoding, "base64") {
+		raw, err := base64.StdEncoding.DecodeString(doc.Content)
+		if err != nil {
+			return "", false, err
+		}
+		return string(raw), true, nil
+	}
+	return doc.Content, true, nil
+}
+
+// HeadSha reads the head commit SHA of branch from githost.
+func (c *Client) HeadSha(ctx context.Context, project, repo, branch string) (string, error) {
+	u := fmt.Sprintf("%s/githost/api/repositories/%s/%s/refs",
+		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo))
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Errorf("githost refs answered %d", status)
+	}
+	var doc struct {
+		Refs []struct {
+			Name string `json:"name"`
+			Sha  string `json:"sha"`
+		} `json:"refs"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", err
+	}
+	want := "refs/heads/" + branch
+	for _, r := range doc.Refs {
+		if r.Name == want || r.Name == branch {
+			return r.Sha, nil
+		}
+	}
+	return "", fmt.Errorf("branch %s not found in %s", branch, repo)
+}
+
+// ListTree reads the recursive tree listing for ref from githost.
+func (c *Client) ListTree(ctx context.Context, project, repo, ref string) ([]scan.TreeEntry, error) {
+	q := url.Values{}
+	q.Set("ref", ref)
+	q.Set("recursive", "true")
+	u := fmt.Sprintf("%s/githost/api/repositories/%s/%s/tree?%s",
+		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo), q.Encode())
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("githost tree answered %d", status)
+	}
+	var doc struct {
+		Entries []struct {
+			Path string `json:"path"`
+			Type string `json:"type"`
+			Sha  string `json:"sha"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return nil, err
+	}
+	out := make([]scan.TreeEntry, 0, len(doc.Entries))
+	for _, e := range doc.Entries {
+		out = append(out, scan.TreeEntry{Path: e.Path, Type: e.Type, Sha: e.Sha})
+	}
+	return out, nil
+}
+
+// ReadBlobString implements scan.RepoReader.ReadBlob.
+type ScanRepoAdapter struct{ C *Client }
+
+func (a ScanRepoAdapter) HeadSha(ctx context.Context, project, repo, branch string) (string, error) {
+	return a.C.HeadSha(ctx, project, repo, branch)
+}
+func (a ScanRepoAdapter) ListTree(ctx context.Context, project, repo, ref string) ([]scan.TreeEntry, error) {
+	return a.C.ListTree(ctx, project, repo, ref)
+}
+func (a ScanRepoAdapter) ReadBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error) {
+	return a.C.readGithostBlob(ctx, project, repo, ref, filePath)
+}
+
+// --- scan.CatalogReader ------------------------------------------------------
+
+// ListRepositories reads the repository catalog from qits-githost.
+func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, error) {
+	if c.Cfg.GithostURL == "" {
+		return nil, errors.New("githost URL is not configured")
+	}
+	status, body, err := c.get(ctx, c.Cfg.GithostURL+"/githost/api/repositories")
+	if err != nil {
+		return nil, err
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("githost catalog answered %d", status)
+	}
+	var list []struct {
+		ID         string `json:"id"`
+		Name       string `json:"name"`
+		Project    string `json:"project"`
+		Archetype  string `json:"archetype"`
+		MainBranch string `json:"mainBranch"`
+		Archived   bool   `json:"archived"`
+	}
+	if err := json.Unmarshal(body, &list); err != nil {
+		// Also support wrapped {"repositories": [...]} shape.
+		var wrapped struct {
+			Repositories []struct {
+				ID         string `json:"id"`
+				Name       string `json:"name"`
+				Project    string `json:"project"`
+				Archetype  string `json:"archetype"`
+				MainBranch string `json:"mainBranch"`
+				Archived   bool   `json:"archived"`
+			} `json:"repositories"`
+		}
+		if err2 := json.Unmarshal(body, &wrapped); err2 != nil {
+			return nil, err
+		}
+		list = wrapped.Repositories
+	}
+	out := make([]scan.CatalogEntry, 0, len(list))
+	for _, r := range list {
+		out = append(out, scan.CatalogEntry{
+			Name:       r.Name,
+			Project:    r.Project,
+			CatalogID:  r.ID,
+			Archetype:  r.Archetype,
+			MainBranch: r.MainBranch,
+			Archived:   r.Archived,
+		})
+	}
+	return out, nil
+}
+
+// --- sbom.Fetcher ------------------------------------------------------------
+
+// FetchSbom fetches GET /artifacts/sboms/<type>/<name>/-/<version> from qits-artifacts.
+func (c *Client) FetchSbom(ctx context.Context, artifactType, name, ver string) sbom.FetchAnswer {
+	if !sbom.Addressable(artifactType) {
+		return sbom.FetchAnswer{Outcome: sbom.OutcomeFailed, Reason: fmt.Sprintf("'%s' is not an artifact type the sbom route keys", artifactType)}
+	}
+	if c.Cfg.ArtifactsURL == "" {
+		return sbom.FetchAnswer{Outcome: sbom.OutcomeUnreachable, Reason: "qits-artifacts URL is not configured"}
+	}
+	typ := strings.ToLower(strings.TrimSpace(artifactType))
+	sbomName := strings.TrimSpace(name)
+	if typ == version.EcosystemGo && len(c.Cfg.InternalGoPrefixes) > 0 {
+		pref := c.Cfg.InternalGoPrefixes[0] + "/"
+		if strings.HasPrefix(sbomName, pref) && len(sbomName) > len(pref) {
+			sbomName = sbomName[len(pref):]
+		}
+	}
+	u := fmt.Sprintf("%s/artifacts/sboms/%s/%s/-/%s", c.Cfg.ArtifactsURL, typ, sbomName, strings.TrimSpace(ver))
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return sbom.FetchAnswer{Outcome: sbom.OutcomeUnreachable, URL: u, Reason: err.Error()}
+	}
+	if status == http.StatusNotFound {
+		return sbom.FetchAnswer{Outcome: sbom.OutcomeMissing, URL: u}
+	}
+	if status < 200 || status >= 300 {
+		return sbom.FetchAnswer{Outcome: sbom.OutcomeUnreachable, URL: u, Reason: fmt.Sprintf("HTTP %d", status)}
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(body, &obj); err != nil || obj == nil {
+		return sbom.FetchAnswer{Outcome: sbom.OutcomeFailed, URL: u, Reason: "the sbom answer did not parse as json"}
+	}
+	return sbom.FetchAnswer{Outcome: sbom.OutcomeFound, Body: body, URL: u}
+}
+
+// --- sbomcheck.PresenceChecker & scan.RegistryLatest -------------------------
+
+// PresentVersions lists all currently stored versions of (eco, name) in qits-artifacts.
+func (c *Client) PresentVersions(ctx context.Context, eco, name string) (map[string]bool, error) {
+	vers, _, err := c.listRegistryVersions(ctx, eco, "INTERNAL", name)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(vers))
+	for _, v := range vers {
+		out[v] = true
+	}
+	return out, nil
+}
+
+// LookupLatest resolves the highest version of (eco, kind, name) from registries/mirrors.
+func (c *Client) LookupLatest(ctx context.Context, eco, kind, name string) (string, string, error) {
+	vers, srcURL, err := c.listRegistryVersions(ctx, eco, kind, name)
+	if err != nil {
+		return "", srcURL, err
+	}
+	best, ok := version.Highest(eco, vers)
+	if !ok {
+		return "", srcURL, nil
+	}
+	return best, srcURL, nil
+}
+
+func (c *Client) listRegistryVersions(ctx context.Context, eco, kind, name string) ([]string, string, error) {
+	isInternal := strings.EqualFold(kind, "INTERNAL")
+	switch strings.ToLower(eco) {
+	case version.EcosystemMaven:
+		parts := strings.SplitN(name, ":", 2)
+		if len(parts) != 2 {
+			return nil, "", fmt.Errorf("invalid maven coordinate: %s", name)
+		}
+		base := c.Cfg.MavenMirrorURL
+		if isInternal {
+			base = c.Cfg.MavenRegistryURL
+		}
+		u := fmt.Sprintf("%s/%s/%s/maven-metadata.xml", base, strings.ReplaceAll(parts[0], ".", "/"), parts[1])
+		status, body, err := c.get(ctx, u)
+		if err != nil {
+			return nil, u, err
+		}
+		if status == http.StatusNotFound {
+			return nil, u, nil
+		}
+		if status < 200 || status >= 300 {
+			return nil, u, fmt.Errorf("maven metadata HTTP %d", status)
+		}
+		var meta struct {
+			Versioning struct {
+				Versions []string `xml:"versions>version"`
+			} `xml:"versioning"`
+		}
+		if err := xml.Unmarshal(body, &meta); err != nil {
+			return nil, u, err
+		}
+		return meta.Versioning.Versions, u, nil
+
+	case version.EcosystemNPM:
+		base := c.Cfg.NPMMirrorURL
+		if isInternal {
+			base = c.Cfg.NPMRegistryURL
+		}
+		u := fmt.Sprintf("%s/%s", base, strings.ReplaceAll(name, "/", "%2F"))
+		status, body, err := c.get(ctx, u)
+		if err != nil {
+			return nil, u, err
+		}
+		if status == http.StatusNotFound {
+			return nil, u, nil
+		}
+		if status < 200 || status >= 300 {
+			return nil, u, fmt.Errorf("npm registry HTTP %d", status)
+		}
+		var doc struct {
+			Versions map[string]any `json:"versions"`
+		}
+		if err := json.Unmarshal(body, &doc); err != nil {
+			return nil, u, err
+		}
+		out := make([]string, 0, len(doc.Versions))
+		for v := range doc.Versions {
+			out = append(out, v)
+		}
+		return out, u, nil
+
+	case version.EcosystemDocker:
+		u := fmt.Sprintf("%s/%s/tags/list", c.Cfg.OCIRegistryURL, name)
+		status, body, err := c.get(ctx, u)
+		if err != nil {
+			return nil, u, err
+		}
+		if status == http.StatusNotFound {
+			return nil, u, nil
+		}
+		if status < 200 || status >= 300 {
+			return nil, u, fmt.Errorf("oci tags/list HTTP %d", status)
+		}
+		var doc struct {
+			Tags []string `json:"tags"`
+		}
+		if err := json.Unmarshal(body, &doc); err != nil {
+			return nil, u, err
+		}
+		return doc.Tags, u, nil
+
+	case version.EcosystemGo:
+		u := fmt.Sprintf("%s/%s/@v/list", c.Cfg.GoRegistryURL, name)
+		status, body, err := c.get(ctx, u)
+		if err != nil {
+			return nil, u, err
+		}
+		if status == http.StatusNotFound {
+			return nil, u, nil
+		}
+		if status < 200 || status >= 300 {
+			return nil, u, fmt.Errorf("go proxy list HTTP %d", status)
+		}
+		var out []string
+		for _, line := range strings.Split(string(body), "\n") {
+			if t := strings.TrimSpace(line); t != "" {
+				out = append(out, t)
+			}
+		}
+		return out, u, nil
+
+	default:
+		return nil, "", nil
+	}
+}
+
+// --- sbomcheck.TicketClient --------------------------------------------------
+
+func (c *Client) Get(ctx context.Context, ticketID string) (sbomcheck.TicketInfo, error) {
+	u := fmt.Sprintf("%s/projects/api/work/%s", c.Cfg.ProjectsURL, url.PathEscape(ticketID))
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return sbomcheck.TicketInfo{}, err
+	}
+	if status == http.StatusNotFound {
+		return sbomcheck.TicketInfo{Exists: false}, nil
+	}
+	if status < 200 || status >= 300 {
+		return sbomcheck.TicketInfo{}, fmt.Errorf("projects get work HTTP %d", status)
+	}
+	var doc struct {
+		ID          string `json:"id"`
+		QualifiedID string `json:"qualifiedId"`
+		Status      string `json:"status"`
+		TicketType  string `json:"ticketType"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return sbomcheck.TicketInfo{}, err
+	}
+	return sbomcheck.TicketInfo{
+		ID: doc.ID, Slug: doc.QualifiedID, Status: doc.Status, TicketType: doc.TicketType, Exists: true,
+	}, nil
+}
+
+func (c *Client) Create(ctx context.Context, projectID, title, description string) (sbomcheck.TicketInfo, error) {
+	u := fmt.Sprintf("%s/projects/api/projects/%s/work", c.Cfg.ProjectsURL, url.PathEscape(projectID))
+	status, body, err := c.postJSON(ctx, u, map[string]any{
+		"archetype":   "TICKET",
+		"ticketType":  "MAINTENANCE",
+		"title":       title,
+		"description": description,
+	})
+	if err != nil {
+		return sbomcheck.TicketInfo{}, err
+	}
+	if status < 200 || status >= 300 {
+		return sbomcheck.TicketInfo{}, fmt.Errorf("projects create ticket HTTP %d", status)
+	}
+	var doc struct {
+		ID          string `json:"id"`
+		QualifiedID string `json:"qualifiedId"`
+		Status      string `json:"status"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return sbomcheck.TicketInfo{}, err
+	}
+	return sbomcheck.TicketInfo{ID: doc.ID, Slug: doc.QualifiedID, Status: doc.Status, TicketType: "MAINTENANCE", Exists: true}, nil
+}
+
+func (c *Client) Comment(ctx context.Context, ticketID, commentBody string) error {
+	u := fmt.Sprintf("%s/projects/api/work/%s/comments", c.Cfg.ProjectsURL, url.PathEscape(ticketID))
+	status, _, err := c.postJSON(ctx, u, map[string]string{"body": commentBody})
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("projects comment HTTP %d", status)
+	}
+	return nil
+}
+
+func (c *Client) Drop(ctx context.Context, ticketID string) error {
+	u := fmt.Sprintf("%s/projects/api/work/%s/status", c.Cfg.ProjectsURL, url.PathEscape(ticketID))
+	status, _, err := c.postJSON(ctx, u, map[string]string{"target": "DROPPED", "outcome": "OBSOLETE"})
+	if err != nil {
+		return err
+	}
+	if status < 200 || status >= 300 {
+		return fmt.Errorf("projects drop ticket HTTP %d", status)
+	}
+	return nil
+}

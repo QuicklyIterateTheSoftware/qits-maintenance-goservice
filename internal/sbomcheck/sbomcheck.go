@@ -1,0 +1,438 @@
+// Package sbomcheck implements GET /maintenance/api/sbom-check and
+// POST /maintenance/api/sbom-check/runs matching Java SbomCheckService.
+package sbomcheck
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
+)
+
+var (
+	ErrNoRun  = errors.New("no sbom check has run yet")
+	ErrFailed = errors.New("sbom check failed")
+)
+
+type DomainError struct {
+	Kind    error
+	Message string
+}
+
+func (e *DomainError) Error() string { return e.Message }
+func (e *DomainError) Unwrap() error { return e.Kind }
+
+// PresenceChecker reports which versions of (ecosystem, name) are still present in qits-artifacts.
+type PresenceChecker interface {
+	PresentVersions(ctx context.Context, ecosystem, name string) (map[string]bool, error)
+}
+
+// TicketInfo describes an existing ticket in qits-projects.
+type TicketInfo struct {
+	ID         string
+	Slug       string
+	Status     string
+	TicketType string
+	Exists     bool
+}
+
+// TicketClient files, comments on, and closes SBOM tickets in qits-projects.
+type TicketClient interface {
+	Get(ctx context.Context, ticketID string) (TicketInfo, error)
+	Create(ctx context.Context, projectID, title, description string) (TicketInfo, error)
+	Comment(ctx context.Context, ticketID, body string) error
+	Drop(ctx context.Context, ticketID string) error
+}
+
+// EntryDTO is one artifact version without a usable SBOM.
+type EntryDTO struct {
+	Project    string  `json:"project"`
+	Repository *string `json:"repository"`
+	Ecosystem  string  `json:"ecosystem"`
+	Name       string  `json:"name"`
+	Version    string  `json:"version"`
+	Reason     string  `json:"reason"`
+}
+
+// TicketDTO is one open SBOM ticket tracked in mt_sbom_ticket.
+type TicketDTO struct {
+	Project    string    `json:"project"`
+	Ecosystem  string    `json:"ecosystem"`
+	Name       string    `json:"name"`
+	TicketID   string    `json:"ticketId"`
+	TicketSlug *string   `json:"ticketSlug"`
+	OpenedAt   time.Time `json:"openedAt"`
+	Versions   []string  `json:"versions"`
+}
+
+// ReportDTO is the wire shape of GET/POST /maintenance/api/sbom-check.
+type ReportDTO struct {
+	RanAt    time.Time   `json:"ranAt"`
+	Filed    bool        `json:"filed"`
+	Entries  []EntryDTO  `json:"entries"`
+	Warnings []string    `json:"warnings"`
+	Tickets  []TicketDTO `json:"tickets"`
+}
+
+type countedFinding struct {
+	row    store.MtArtifact
+	proj   string
+	reason string
+}
+
+// Service runs and serves the SBOM check.
+type Service struct {
+	Q            *store.Queries
+	Ingest       sbom.Service
+	Presence     PresenceChecker
+	Tickets      TicketClient
+	PendingGrace time.Duration
+	FileTickets  bool
+	Clock        func() time.Time
+	Log          *slog.Logger
+
+	mu sync.Mutex
+}
+
+func (s *Service) now() time.Time {
+	if s.Clock != nil {
+		return s.Clock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// LastReport returns the latest stored SBOM check report.
+func (s *Service) LastReport(ctx context.Context) (json.RawMessage, error) {
+	run, err := s.Q.GetLatestSbomCheckRun(ctx)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, &DomainError{Kind: ErrNoRun, Message: "no sbom check has run yet"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return json.RawMessage(run.Report), nil
+}
+
+// Run executes one SBOM check under a mutex and persists the report in mt_sbom_check_run.
+func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	now := s.now()
+	candidates, err := s.Q.ListSbomCheckCandidates(ctx, sbom.AddressableTypes)
+	if err != nil {
+		return ReportDTO{}, err
+	}
+	var openBefore []store.MtSbomTicket
+	if s.FileTickets {
+		openBefore, err = s.Q.ListOpenSbomTickets(ctx)
+		if err != nil {
+			return ReportDTO{}, err
+		}
+	}
+
+	// Probe presence up front so a failing qits-artifacts probe fails cleanly before any writes.
+	present := make(map[string]map[string]bool)
+	probe := func(eco, name string) error {
+		k := strings.ToLower(eco) + " " + name
+		if _, ok := present[k]; ok {
+			return nil
+		}
+		if s.Presence == nil {
+			present[k] = map[string]bool{}
+			return nil
+		}
+		vers, err := s.Presence.PresentVersions(ctx, eco, name)
+		if err != nil {
+			return &DomainError{Kind: ErrFailed, Message: fmt.Sprintf("could not check presence of %s %s: %v", eco, name, err)}
+		}
+		present[k] = vers
+		return nil
+	}
+	for i := range candidates {
+		if s.reason(&candidates[i], now) != "" {
+			if err := probe(candidates[i].Ecosystem, candidates[i].Name); err != nil {
+				return ReportDTO{}, err
+			}
+		}
+	}
+	for _, t := range openBefore {
+		if err := probe(t.Ecosystem, t.Name); err != nil {
+			return ReportDTO{}, err
+		}
+	}
+
+	// Re-check MISSING/FAILED rows that are still present in qits-artifacts.
+	var warnings []string
+	for i := range candidates {
+		r := s.reason(&candidates[i], now)
+		k := strings.ToLower(candidates[i].Ecosystem) + " " + candidates[i].Name
+		if (r == "MISSING" || r == "FAILED") && present[k][candidates[i].Version] {
+			warn, err := s.Ingest.Recheck(ctx, &candidates[i])
+			if err != nil {
+				warnings = append(warnings, fmt.Sprintf("recheck %s %s %s failed: %v", candidates[i].Ecosystem, candidates[i].Name, candidates[i].Version, err))
+			} else if warn != "" {
+				warnings = append(warnings, fmt.Sprintf("could not recheck %s %s %s: %s", candidates[i].Ecosystem, candidates[i].Name, candidates[i].Version, warn))
+			}
+		}
+	}
+
+	// Resolve missing project IDs from mt_repository where possible.
+	repoProject := make(map[string]string)
+	if repos, err := s.Q.ListRepositories(ctx); err == nil {
+		for _, r := range repos {
+			if r.Project != nil && strings.TrimSpace(*r.Project) != "" {
+				repoProject[r.Name] = strings.TrimSpace(*r.Project)
+			}
+		}
+	}
+
+	var findings []countedFinding
+	for i := range candidates {
+		row := candidates[i]
+		r := s.reason(&row, now)
+		k := strings.ToLower(row.Ecosystem) + " " + row.Name
+		if r == "" || !present[k][row.Version] {
+			continue
+		}
+		proj := ""
+		if row.ProjectID != nil {
+			proj = strings.TrimSpace(*row.ProjectID)
+		}
+		if proj == "" && row.Repository != nil {
+			if resolved, ok := repoProject[*row.Repository]; ok {
+				proj = resolved
+				_ = s.Q.SetArtifactProject(ctx, store.SetArtifactProjectParams{ID: row.ID, ProjectID: &proj})
+			}
+		}
+		if proj == "" {
+			repoLabel := ""
+			if row.Repository != nil {
+				repoLabel = *row.Repository
+			}
+			warnings = append(warnings, fmt.Sprintf("WARN %s %s %s (%s) names no project and its repository '%s' could not be resolved, so no ticket is filed for it",
+				row.Ecosystem, row.Name, row.Version, r, repoLabel))
+			continue
+		}
+		findings = append(findings, countedFinding{row: row, proj: proj, reason: r})
+	}
+
+	// File and close tickets when FileTickets is enabled.
+	if s.FileTickets && s.Tickets != nil {
+		groups := make(map[string][]countedFinding)
+		var groupOrder []string
+		for _, f := range findings {
+			gk := f.proj + "\x00" + f.row.Ecosystem + "\x00" + f.row.Name
+			if _, ok := groups[gk]; !ok {
+				groupOrder = append(groupOrder, gk)
+			}
+			groups[gk] = append(groups[gk], f)
+		}
+		for _, gk := range groupOrder {
+			grp := groups[gk]
+			if err := s.fileGroup(ctx, grp[0].proj, grp[0].row.Ecosystem, grp[0].row.Name, grp, now); err != nil {
+				warnings = append(warnings, fmt.Sprintf("could not ticket %s %s in project %s: %v",
+					grp[0].row.Ecosystem, grp[0].row.Name, grp[0].proj, err))
+			}
+		}
+		for _, tk := range openBefore {
+			gk := tk.ProjectID + "\x00" + tk.Ecosystem + "\x00" + tk.Name
+			if _, stillOpen := groups[gk]; stillOpen {
+				continue
+			}
+			if err := s.closeTicket(ctx, tk, now); err != nil {
+				warnings = append(warnings, fmt.Sprintf("could not close ticket %s of %s %s: %v", tk.TicketID, tk.Ecosystem, tk.Name, err))
+			}
+		}
+	}
+
+	entries := make([]EntryDTO, 0, len(findings))
+	for _, f := range findings {
+		entries = append(entries, EntryDTO{
+			Project:    f.proj,
+			Repository: f.row.Repository,
+			Ecosystem:  f.row.Ecosystem,
+			Name:       f.row.Name,
+			Version:    f.row.Version,
+			Reason:     f.reason,
+		})
+	}
+	if warnings == nil {
+		warnings = []string{}
+	}
+	ticketsDTO, err := s.openTicketsDTO(ctx)
+	if err != nil {
+		return ReportDTO{}, err
+	}
+	report := ReportDTO{
+		RanAt:    now,
+		Filed:    s.FileTickets,
+		Entries:  entries,
+		Warnings: warnings,
+		Tickets:  ticketsDTO,
+	}
+	raw, err := json.Marshal(report)
+	if err != nil {
+		return ReportDTO{}, err
+	}
+	if err := s.Q.InsertSbomCheckRun(ctx, store.InsertSbomCheckRunParams{
+		ID:     uuid.NewString(),
+		RanAt:  now,
+		Filed:  s.FileTickets,
+		Report: string(raw),
+	}); err != nil {
+		return ReportDTO{}, err
+	}
+	return report, nil
+}
+
+func (s *Service) reason(row *store.MtArtifact, now time.Time) string {
+	switch strings.ToUpper(row.SbomStatus) {
+	case "MISSING":
+		return "MISSING"
+	case "FAILED":
+		return "FAILED"
+	case "PENDING":
+		grace := s.PendingGrace
+		if grace <= 0 {
+			grace = 24 * time.Hour
+		}
+		if now.Sub(row.OccurredAt) >= grace {
+			return "PENDING"
+		}
+		return ""
+	default:
+		return ""
+	}
+}
+
+func (s *Service) fileGroup(ctx context.Context, proj, eco, name string, grp []countedFinding, now time.Time) error {
+	existing, err := s.Q.GetSbomTicketByCoordinate(ctx, store.GetSbomTicketByCoordinateParams{
+		ProjectID: proj, Ecosystem: eco, Name: name,
+	})
+	hasExisting := err == nil && existing.ClosedAt == nil
+	if hasExisting {
+		info, gErr := s.Tickets.Get(ctx, existing.TicketID)
+		if gErr == nil && info.Exists && info.Status != "DONE" && info.Status != "DROPPED" {
+			reportedRows, _ := s.Q.ListSbomTicketVersions(ctx, existing.ID)
+			reported := make(map[string]bool, len(reportedRows))
+			for _, rv := range reportedRows {
+				reported[rv.Version] = true
+			}
+			for _, item := range grp {
+				if reported[item.row.Version] {
+					continue
+				}
+				body := fmt.Sprintf("Release %s %s %s has no usable SBOM (%s).", eco, name, item.row.Version, item.reason)
+				if err := s.Tickets.Comment(ctx, existing.TicketID, body); err != nil {
+					return err
+				}
+				_ = s.Q.InsertSbomTicketVersion(ctx, store.InsertSbomTicketVersionParams{
+					TicketRow:  existing.ID,
+					Version:    item.row.Version,
+					Reason:     item.reason,
+					ReportedAt: now,
+				})
+			}
+			return nil
+		}
+		_ = s.Q.DeleteSbomTicketVersions(ctx, existing.ID)
+	}
+
+	first := grp[0]
+	title := fmt.Sprintf("Missing SBOM for %s %s", eco, name)
+	desc := fmt.Sprintf("Release %s %s %s has no usable SBOM (%s).", eco, name, first.row.Version, first.reason)
+	created, err := s.Tickets.Create(ctx, proj, title, desc)
+	if err != nil {
+		return err
+	}
+	rowID := uuid.NewString()
+	var slugPtr *string
+	if created.Slug != "" {
+		sl := created.Slug
+		slugPtr = &sl
+	}
+	if err := s.Q.UpsertSbomTicket(ctx, store.UpsertSbomTicketParams{
+		ID:         rowID,
+		ProjectID:  proj,
+		Ecosystem:  eco,
+		Name:       name,
+		TicketID:   created.ID,
+		TicketSlug: slugPtr,
+		OpenedAt:   now,
+	}); err != nil {
+		return err
+	}
+	_ = s.Q.InsertSbomTicketVersion(ctx, store.InsertSbomTicketVersionParams{
+		TicketRow:  rowID,
+		Version:    first.row.Version,
+		Reason:     first.reason,
+		ReportedAt: now,
+	})
+	for _, item := range grp[1:] {
+		body := fmt.Sprintf("Release %s %s %s has no usable SBOM (%s).", eco, name, item.row.Version, item.reason)
+		_ = s.Tickets.Comment(ctx, created.ID, body)
+		_ = s.Q.InsertSbomTicketVersion(ctx, store.InsertSbomTicketVersionParams{
+			TicketRow:  rowID,
+			Version:    item.row.Version,
+			Reason:     item.reason,
+			ReportedAt: now,
+		})
+	}
+	return nil
+}
+
+func (s *Service) closeTicket(ctx context.Context, tk store.MtSbomTicket, now time.Time) error {
+	info, err := s.Tickets.Get(ctx, tk.TicketID)
+	if err != nil {
+		return err
+	}
+	if info.Exists && info.Status != "DONE" && info.Status != "DROPPED" {
+		if strings.EqualFold(info.TicketType, "MAINTENANCE") {
+			if err := s.Tickets.Drop(ctx, tk.TicketID); err != nil {
+				return err
+			}
+			_ = s.Tickets.Comment(ctx, tk.TicketID, fmt.Sprintf("All versions of %s %s now have an ingested SBOM or have been collected.", tk.Ecosystem, tk.Name))
+		} else {
+			_ = s.Tickets.Comment(ctx, tk.TicketID, fmt.Sprintf("All versions of %s %s now have an ingested SBOM or have been collected (leaving open since ticket was retyped).", tk.Ecosystem, tk.Name))
+		}
+	}
+	return s.Q.CloseSbomTicket(ctx, store.CloseSbomTicketParams{ID: tk.ID, ClosedAt: &now})
+}
+
+func (s *Service) openTicketsDTO(ctx context.Context) ([]TicketDTO, error) {
+	rows, err := s.Q.ListOpenSbomTickets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]TicketDTO, 0, len(rows))
+	for _, tk := range rows {
+		verRows, _ := s.Q.ListSbomTicketVersions(ctx, tk.ID)
+		vers := make([]string, 0, len(verRows))
+		for _, vr := range verRows {
+			vers = append(vers, vr.Version)
+		}
+		sort.Strings(vers)
+		out = append(out, TicketDTO{
+			Project:    tk.ProjectID,
+			Ecosystem:  tk.Ecosystem,
+			Name:       tk.Name,
+			TicketID:   tk.TicketID,
+			TicketSlug: tk.TicketSlug,
+			OpenedAt:   tk.OpenedAt.UTC(),
+			Versions:   vers,
+		})
+	}
+	return out, nil
+}

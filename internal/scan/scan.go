@@ -1,0 +1,417 @@
+// Package scan implements POST /maintenance/api/scans and the repository
+// manifest + registry scan workflow, updating PostgreSQL-derived dependency edges,
+// dependent summaries, and adoption generation counters on every write.
+package scan
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
+)
+
+// CatalogEntry is one repository returned by qits-projects/githost catalog.
+type CatalogEntry struct {
+	Name       string
+	Project    string
+	CatalogID  string
+	Archetype  string
+	MainBranch string
+	Archived   bool
+}
+
+// CatalogReader lists maintained repositories.
+type CatalogReader interface {
+	ListRepositories(ctx context.Context) ([]CatalogEntry, error)
+}
+
+// TreeEntry is one entry in a git tree listing from githost.
+type TreeEntry struct {
+	Path string
+	Type string // "blob" or "commit" (gitlink)
+	Sha  string
+}
+
+// RepoReader reads refs, trees, and blobs from githost.
+type RepoReader interface {
+	HeadSha(ctx context.Context, project, repo, branch string) (string, error)
+	ListTree(ctx context.Context, project, repo, ref string) ([]TreeEntry, error)
+	ReadBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error)
+}
+
+// RegistryLatest resolves the newest version of one coordinate from registries/mirrors.
+type RegistryLatest interface {
+	LookupLatest(ctx context.Context, ecosystem, kind, name string) (latest, sourceURL string, err error)
+}
+
+// Service manages scans and manifest inventory refreshes.
+type Service struct {
+	Q          *store.Queries
+	Graph      graph.Service
+	Catalog    CatalogReader
+	GitHost    RepoReader
+	Registries RegistryLatest
+	Ownership  manifest.OwnershipRules
+	Submit     func(label string, fn func(context.Context))
+	Clock      func() time.Time
+	Log        *slog.Logger
+}
+
+func (s Service) now() time.Time {
+	if s.Clock != nil {
+		return s.Clock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// Request records a RUNNING mt_scan row and submits the scan asynchronously.
+func (s Service) Request(ctx context.Context, scope, repository, trigger string) (string, error) {
+	id := uuid.NewString()
+	now := s.now()
+	var repoPtr *string
+	if r := strings.TrimSpace(repository); r != "" {
+		repoPtr = &r
+	}
+	if err := s.Q.InsertScan(ctx, store.InsertScanParams{
+		ID:         id,
+		Scope:      scope,
+		Repository: repoPtr,
+		Trigger:    trigger,
+		Status:     "RUNNING",
+		StartedAt:  now,
+	}); err != nil {
+		return "", err
+	}
+	if s.Submit != nil {
+		s.Submit("scan "+scope, func(bgCtx context.Context) {
+			s.executeScan(bgCtx, id, scope, strings.TrimSpace(repository))
+		})
+	}
+	return id, nil
+}
+
+func (s Service) executeScan(ctx context.Context, scanID, scope, onlyRepo string) {
+	var errMsg string
+	status := "SUCCEEDED"
+
+	if err := s.run(ctx, scope, onlyRepo); err != nil {
+		status = "FAILED"
+		errMsg = err.Error()
+		if s.Log != nil {
+			s.Log.Warn("scan failed", "scanId", scanID, "scope", scope, "repository", onlyRepo, "error", err)
+		}
+	}
+	fin := s.now()
+	var msgPtr *string
+	if errMsg != "" {
+		msgPtr = &errMsg
+	}
+	_ = s.Q.UpdateScan(ctx, store.UpdateScanParams{
+		ID:         scanID,
+		Status:     status,
+		FinishedAt: &fin,
+		Message:    msgPtr,
+	})
+}
+
+func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
+	if s.Catalog != nil && s.GitHost != nil {
+		entries, err := s.Catalog.ListRepositories(ctx)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if onlyRepo != "" && entry.Name != onlyRepo {
+				continue
+			}
+			s.scanRepository(ctx, entry)
+		}
+	}
+
+	if s.Registries != nil {
+		var kinds []string
+		switch strings.ToUpper(scope) {
+		case "INTERNAL":
+			kinds = []string{pending.KindInternal}
+		case "EXTERNAL":
+			kinds = []string{pending.KindExternal}
+		default:
+			kinds = []string{pending.KindInternal, pending.KindExternal}
+		}
+		rows, err := s.Q.ListDistinctPinsForLatestRefresh(ctx, store.ListDistinctPinsForLatestRefreshParams{
+			Kinds:      kinds,
+			Repository: onlyRepo,
+		})
+		if err != nil {
+			return err
+		}
+		for _, r := range rows {
+			latest, src, err := s.Registries.LookupLatest(ctx, r.Ecosystem, r.Kind, r.Name)
+			now := s.now()
+			var latPtr, srcPtr, errPtr *string
+			if err != nil {
+				e := err.Error()
+				errPtr = &e
+			} else if latest != "" {
+				latPtr = &latest
+				if src != "" {
+					srcPtr = &src
+				}
+			}
+			_ = s.Q.UpsertLatest(ctx, store.UpsertLatestParams{
+				ID:        uuid.NewString(),
+				Ecosystem: r.Ecosystem,
+				Name:      r.Name,
+				Latest:    latPtr,
+				CheckedAt: now,
+				SourceUrl: srcPtr,
+				Error:     errPtr,
+			})
+		}
+	}
+
+	// Refresh PostgreSQL-backed graph & derived tables after every scan (qits-4039 AC #5).
+	if err := s.Graph.RefreshEdges(ctx); err != nil && s.Log != nil {
+		s.Log.Warn("failed refreshing mt_dependency_edge after scan", "error", err)
+	}
+	if err := s.Graph.RefreshSummary(ctx); err != nil && s.Log != nil {
+		s.Log.Warn("failed refreshing mt_artifact_dependent_summary after scan", "error", err)
+	}
+	_, _ = s.Q.BumpAdoptionGeneration(ctx)
+	return nil
+}
+
+// ScanOne scans a single catalog entry's manifests and refreshes its inventory tables.
+func (s Service) ScanOne(ctx context.Context, entry CatalogEntry) {
+	s.scanRepository(ctx, entry)
+	_ = s.Graph.RefreshEdges(ctx)
+	_ = s.Graph.RefreshSummary(ctx)
+	_, _ = s.Q.BumpAdoptionGeneration(ctx)
+}
+
+func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
+	now := s.now()
+	branch := entry.MainBranch
+	if branch == "" {
+		branch = "main"
+	}
+	if entry.Archived {
+		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
+			Name:            entry.Name,
+			Project:         optStr(entry.Project),
+			CatalogID:       optStr(entry.CatalogID),
+			Archetype:       optStr(entry.Archetype),
+			MainBranch:      optStr(branch),
+			LastScanAt:      &now,
+			Status:          "ARCHIVED",
+			DependencyBumps: false,
+		})
+		return
+	}
+
+	headSha, err := s.GitHost.HeadSha(ctx, entry.Project, entry.Name, branch)
+	if err != nil {
+		msg := err.Error()
+		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
+			Name:            entry.Name,
+			Project:         optStr(entry.Project),
+			CatalogID:       optStr(entry.CatalogID),
+			Archetype:       optStr(entry.Archetype),
+			MainBranch:      optStr(branch),
+			LastScanAt:      &now,
+			Status:          "UNREACHABLE",
+			Message:         &msg,
+			DependencyBumps: true,
+		})
+		return
+	}
+
+	tree, err := s.GitHost.ListTree(ctx, entry.Project, entry.Name, headSha)
+	if err != nil {
+		msg := err.Error()
+		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
+			Name:            entry.Name,
+			Project:         optStr(entry.Project),
+			CatalogID:       optStr(entry.CatalogID),
+			Archetype:       optStr(entry.Archetype),
+			MainBranch:      optStr(branch),
+			LastScanAt:      &now,
+			HeadSha:         optStr(headSha),
+			Status:          "UNREACHABLE",
+			Message:         &msg,
+			DependencyBumps: true,
+		})
+		return
+	}
+
+	var parsedPins []manifest.ParsedPin
+	var pactProviders []string
+	var maintCfg manifest.MaintenanceFile
+	gitlinks := make(map[string]string) // path -> sha
+
+	for _, te := range tree {
+		if te.Type == "commit" && te.Sha != "" {
+			gitlinks[te.Path] = te.Sha
+		}
+	}
+
+	// Read .config/qits/release.yml and .config/qits/maintenance.yml if present.
+	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, ".config/qits/release.yml"); err == nil && ok {
+		pactProviders = manifest.ParseReleasePacts(content).Providers
+	}
+	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, ".config/qits/maintenance.yml"); err == nil && ok {
+		if parsed, err := manifest.ParseMaintenanceConfig(content); err == nil {
+			maintCfg = parsed
+		}
+	}
+
+	// Parse manifests from tree.
+	var rootProps map[string]string
+	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, "pom.xml"); err == nil && ok {
+		var p []manifest.ParsedPin
+		p, rootProps = manifest.ParsePom("pom.xml", content, s.Ownership, nil)
+		parsedPins = append(parsedPins, p...)
+	}
+
+	for _, te := range tree {
+		if te.Type != "blob" {
+			continue
+		}
+		base := path.Base(te.Path)
+		switch {
+		case base == "pom.xml" && te.Path != "pom.xml":
+			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
+				p, _ := manifest.ParsePom(te.Path, content, s.Ownership, rootProps)
+				parsedPins = append(parsedPins, p...)
+			}
+		case base == "package.json":
+			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
+				lockPath := path.Join(path.Dir(te.Path), "package-lock.json")
+				lockContent, _, _ := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, lockPath)
+				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
+			}
+		case base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile."):
+			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
+				parsedPins = append(parsedPins, manifest.ParseDockerfile(te.Path, content, s.Ownership)...)
+			}
+		case base == "go.mod":
+			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
+				parsedPins = append(parsedPins, manifest.ParseGoMod(te.Path, content, s.Ownership)...)
+			}
+		case te.Path == ".gitmodules":
+			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
+				for _, gm := range manifest.ParseGitmodules(content) {
+					if sha, exists := gitlinks[gm.Path]; exists {
+						parsedPins = append(parsedPins, manifest.ParsedPin{
+							ManifestPath: ".gitmodules",
+							Ecosystem:    version.EcosystemGitlink,
+							Name:         gm.Name,
+							Version:      sha,
+							Kind:         pending.KindInternal,
+							Location:     "submodule:" + gm.Path,
+						})
+					}
+				}
+			}
+		}
+	}
+
+	depBumps := true
+	if maintCfg.DependencyBumps != nil {
+		depBumps = *maintCfg.DependencyBumps
+	}
+	_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
+		Name:                  entry.Name,
+		Project:               optStr(entry.Project),
+		CatalogID:             optStr(entry.CatalogID),
+		Archetype:             optStr(entry.Archetype),
+		MainBranch:            optStr(branch),
+		LastScanAt:            &now,
+		HeadSha:               optStr(headSha),
+		Status:                "OK",
+		DependencyBumps:       depBumps,
+		DependencyBumpsReason: optStr(maintCfg.BumpsReason),
+	})
+
+	// Replace pins, main pins, groups, and pact edges for this repository.
+	_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
+	_ = s.Q.DeleteMainPinsByRepository(ctx, entry.Name)
+	for _, p := range parsedPins {
+		_ = s.Q.InsertPin(ctx, store.InsertPinParams{
+			ID:           uuid.NewString(),
+			Repository:   entry.Name,
+			ManifestPath: p.ManifestPath,
+			Ecosystem:    p.Ecosystem,
+			Name:         p.Name,
+			Version:      p.Version,
+			Range:        p.Range,
+			Kind:         p.Kind,
+			Location:     p.Location,
+		})
+		if (p.Kind == pending.KindInternal && p.Ecosystem != version.EcosystemGitlink) ||
+			(p.Kind == pending.KindExternal && p.Ecosystem == version.EcosystemDocker) {
+			_ = s.Q.InsertMainPin(ctx, store.InsertMainPinParams{
+				ID:           uuid.NewString(),
+				Repository:   entry.Name,
+				Sha:          headSha,
+				Ecosystem:    p.Ecosystem,
+				Name:         p.Name,
+				Version:      p.Version,
+				ManifestPath: p.ManifestPath,
+				Kind:         p.Kind,
+			})
+		}
+	}
+
+	_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
+	ordinal := int32(0)
+	for _, g := range maintCfg.Groups {
+		rawPats, _ := json.Marshal(g.Patterns)
+		_ = s.Q.InsertGroup(ctx, store.InsertGroupParams{
+			ID:         uuid.NewString(),
+			Repository: entry.Name,
+			Name:       g.Name,
+			Ordinal:    ordinal,
+			Patterns:   string(rawPats),
+			Source:     "CONFIGURED",
+		})
+		ordinal++
+	}
+	intKind := pending.KindInternal
+	extKind := pending.KindExternal
+	_ = s.Q.InsertGroup(ctx, store.InsertGroupParams{
+		ID: uuid.NewString(), Repository: entry.Name, Name: "dependencies",
+		Ordinal: ordinal, Patterns: "[]", Source: "DEFAULT", Kind: &intKind,
+	})
+	_ = s.Q.InsertGroup(ctx, store.InsertGroupParams{
+		ID: uuid.NewString(), Repository: entry.Name, Name: "external",
+		Ordinal: ordinal + 1, Patterns: "[]", Source: "DEFAULT", Kind: &extKind,
+	})
+
+	_ = s.Q.DeletePactEdgesByConsumer(ctx, entry.Name)
+	for _, prov := range pactProviders {
+		_ = s.Q.InsertPactEdge(ctx, store.InsertPactEdgeParams{
+			ID:                 uuid.NewString(),
+			ConsumerRepository: entry.Name,
+			ProviderRepository: prov,
+		})
+	}
+}
+
+func optStr(s string) *string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	return &s
+}
