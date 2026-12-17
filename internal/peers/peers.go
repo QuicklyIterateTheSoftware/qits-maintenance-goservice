@@ -516,9 +516,10 @@ func (c *Client) Get(ctx context.Context, ticketID string) (sbomcheck.TicketInfo
 }
 
 func (c *Client) Create(ctx context.Context, projectID, title, description string) (sbomcheck.TicketInfo, error) {
-	u := fmt.Sprintf("%s/projects/api/projects/%s/work", c.Cfg.ProjectsURL, url.PathEscape(projectID))
+	u := fmt.Sprintf("%s/projects/api/work", c.Cfg.ProjectsURL)
 	status, body, err := c.postJSON(ctx, u, map[string]any{
 		"archetype":   "TICKET",
+		"project":     projectID,
 		"ticketType":  "MAINTENANCE",
 		"title":       title,
 		"description": description,
@@ -578,22 +579,27 @@ func (c *Client) ReadCIRoom(ctx context.Context) bump.CIRoomReading {
 	if status < 200 || status >= 300 {
 		return bump.CIRoomReading{Readable: false, Error: fmt.Sprintf("qits-system answered %d", status)}
 	}
-	var doc struct {
-		Targets []struct {
-			Connected     bool `json:"connected"`
-			Quarantined   bool `json:"quarantined"`
-			ReleaseMemory *struct {
-				RequestsAtOnce int `json:"requestsAtOnce"`
-				RequestsFree   int `json:"requestsFree"`
-				Provisioned    int `json:"provisioned"`
-			} `json:"releaseMemory"`
-		} `json:"targets"`
+	type targetRow struct {
+		Connected     bool `json:"connected"`
+		Quarantined   bool `json:"quarantined"`
+		ReleaseMemory *struct {
+			RequestsAtOnce int `json:"requestsAtOnce"`
+			RequestsFree   int `json:"requestsFree"`
+			Provisioned    int `json:"provisioned"`
+		} `json:"releaseMemory"`
 	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return bump.CIRoomReading{Readable: false, Error: "qits-system targets did not parse: " + err.Error()}
+	var rawTargets []targetRow
+	if err := json.Unmarshal(body, &rawTargets); err != nil {
+		var doc struct {
+			Targets []targetRow `json:"targets"`
+		}
+		if err2 := json.Unmarshal(body, &doc); err2 != nil {
+			return bump.CIRoomReading{Readable: false, Error: "qits-system targets did not parse: " + err.Error()}
+		}
+		rawTargets = doc.Targets
 	}
-	targets := make([]bump.TargetInfo, 0, len(doc.Targets))
-	for _, t := range doc.Targets {
+	targets := make([]bump.TargetInfo, 0, len(rawTargets))
+	for _, t := range rawTargets {
 		ti := bump.TargetInfo{Connected: t.Connected, Quarantined: t.Quarantined}
 		if t.ReleaseMemory != nil {
 			ti.RequestsAtOnce = t.ReleaseMemory.RequestsAtOnce

@@ -588,6 +588,12 @@ func (s Service) Dependencies(ctx context.Context, glob, kind string) ([]Depende
 			Pins:      g.pins,
 		})
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Ecosystem < out[j].Ecosystem
+	})
 	return out, nil
 }
 
@@ -806,14 +812,14 @@ func (s Service) Bump(ctx context.Context, id string) (BumpDTO, error) {
 	if err != nil {
 		return BumpDTO{}, &DomainError{
 			Kind:    ErrNotFound,
-			Message: "no bump " + id,
+			Message: "no bump '" + id + "'",
 		}
 	}
 	row, err := s.Q.GetBump(ctx, uid.String())
 	if errors.Is(err, pgx.ErrNoRows) {
 		return BumpDTO{}, &DomainError{
 			Kind:    ErrNotFound,
-			Message: "no bump " + id,
+			Message: "no bump '" + id + "'",
 		}
 	}
 	if err != nil {

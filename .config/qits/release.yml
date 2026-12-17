@@ -13,9 +13,15 @@ artifacts:
 
 contracts:
   application: qits-maintenance-goservice
+  provider: qits-maintenance-service
   golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   entities: docs/entities.json
   database: docs/database/
   pacts:
     qits-certificates-service: { packages: [maven] }
+    qits-deployments-service: { packages: [maven] }
+    qits-events-service: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
+    qits-projects-service: { packages: [maven] }
+    qits-system-service: { packages: [maven] }
+    qits-toggles-service: { packages: [maven] }

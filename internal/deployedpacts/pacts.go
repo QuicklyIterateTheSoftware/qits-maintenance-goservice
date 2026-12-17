@@ -149,7 +149,7 @@ type TraceDTO struct {
 type UserflowTracesDTO struct {
 	Consumer   string     `json:"consumer"`
 	Traces     []TraceDTO `json:"traces"`
-	Unreadable []string   `json:"unreadable"`
+	Unreadable []string   `json:"unresolved"`
 }
 
 // --- Internal parsed jar & index types ---------------------------------------

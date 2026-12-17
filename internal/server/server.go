@@ -450,7 +450,7 @@ func Register(mux Mux, d Deps) {
 			writeError(w, http.StatusInternalServerError, "failed to run sbom check")
 			return
 		}
-		writeJSON(w, http.StatusOK, report)
+		writeJSON(w, http.StatusAccepted, report)
 	}))
 
 	mux.Handle("POST /maintenance/api/scans", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {

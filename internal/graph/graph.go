@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sort"
 	"strings"
 	"time"
 
@@ -284,6 +285,12 @@ func (s Service) Artifacts(ctx context.Context) ([]Artifact, error) {
 			BehindCount:    r.BehindCount,
 		})
 	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].Ecosystem < out[j].Ecosystem
+	})
 	return out, nil
 }
 

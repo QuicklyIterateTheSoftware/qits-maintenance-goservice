@@ -1,18 +1,44 @@
 package contracts_test
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
 	"testing"
 
+	"github.com/pact-foundation/pact-go/v2/matchers"
+	"github.com/pact-foundation/pact-go/v2/models"
+	"github.com/pact-foundation/pact-go/v2/provider"
+
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-golden-masters"
+	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
+	"qits.wohlben.eu/qits-eventstream-golib"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	"qits.wohlben.eu/qits-integrations-golib/toggles"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
+	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
+	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
+	togglesgoldenmasters "qits.wohlben.eu/qits-toggles-golden-masters"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
+
+func start(t *testing.T) (*testkit.Env, *providerStates, func(*http.Request)) {
+	env := testkit.Start(t)
+	bearer := env.Idp.Mint(t, "qits:admin", "qits:system", "qits:ci-run")
+	prepare := func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	return env, &providerStates{t: t, env: env}, prepare
+}
 
 // TestOpenAPI verifies that every operation in docs/openapi.yml is routed by
 // server.Register and every routed method is documented.
@@ -22,6 +48,131 @@ func TestOpenAPI(t *testing.T) {
 			server.Register(mux, server.Deps{})
 		},
 	})
+}
+
+// TestConsumerPacts verifies every deployed consumer pact published against
+// qits-maintenance-service against the Go implementation.
+func TestConsumerPacts(t *testing.T) {
+	env, s, prepare := start(t)
+	handlers := models.StateHandlers{}
+	for name, setup := range s.handlers() {
+		setup := setup
+		handlers[name] = func(setUp bool, _ models.ProviderState) (models.ProviderStateResponse, error) {
+			if !setUp {
+				env.Work.AwaitIdle()
+				return nil, nil
+			}
+			env.Reset(t)
+			return models.ProviderStateResponse(setup()), nil
+		}
+	}
+	contracts.Verify(t, contracts.Options{
+		Request: provider.VerifyRequest{
+			ProviderBaseURL: env.URL,
+			StateHandlers:   handlers,
+			RequestFilter: func(next http.Handler) http.Handler {
+				return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					prepare(r)
+					next.ServeHTTP(w, r)
+				})
+			},
+		},
+	})
+}
+
+const (
+	peersGetClient      = "internal/peers.Client.get"
+	peersPostJSONClient = "internal/peers.Client.postJSON"
+)
+
+func deploymentsPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
+	return gm.Pact(t, "qits-maintenance-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("listDependencyPins"),
+			State:       "an application deployed in an environment",
+			OperationID: "listPins",
+			Client:      peersGetClient,
+			Consumes:    []string{"pins[*].applicationName", "pins[*].shas"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{DeploymentsURL: base}}
+				_, err := c.ByApplication(ctx)
+				return err
+			},
+		},
+	)
+}
+
+func systemPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-service")
+	return gm.Pact(t, "qits-maintenance-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("getBumpStanding"),
+			State:       "a target with a release lease",
+			OperationID: "listTargets",
+			Client:      peersGetClient,
+			Consumes:    []string{"$[*].connected", "$[*].quarantined", "$[*].releaseMemory.requestsAtOnce", "$[*].releaseMemory.requestsFree", "$[*].releaseMemory.provisioned"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{SystemURL: base}}
+				r := c.ReadCIRoom(ctx)
+				if !r.Readable {
+					return context.DeadlineExceeded
+				}
+				return nil
+			},
+		},
+	)
+}
+
+func projectsPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-service")
+	trigger := contracts.OnOperation("runSbomCheck")
+	const createState = "a project exists"
+	op, err := gm.Operation(createState, "createWork")
+	if err != nil {
+		t.Fatal(err)
+	}
+	createBody, err := json.Marshal(map[string]any{
+		"archetype":   "TICKET",
+		"project":     matchers.FromProviderState(op.Expression("{projectId}"), op.Params["projectId"]),
+		"ticketType":  "MAINTENANCE",
+		"title":       "Missing SBOM for maven eu.wohlben.qits:contract-no-sbom",
+		"description": "SBOM is missing in qits-artifacts.",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	commentBody, _ := json.Marshal(map[string]string{"body": "Still missing SBOM for 2026.1001.1."})
+	return gm.Pact(t, "qits-maintenance-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:     trigger,
+			State:       createState,
+			OperationID: "createWork",
+			Client:      peersPostJSONClient,
+			Consumes:    []string{"id", "qualifiedId", "status"},
+			Body:        createBody,
+			BodyType:    "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				_, err := c.Create(ctx, op.Params["projectId"],
+					"Missing SBOM for maven eu.wohlben.qits:contract-no-sbom",
+					"SBOM is missing in qits-artifacts.")
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     trigger,
+			State:       "a ticket with a comment",
+			OperationID: "addWorkComment",
+			Client:      peersPostJSONClient,
+			Body:        commentBody,
+			BodyType:    "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				return c.Comment(ctx, op.Params["qualifiedId"], "Still missing SBOM for 2026.1001.1.")
+			},
+		},
+	)
 }
 
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
@@ -37,6 +188,27 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{
 			Fetch: tlscert.PactFetch,
 		}),
+		contracts.TogglesPact(t, togglesgoldenmasters.FS, contracts.TogglesCalls{
+			Bool: toggles.PactBool,
+		}, "maintenance-go"),
+		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
+			Publish:  eventstream.PactPublish,
+			Body:     eventstream.PactEventBody,
+			Newest:   eventstream.PactNewest,
+			After:    eventstream.PactAfter,
+			PageSize: eventstream.PactPageSize,
+			Listeners: []contracts.CatchUpListener{
+				{ConsumerID: bus.ConsumerInternalLatest, Names: []string{"SoftwareRelease"}},
+				{ConsumerID: bus.ConsumerBranchTracking, Names: []string{"SCMPush", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"}},
+				{ConsumerID: bus.ConsumerReleaseFinalized, Names: []string{"ReleaseRequestStateChanged"}},
+				{ConsumerID: bus.ConsumerReleaseReleased, Names: []string{"ReleaseRequestStateChanged"}},
+				{ConsumerID: bus.ConsumerRepositoryLifecycle, Names: []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted"}},
+				{ConsumerID: bus.ConsumerCertificates, Names: []string{tlscert.EventIssued, tlscert.EventExpiring}},
+			},
+		}),
+		deploymentsPact(t),
+		systemPact(t),
+		projectsPact(t),
 	}
 }
 
