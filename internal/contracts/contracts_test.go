@@ -18,7 +18,6 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
-	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
@@ -26,7 +25,6 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
-	togglesgoldenmasters "qits.wohlben.eu/qits-toggles-golden-masters"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -188,9 +186,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		contracts.CertificatesPact(t, certificatesgoldenmasters.FS, contracts.CertificatesCalls{
 			Fetch: tlscert.PactFetch,
 		}),
-		contracts.TogglesPact(t, togglesgoldenmasters.FS, contracts.TogglesCalls{
-			Bool: toggles.PactBool,
-		}, "maintenance-go"),
 		contracts.EventsPact(t, eventsgoldenmasters.FS, contracts.EventsCalls{
 			Publish:  eventstream.PactPublish,
 			Body:     eventstream.PactEventBody,

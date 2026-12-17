@@ -27,7 +27,6 @@ type Config struct {
 	DeploymentsURL string
 	SystemURL      string
 	ArtifactsURL   string
-	TogglesURL     string
 
 	// Registries and mirrors.
 	MavenRegistryURL string
@@ -64,13 +63,6 @@ type Config struct {
 
 	// Direct ingress (tls: wildcard).
 	Ingress IngressConfig
-
-	// Cutover proxy to legacy Java qits-maintenance (qits-4039).
-	// When JavaOrigin is non-empty, routes not yet served by Go (or disabled via
-	// the qits-toggles slug) proxy transparently to legacy Java.
-	JavaOrigin       string
-	ToggleSlug       string
-	ToggleDefaultOn  bool
 }
 
 // IngressConfig toggles direct-ingress features.
@@ -102,15 +94,6 @@ func Load() (Config, error) {
 		goPrefixes = []string{"qits." + domain}
 	}
 
-	javaOrigin, javaOriginSet := os.LookupEnv("QITS_MAINTENANCE_JAVA_ORIGIN")
-	if !javaOriginSet {
-		javaOrigin = fmt.Sprintf("http://%s-qits-maintenance:8080", env)
-	}
-	javaOrigin = strings.TrimRight(strings.TrimSpace(javaOrigin), "/")
-	if strings.EqualFold(javaOrigin, "off") || strings.EqualFold(javaOrigin, "false") || strings.EqualFold(javaOrigin, "none") {
-		javaOrigin = ""
-	}
-
 	cfg := Config{
 		Addr:            envOr("QITS_ADDR", ":8080"),
 		TLSAddr:         envOr("QITS_TLS_ADDR", ":443"),
@@ -126,7 +109,6 @@ func Load() (Config, error) {
 		DeploymentsURL: peer("QITS_MAINTENANCE_TARGETS_DEPLOYMENTS_URL", "deployments", ""),
 		SystemURL:      peer("QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "system", ""),
 		ArtifactsURL:   peer("QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL", "registry", ""),
-		TogglesURL:     peer("QITS_TOGGLES_URL", "toggles", ""),
 
 		MavenRegistryURL: peer("QITS_MAINTENANCE_REGISTRIES_MAVEN_URL", "registry", "/artifacts/maven/maven"),
 		NPMRegistryURL:   peer("QITS_MAINTENANCE_REGISTRIES_NPM_URL", "registry", "/artifacts/npm/npm"),
@@ -162,10 +144,6 @@ func Load() (Config, error) {
 			Gate: envBool("QITS_INGRESS_AUTH_ENABLED", true),
 			CORS: envBool("QITS_INGRESS_CORS_ENABLED", true),
 		},
-
-		JavaOrigin:      javaOrigin,
-		ToggleSlug:      envOr("QITS_MAINTENANCE_GO_TOGGLE", "maintenance-go"),
-		ToggleDefaultOn: envBool("QITS_MAINTENANCE_GO_DEFAULT", false),
 	}
 	return cfg, nil
 }

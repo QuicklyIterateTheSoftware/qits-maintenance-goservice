@@ -498,6 +498,12 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 			_ = d.Q.SetRepositoryReofferOwedAt(ctx, store.SetRepositoryReofferOwedAtParams{Name: p.Candidate.Repository, ReofferOwedAt: nil})
 			d.invalidateListing(*row.CatalogID)
 			opened = append(opened, res.RequestID)
+			if d.Log != nil {
+				d.Log.Info("opened main-only bump release request",
+					"repository", p.Candidate.Repository,
+					"requestId", res.RequestID,
+					"changes", len(p.Candidate.Changes))
+			}
 		case "RETRY":
 			// Retry on next tick.
 		default:

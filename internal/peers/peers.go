@@ -64,20 +64,6 @@ func (c *Client) get(ctx context.Context, rawURL string, hdrOut ...*http.Header)
 	return resp.StatusCode, body, err
 }
 
-// FetchJavaJSON fetches an authenticated GET path from the legacy Java origin
-// during one-time cutover backfill, reusing Client.get over HTTPS so httpx
-// attaches the service's qits:system bearer token.
-func (c *Client) FetchJavaJSON(ctx context.Context, path string) (int, []byte, error) {
-	base := c.Cfg.JavaOrigin
-	if c.Cfg.Domain != "" && strings.HasPrefix(base, "http://") {
-		base = fmt.Sprintf("https://maintenance-java.qits.%s", c.Cfg.Domain)
-	}
-	if base == "" {
-		return 0, nil, errors.New("java origin is not configured")
-	}
-	return c.get(ctx, base+path)
-}
-
 func (c *Client) postJSON(ctx context.Context, rawURL string, payload any) (int, []byte, error) {
 	b, err := json.Marshal(payload)
 	if err != nil {

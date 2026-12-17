@@ -1,6 +1,6 @@
 // Command qits-maintenance-goservice is qits-maintenance in Go (qits-4039):
 // answers the estate dependency graph from PostgreSQL rather than in-process
-// memory, with a qits-toggles-gated cutover proxy to legacy Java qits-maintenance.
+// memory.
 package main
 
 import (
@@ -22,9 +22,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
-	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
-	"qits.wohlben.eu/qits-maintenance-goservice/internal/backfill"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
@@ -40,7 +38,6 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
-	"qits.wohlben.eu/qits-maintenance-goservice/internal/upstream"
 	"qits.wohlben.eu/qits-maintenance-goservice/migrations"
 )
 
@@ -161,25 +158,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 
-	var toggleClient *toggles.Client
-	if cfg.ToggleSlug != "" && cfg.TogglesURL != "" {
-		toggleClient, err = toggles.New(toggles.Options{
-			URL:        cfg.TogglesURL,
-			Tokens:     tokens,
-			HTTP:       httpx.NewClient(nil),
-			OnBehalfOf: func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
-			Logger:     log,
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	proxy, err := upstream.New(cfg.JavaOrigin, toggleClient, cfg.ToggleSlug, cfg.ToggleDefaultOn, log)
-	if err != nil {
-		return err
-	}
-
 	wq := newWorkQueue(ctx, log)
 	peerClient := peers.New(cfg, tokens)
 	queries := store.New(pool)
@@ -278,20 +256,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	go esBus.Run(ctx)
 
 	// Background schedules: refresh mt_latest_adoption, sweep pending SBOMs, bump dispatch tick.
-	go runSchedules(ctx, cfg, proxy, adoptionSvc, sbomSvc, bumpDispatcher, log)
-
-	// One-time idempotent cutover backfill from legacy Java if mt_artifact is empty.
-	if cfg.JavaOrigin != "" {
-		go backfill.RunIfEmpty(ctx, backfill.Deps{
-			Q:        queries,
-			Java:     peerClient,
-			Deployed: peerClient,
-			Sbom:     sbomSvc,
-			Scan:     scanSvc,
-			Adoption: adoptionSvc,
-			Log:      log,
-		})
-	}
+	go runSchedules(ctx, cfg, adoptionSvc, sbomSvc, bumpDispatcher, log)
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
@@ -308,7 +273,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		SbomCheck:     sbomCheckSvc,
 		Scan:          scanSvc,
 		Bumps:         bumpDispatcher,
-		Proxy:         proxy,
 		Probes:        &probes,
 		Log:           log,
 	})
@@ -337,16 +301,14 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	log.Info("qits-maintenance-goservice listening",
 		"addr", plain.Addr().String(),
 		"tls", secure != nil,
-		"gate", certificate != nil && cfg.Ingress.Gate,
-		"javaProxy", proxy.Enabled(),
-		"toggleSlug", cfg.ToggleSlug)
+		"gate", certificate != nil && cfg.Ingress.Gate)
 	if listening != nil {
 		listening(plain.Addr(), secure)
 	}
 	return tlsserve.Serve(ctx, handler, opts)
 }
 
-func runSchedules(ctx context.Context, cfg config.Config, proxy *upstream.Proxy, adopt adoption.Service, sboms sbom.Service, disp *bump.Dispatcher, log *slog.Logger) {
+func runSchedules(ctx context.Context, cfg config.Config, adopt adoption.Service, sboms sbom.Service, disp *bump.Dispatcher, log *slog.Logger) {
 	adoptEvery := cfg.AdoptionRefreshEvery
 	if adoptEvery <= 0 {
 		adoptEvery = 60 * time.Second
@@ -373,13 +335,9 @@ func runSchedules(ctx context.Context, cfg config.Config, proxy *upstream.Proxy,
 				}
 			}
 		case <-sbomTicker.C:
-			if proxy == nil || proxy.UseGo(ctx) {
-				_ = sboms.SweepPending(ctx, 50)
-			}
+			_ = sboms.SweepPending(ctx, 50)
 		case <-bumpTicker.C:
-			// Only dispatch bumps when Go owns maintenance (toggle on or proxy disabled),
-			// so Java and Go never double-dispatch during cutover.
-			if cfg.BumpEnabled && (proxy == nil || proxy.UseGo(ctx)) {
+			if cfg.BumpEnabled {
 				if _, err := disp.Tick(ctx); err != nil {
 					log.Warn("bump dispatch tick failed", "error", err)
 				}

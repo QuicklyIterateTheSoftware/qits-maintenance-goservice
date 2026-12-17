@@ -1,6 +1,5 @@
 // Package server wires the HTTP mux for qits-maintenance-goservice:
-// health probes, OpenAPI docs, role-checked API routes, and the toggle-gated
-// cutover proxy to legacy Java qits-maintenance.
+// health probes, OpenAPI docs, and role-checked API routes.
 package server
 
 import (
@@ -27,7 +26,6 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
-	"qits.wohlben.eu/qits-maintenance-goservice/internal/upstream"
 )
 
 var reFullSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
@@ -74,7 +72,6 @@ type Deps struct {
 	SbomCheck     *sbomcheck.Service
 	Scan          scan.Service
 	Bumps         *bump.Dispatcher
-	Proxy         *upstream.Proxy
 	Probes        *health.Registry
 	Log           *slog.Logger
 }
@@ -110,11 +107,7 @@ func Register(mux Mux, d Deps) {
 		return h
 	}
 	gate := func(roles []string, goHandler http.HandlerFunc) http.Handler {
-		var h http.Handler = goHandler
-		if d.Proxy != nil {
-			h = d.Proxy.Gate(h)
-		}
-		return protect(roles, h)
+		return protect(roles, goHandler)
 	}
 
 	// Graph & artifact endpoints implemented natively in PostgreSQL.

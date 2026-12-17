@@ -317,24 +317,3 @@ FROM mt_bump
 WHERE trigger = 'SCHEDULED'
 GROUP BY repository;
 
--- name: CountArtifacts :one
-SELECT COUNT(*)::bigint FROM mt_artifact;
-
--- name: InsertBumpIfAbsent :exec
-INSERT INTO mt_bump (
-    id, repository, group_name, mode, branch, environment, trigger,
-    ci_event_id, ci_run_id, ci_run_status, status, changes,
-    started_at, finished_at, message, result_sha,
-    release_request_id, release_state, release_detail, release_state_at,
-    base_ref, replace_head, failed_step_index, failed_step_image,
-    failed_step_exit, failure_excerpt
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12,
-    $13, $14, $15, $16,
-    $17, $18, $19, $20,
-    $21, $22, $23, $24,
-    $25, $26
-)
-ON CONFLICT (id) DO NOTHING;
-

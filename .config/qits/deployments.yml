@@ -1,14 +1,11 @@
-# How qits-deployments deploys qits-maintenance-goservice (qits-4039, cutover phase).
+# How qits-deployments deploys qits-maintenance-goservice (qits-4039).
 #
-# Runs beside legacy Java qits-maintenance during cutover (`takes_host_from: qits-maintenance`),
-# with its own fresh Postgres databases (`qits_maintenance_goservice` and
-# `qits_maintenance_goservice_eventstream`), own `idp:client`, and temporary cutover proxy
-# (`QITS_MAINTENANCE_JAVA_ORIGIN`, default `http://<env>-qits-maintenance:8080`) forwarding
-# unported or toggled-off routes to legacy Java until cutover completes.
+# Owns host: maintenance (maintenance.qits.<domain>) alone with direct TLS ingress on
+# qits-private, backed by its own Postgres databases (qits_maintenance_goservice and
+# qits_maintenance_goservice_eventstream) and idp:client.
 
 application: qits-maintenance-goservice
 host: maintenance
-takes_host_from: qits-maintenance
 routes: /maintenance
 exposure: private
 
