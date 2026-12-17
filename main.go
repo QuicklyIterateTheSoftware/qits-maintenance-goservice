@@ -21,9 +21,11 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/ingress"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
@@ -122,18 +124,31 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	queries := store.New(pool)
 	graphSvc := graph.Service{Q: queries, Log: log}
 	readsSvc := reads.Service{Q: queries}
+	adoptionSvc := adoption.Service{
+		Q:            queries,
+		Graph:        graphSvc,
+		CacheEnabled: cfg.AdoptionLatestCache,
+		Log:          log,
+	}
+	inventorySvc := inventory.Service{
+		Q:     queries,
+		Graph: graphSvc,
+		Log:   log,
+	}
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
 	probes.AddReadiness("eventstream database", esdb.Ping)
 
 	appHandler := server.New(server.Deps{
-		Auth:   validator,
-		Graph:  graphSvc,
-		Reads:  readsSvc,
-		Proxy:  proxy,
-		Probes: &probes,
-		Log:    log,
+		Auth:      validator,
+		Graph:     graphSvc,
+		Reads:     readsSvc,
+		Adoption:  adoptionSvc,
+		Inventory: inventorySvc,
+		Proxy:     proxy,
+		Probes:    &probes,
+		Log:       log,
 	})
 	handler := ingress.Wrap(appHandler, ingressOptions(cfg, certificate, validator, tokens, log))
 

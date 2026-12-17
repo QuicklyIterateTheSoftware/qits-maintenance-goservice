@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
@@ -16,7 +17,10 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-maintenance-goservice/docs"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/upstream"
 )
@@ -35,6 +39,15 @@ var (
 		"qits:system",
 		"qits:agent",
 	}
+	ReadWithCIRoles = []string{
+		"qits:admin",
+		"qits:admin-agent",
+		"qits:desk-admin",
+		"qits:desk",
+		"qits:system",
+		"qits:agent",
+		"qits:ci-run",
+	}
 	WriteRoles = []string{
 		"qits:admin",
 		"qits:admin-agent",
@@ -46,12 +59,14 @@ var (
 
 // Deps are the dependencies injected into the HTTP server.
 type Deps struct {
-	Auth   *auth.Validator
-	Graph  graph.Service
-	Reads  reads.Service
-	Proxy  *upstream.Proxy
-	Probes *health.Registry
-	Log    *slog.Logger
+	Auth      *auth.Validator
+	Graph     graph.Service
+	Reads     reads.Service
+	Adoption  adoption.Service
+	Inventory inventory.Service
+	Proxy     *upstream.Proxy
+	Probes    *health.Registry
+	Log       *slog.Logger
 }
 
 // Mux is the subset of *http.ServeMux needed to register routes (compatible with contracts.Mux).
@@ -238,25 +253,166 @@ func Register(mux Mux, d Deps) {
 		_, _ = w.Write(raw)
 	}))
 
+	// Adoption endpoints (PostgreSQL recursive closure + SQL adoption matching + mt_latest_adoption).
+	mux.Handle("GET /maintenance/api/adoption/by-release", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		repo := strings.TrimSpace(r.URL.Query().Get("repository"))
+		ver := strings.TrimSpace(r.URL.Query().Get("version"))
+		if repo == "" || ver == "" {
+			writeError(w, http.StatusBadRequest, "a by-release lookup names both a repository and a version")
+			return
+		}
+		resp, err := d.Adoption.ByRelease(r.Context(), repo, ver)
+		if err != nil {
+			logError(d.Log, "adoption by-release failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to compute release adoption")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/adoption/latest", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		project := strings.TrimSpace(r.URL.Query().Get("project"))
+		resp, err := d.Adoption.Latest(r.Context(), project)
+		if err != nil {
+			logError(d.Log, "adoption latest failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to compute latest adoption")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	// Inventory, dependency, keep-set, and bump read endpoints.
+	mux.Handle("GET /maintenance/api/repositories", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		resp, err := d.Inventory.Repositories(r.Context())
+		if err != nil {
+			logError(d.Log, "list repositories failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to list repositories")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/repositories/{name}", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		resp, err := d.Inventory.Repository(r.Context(), name)
+		if err != nil {
+			writeInventoryError(w, d.Log, "get repository failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/dependencies", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		nameGlob := r.URL.Query().Get("name")
+		if strings.TrimSpace(nameGlob) == "" {
+			nameGlob = "*"
+		}
+		kindRaw := strings.TrimSpace(r.URL.Query().Get("kind"))
+		kind := ""
+		if kindRaw != "" {
+			upper := strings.ToUpper(kindRaw)
+			if upper != pending.KindInternal && upper != pending.KindExternal {
+				writeError(w, http.StatusBadRequest, "kind must be INTERNAL or EXTERNAL, not '"+kindRaw+"'")
+				return
+			}
+			kind = upper
+		}
+		resp, err := d.Inventory.Dependencies(r.Context(), nameGlob, kind)
+		if err != nil {
+			logError(d.Log, "list dependencies failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to list dependencies")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/pins", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		resp, err := d.Inventory.Pins(r.Context())
+		if err != nil {
+			writeInventoryError(w, d.Log, "list dependency pins failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/pins/images", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		resp, err := d.Inventory.Images(r.Context())
+		if err != nil {
+			writeInventoryError(w, d.Log, "list image pins failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/bumps", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		repo := strings.TrimSpace(r.URL.Query().Get("repository"))
+		limit := parseLimit(r.URL.Query().Get("limit"), 50)
+		resp, err := d.Inventory.Bumps(r.Context(), repo, limit)
+		if err != nil {
+			logError(d.Log, "list bumps failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to list bumps")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/bumps/pending", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		limit := parseLimit(r.URL.Query().Get("limit"), 50)
+		resp, err := d.Inventory.PendingBumps(r.Context(), limit)
+		if err != nil {
+			logError(d.Log, "list pending bumps failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to list pending bumps")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/bumps/{id}", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		resp, err := d.Inventory.Bump(r.Context(), id)
+		if err != nil {
+			writeInventoryError(w, d.Log, "get bump failed", err)
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
 	// Remaining OpenAPI routes — wired for OpenAPI parity and toggle-gated proxy fallback
 	// until each domain package lands in Go.
-	mux.Handle("GET /maintenance/api/adoption/by-release", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/adoption/latest", fallback(ReadRoles))
 	mux.Handle("POST /maintenance/api/artifacts/ingest", fallback(WriteRoles))
-	mux.Handle("GET /maintenance/api/bumps", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/bumps/pending", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/bumps/standing", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/bumps/{id}", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/dependencies", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/deployed-pacts", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/deployed-pacts/interactions", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/pins", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/pins/images", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/repositories", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/repositories/{name}", fallback(ReadRoles))
+	mux.Handle("GET /maintenance/api/deployed-pacts", fallback(ReadWithCIRoles))
+	mux.Handle("GET /maintenance/api/deployed-pacts/interactions", fallback(ReadWithCIRoles))
 	mux.Handle("POST /maintenance/api/sbom-check/runs", fallback(WriteRoles))
 	mux.Handle("POST /maintenance/api/scans", fallback(WriteRoles))
-	mux.Handle("GET /maintenance/api/userflows/traces", fallback(ReadRoles))
+	mux.Handle("GET /maintenance/api/userflows/traces", fallback(ReadWithCIRoles))
+}
+
+func parseLimit(raw string, def int) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return def
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return def
+	}
+	return n
+}
+
+func writeInventoryError(w http.ResponseWriter, log *slog.Logger, msg string, err error) {
+	switch {
+	case errors.Is(err, inventory.ErrNotFound):
+		writeError(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, inventory.ErrEmptyInventory),
+		errors.Is(err, inventory.ErrEmptyImageKeepSet),
+		errors.Is(err, inventory.ErrDeploymentsUnanswered),
+		errors.Is(err, inventory.ErrUnrecordedDeployment):
+		writeError(w, http.StatusServiceUnavailable, err.Error())
+	default:
+		logError(log, msg, err)
+		writeError(w, http.StatusInternalServerError, msg)
+	}
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -266,7 +422,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"error": message})
+	writeJSON(w, status, map[string]string{"message": message})
 }
 
 func logError(log *slog.Logger, msg string, err error) {
