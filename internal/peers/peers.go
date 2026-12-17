@@ -657,15 +657,29 @@ func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestLi
 
 // RequestMainOnly asks qits-release for a LOWEST-priority main-only release request carrying changes.
 func (c *Client) RequestMainOnly(ctx context.Context, repoID, branch string, changes []pending.Change) bump.RequestOutcome {
+	return c.askRelease(ctx, repoID, branch, "LOWEST", changes)
+}
+
+// AskBump asks qits-release to carry changes in the repository's open release
+// request (qits-4064). It sends no priority, so main keeps the priority it has
+// in that request.
+func (c *Client) AskBump(ctx context.Context, repoID, branch string, changes []pending.Change) bump.RequestOutcome {
+	return c.askRelease(ctx, repoID, branch, "", changes)
+}
+
+// askRelease posts an open with changes to
+// /release/api/repositories/{repoId}/release-requests. qits-release answers
+// {"request": {...}, "placement": {"outcome": ...}}.
+func (c *Client) askRelease(ctx context.Context, repoID, branch, priority string, changes []pending.Change) bump.RequestOutcome {
 	if c.Cfg.ReleaseURL == "" {
 		return bump.RequestOutcome{Outcome: "RETRY", Message: "qits-release URL is not configured"}
 	}
 	u := fmt.Sprintf("%s/release/api/repositories/%s/release-requests", c.Cfg.ReleaseURL, url.PathEscape(repoID))
-	status, body, err := c.postJSON(ctx, u, map[string]any{
-		"branch":   branch,
-		"priority": "LOWEST",
-		"changes":  changes,
-	})
+	body := map[string]any{"branch": branch, "changes": changes}
+	if priority != "" {
+		body["priority"] = priority
+	}
+	status, answer, err := c.postJSON(ctx, u, body)
 	if err != nil {
 		return bump.RequestOutcome{Outcome: "RETRY", Message: err.Error()}
 	}
@@ -673,11 +687,16 @@ func (c *Client) RequestMainOnly(ctx context.Context, repoID, branch string, cha
 		return bump.RequestOutcome{Outcome: "RETRY", Message: fmt.Sprintf("HTTP %d", status)}
 	}
 	if status < 200 || status >= 300 {
-		return bump.RequestOutcome{Outcome: "REFUSED", Message: fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body)))}
+		return bump.RequestOutcome{Outcome: "REFUSED", Message: fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(answer)))}
 	}
 	var doc struct {
-		ID string `json:"id"`
+		Request struct {
+			ID string `json:"id"`
+		} `json:"request"`
+		Placement struct {
+			Outcome string `json:"outcome"`
+		} `json:"placement"`
 	}
-	_ = json.Unmarshal(body, &doc)
-	return bump.RequestOutcome{Outcome: "REQUESTED", RequestID: doc.ID}
+	_ = json.Unmarshal(answer, &doc)
+	return bump.RequestOutcome{Outcome: "REQUESTED", RequestID: doc.Request.ID, Placement: doc.Placement.Outcome}
 }

@@ -102,6 +102,8 @@ type RequestListing struct {
 type RequestOutcome struct {
 	Outcome   string // "REQUESTED", "RETRY", "REFUSED"
 	RequestID string
+	// Placement is qits-release's placement outcome: CREATED, JOINED or PRESENT.
+	Placement string
 	Message   string
 }
 
@@ -109,6 +111,10 @@ type RequestOutcome struct {
 type ReleaseClient interface {
 	ListRequests(ctx context.Context, repoID string) RequestListing
 	RequestMainOnly(ctx context.Context, repoID, branch string, changes []pending.Change) RequestOutcome
+	// AskBump asks for the owed changes on main with no priority: qits-release
+	// adds the ask to the repository's open request, whose pre-run writes the
+	// bump (qits-4064).
+	AskBump(ctx context.Context, repoID, branch string, changes []pending.Change) RequestOutcome
 }
 
 // --- BumpOrder ---------------------------------------------------------------
@@ -464,6 +470,9 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
+	if d.Releases != nil && d.Cfg.BumpEnabled && d.Cfg.BumpInternalAuto {
+		d.inline(ctx, now, candidates)
+	}
 	dec := d.explain(ctx, now, candidates, producers)
 	if d.Releases == nil || len(dec.picks) == 0 {
 		return nil, nil
@@ -511,6 +520,93 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 		}
 	}
 	return opened, nil
+}
+
+// inline asks qits-release to carry the owed bump in a repository's OPEN
+// request (qits-4064). Such a repository is held, so no main-only request
+// opens for it; this ask is what puts the bump into the open request's
+// pre-run, as Java's dependency-bump automation did at every fold until
+// qits-3381/qits-3382 moved it to qits-release. A release in flight is not
+// asked: its tag is cut. The ask is remembered on the request, so the same
+// list is asked once; a newer list (an upstream released) is asked again,
+// and qits-release runs the bump again with it. No CI room is needed, as no
+// request opens.
+func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Candidate) {
+	for _, c := range candidates {
+		if !c.Held {
+			continue
+		}
+		row, err := d.Q.GetRepository(ctx, c.Repository)
+		if err != nil || row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
+			continue
+		}
+		listing := d.cachedListing(ctx, *row.CatalogID, now)
+		if !listing.Readable {
+			continue
+		}
+		var open *ListedRequest
+		for i, r := range listing.Requests {
+			if r.Open {
+				open = &listing.Requests[i]
+				break
+			}
+		}
+		if open == nil {
+			continue
+		}
+		memo, err := d.Q.GetReleaseRequestMemo(ctx, open.ID)
+		known := err == nil
+		if known && memo.Changes != nil && sameChanges(*memo.Changes, c.Changes) {
+			continue
+		}
+		branch := "main"
+		if row.MainBranch != nil && strings.TrimSpace(*row.MainBranch) != "" {
+			branch = strings.TrimSpace(*row.MainBranch)
+		}
+		res := d.Releases.AskBump(ctx, *row.CatalogID, branch, c.Changes)
+		switch res.Outcome {
+		case "REQUESTED":
+		case "RETRY":
+			continue
+		default:
+			d.markRefused(c.Repository, now)
+			if d.Log != nil {
+				d.Log.Warn("qits-release refused the bump ask for an open request",
+					"repository", c.Repository, "requestId", open.ID, "message", res.Message)
+			}
+			continue
+		}
+		rawChanges, _ := json.Marshal(c.Changes)
+		chStr := string(rawChanges)
+		id := res.RequestID
+		if id == "" {
+			id = open.ID
+		}
+		params := store.UpsertReleaseRequestMemoParams{
+			RequestID: id, Repository: c.Repository, Branch: &branch, Changes: &chStr, UpdatedAt: now,
+		}
+		switch {
+		case res.Placement == "CREATED":
+			// The open request ended in between, so the ask opened a new one:
+			// it is a main-only request like the dispatcher's own.
+			purpose := "MAIN_ONLY"
+			params.Opened, params.Purpose, params.OpenedAt = true, &purpose, &now
+		case id == open.ID && known:
+			params.Opened, params.Purpose, params.OpenedAt = memo.Opened, memo.Purpose, memo.OpenedAt
+			params.Branch = memo.Branch
+			params.UpstreamRestarts, params.UpstreamRestartedAt = memo.UpstreamRestarts, memo.UpstreamRestartedAt
+			params.WithdrawnAt, params.WithdrawnReason = memo.WithdrawnAt, memo.WithdrawnReason
+		default:
+			purpose := "INLINE"
+			params.Purpose = &purpose
+		}
+		_ = d.Q.UpsertReleaseRequestMemo(ctx, params)
+		d.invalidateListing(*row.CatalogID)
+		if d.Log != nil {
+			d.Log.Info("asked qits-release to carry an owed bump in the open release request",
+				"repository", c.Repository, "requestId", id, "placement", res.Placement, "changes", len(c.Changes))
+		}
+	}
 }
 
 type decision struct {
