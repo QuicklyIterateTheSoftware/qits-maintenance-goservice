@@ -19,8 +19,10 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
@@ -560,4 +562,120 @@ func (c *Client) Drop(ctx context.Context, ticketID string) error {
 		return fmt.Errorf("projects drop ticket HTTP %d", status)
 	}
 	return nil
+}
+
+// --- bump.CIRoomReader & bump.ReleaseClient ----------------------------------
+
+// ReadCIRoom reads GET /system/api/targets from qits-system.
+func (c *Client) ReadCIRoom(ctx context.Context) bump.CIRoomReading {
+	if c.Cfg.SystemURL == "" {
+		return bump.CIRoomReading{Readable: false, Error: "qits-system URL is not configured"}
+	}
+	status, body, err := c.get(ctx, c.Cfg.SystemURL+"/system/api/targets")
+	if err != nil {
+		return bump.CIRoomReading{Readable: false, Error: "qits-system unreachable: " + err.Error()}
+	}
+	if status < 200 || status >= 300 {
+		return bump.CIRoomReading{Readable: false, Error: fmt.Sprintf("qits-system answered %d", status)}
+	}
+	var doc struct {
+		Targets []struct {
+			Connected     bool `json:"connected"`
+			Quarantined   bool `json:"quarantined"`
+			ReleaseMemory *struct {
+				RequestsAtOnce int `json:"requestsAtOnce"`
+				RequestsFree   int `json:"requestsFree"`
+				Provisioned    int `json:"provisioned"`
+			} `json:"releaseMemory"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return bump.CIRoomReading{Readable: false, Error: "qits-system targets did not parse: " + err.Error()}
+	}
+	targets := make([]bump.TargetInfo, 0, len(doc.Targets))
+	for _, t := range doc.Targets {
+		ti := bump.TargetInfo{Connected: t.Connected, Quarantined: t.Quarantined}
+		if t.ReleaseMemory != nil {
+			ti.RequestsAtOnce = t.ReleaseMemory.RequestsAtOnce
+			ti.RequestsFree = t.ReleaseMemory.RequestsFree
+			ti.Provisioned = t.ReleaseMemory.Provisioned
+		}
+		targets = append(targets, ti)
+	}
+	return bump.CIRoomReading{Readable: true, Targets: targets}
+}
+
+// ListRequests reads GET /release/api/repositories/{repoId}/release-requests.
+func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestListing {
+	if c.Cfg.ReleaseURL == "" {
+		return bump.RequestListing{Readable: false}
+	}
+	u := fmt.Sprintf("%s/release/api/repositories/%s/release-requests", c.Cfg.ReleaseURL, url.PathEscape(repoID))
+	status, body, err := c.get(ctx, u)
+	if err != nil || status < 200 || status >= 300 {
+		return bump.RequestListing{Readable: false}
+	}
+	var raw []struct {
+		ID            string `json:"id"`
+		State         string `json:"state"`
+		Placed        bool   `json:"placed"`
+		PublishStatus string `json:"publishStatus"`
+		DeployStatus  string `json:"deployStatus"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		var wrapped struct {
+			Requests []struct {
+				ID            string `json:"id"`
+				State         string `json:"state"`
+				Placed        bool   `json:"placed"`
+				PublishStatus string `json:"publishStatus"`
+				DeployStatus  string `json:"deployStatus"`
+			} `json:"requests"`
+		}
+		if err2 := json.Unmarshal(body, &wrapped); err2 != nil {
+			return bump.RequestListing{Readable: false}
+		}
+		raw = wrapped.Requests
+	}
+	out := make([]bump.ListedRequest, 0, len(raw))
+	for _, r := range raw {
+		st := strings.ToUpper(r.State)
+		isOpen := st == "PENDING" || st == "FOLDED" || st == "READY" || st == "CONFLICTED" || st == "REJECTED"
+		isInFlight := st == "RELEASED" && !strings.EqualFold(r.PublishStatus, "FAILED") && !strings.EqualFold(r.DeployStatus, "FAILED")
+		out = append(out, bump.ListedRequest{
+			ID:       r.ID,
+			State:    st,
+			Open:     isOpen,
+			InFlight: isInFlight,
+			Placed:   r.Placed,
+		})
+	}
+	return bump.RequestListing{Readable: true, Requests: out}
+}
+
+// RequestMainOnly asks qits-release for a LOWEST-priority main-only release request carrying changes.
+func (c *Client) RequestMainOnly(ctx context.Context, repoID, branch string, changes []pending.Change) bump.RequestOutcome {
+	if c.Cfg.ReleaseURL == "" {
+		return bump.RequestOutcome{Outcome: "RETRY", Message: "qits-release URL is not configured"}
+	}
+	u := fmt.Sprintf("%s/release/api/repositories/%s/release-requests", c.Cfg.ReleaseURL, url.PathEscape(repoID))
+	status, body, err := c.postJSON(ctx, u, map[string]any{
+		"branch":   branch,
+		"priority": "LOWEST",
+		"changes":  changes,
+	})
+	if err != nil {
+		return bump.RequestOutcome{Outcome: "RETRY", Message: err.Error()}
+	}
+	if status >= 500 || status == http.StatusTooManyRequests {
+		return bump.RequestOutcome{Outcome: "RETRY", Message: fmt.Sprintf("HTTP %d", status)}
+	}
+	if status < 200 || status >= 300 {
+		return bump.RequestOutcome{Outcome: "REFUSED", Message: fmt.Sprintf("HTTP %d: %s", status, strings.TrimSpace(string(body)))}
+	}
+	var doc struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal(body, &doc)
+	return bump.RequestOutcome{Outcome: "REQUESTED", RequestID: doc.ID}
 }

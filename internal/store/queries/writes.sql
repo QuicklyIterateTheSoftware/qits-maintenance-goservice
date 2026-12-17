@@ -242,3 +242,78 @@ WHERE UPPER(kind) = ANY(sqlc.arg(kinds)::text[])
   AND LOWER(ecosystem) IN ('maven', 'npm', 'docker', 'go')
   AND (sqlc.arg(repository)::text = '' OR repository = sqlc.arg(repository)::text)
 ORDER BY ecosystem ASC, name ASC;
+
+-- name: ListActiveBumps :many
+SELECT id, repository, group_name, status, mode, started_at
+FROM mt_bump
+WHERE status IN ('REQUESTED', 'RUNNING')
+ORDER BY started_at ASC;
+
+-- name: ListAllProducers :many
+-- Newest mt_artifact per (ecosystem, name) -> canonical producing repository (including contracts, for BumpOrder).
+WITH repo_ranked AS (
+    SELECT
+        name,
+        catalog_id,
+        status,
+        ROW_NUMBER() OVER (
+            PARTITION BY catalog_id
+            ORDER BY
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
+                last_scan_at DESC NULLS LAST,
+                name ASC
+        ) AS rn
+    FROM mt_repository
+    WHERE catalog_id IS NOT NULL AND btrim(catalog_id) <> ''
+),
+catalog_winners AS (
+    SELECT catalog_id, name AS live_name, status AS winner_status
+    FROM repo_ranked
+    WHERE rn = 1
+),
+spelling_map AS (
+    SELECT catalog_id AS spelling, live_name AS canonical
+    FROM catalog_winners
+    UNION ALL
+    SELECT r.name AS spelling, w.live_name AS canonical
+    FROM mt_repository r
+    JOIN catalog_winners w ON w.catalog_id = r.catalog_id
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+      AND w.live_name <> r.name
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+newest AS (
+    SELECT DISTINCT ON (LOWER(ecosystem), name)
+        ecosystem,
+        name,
+        repository
+    FROM mt_artifact
+    WHERE name IS NOT NULL AND repository IS NOT NULL
+    ORDER BY LOWER(ecosystem), name, occurred_at DESC NULLS LAST, version DESC
+)
+SELECT
+    n.ecosystem,
+    n.name,
+    COALESCE(sm.canonical, n.repository)::text AS repository
+FROM newest n
+LEFT JOIN spelling_map sm ON sm.spelling = n.repository
+ORDER BY n.ecosystem ASC, n.name ASC;
+
+-- name: GetNewestOpenedReleaseRequest :one
+SELECT *
+FROM mt_release_request
+WHERE repository = $1 AND opened = TRUE AND purpose = $2
+ORDER BY opened_at DESC NULLS LAST, updated_at DESC
+LIMIT 1;
+
+-- name: GetReleaseRequestMemo :one
+SELECT *
+FROM mt_release_request
+WHERE request_id = $1;
+
+-- name: ListLastDispatchedByRepository :many
+SELECT repository, MAX(started_at)::timestamptz AS last_started_at
+FROM mt_bump
+WHERE trigger = 'SCHEDULED'
+GROUP BY repository;
+

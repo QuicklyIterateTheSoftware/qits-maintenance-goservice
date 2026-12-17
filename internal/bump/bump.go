@@ -1,0 +1,928 @@
+// Package bump implements BumpOrder, QuietHours, and BumpDispatcher
+// (GET /maintenance/api/bumps/standing + periodic dispatch tick), using
+// PostgreSQL queries for behind pins and strictly TTL-bounded in-memory caches.
+package bump
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
+)
+
+// --- DTOs matching GET /maintenance/api/bumps/standing verbatim --------------
+
+type StandingChangeDTO struct {
+	Ecosystem string  `json:"ecosystem"`
+	Name      string  `json:"name"`
+	From      *string `json:"from"`
+	To        string  `json:"to"`
+}
+
+type StandingEntryDTO struct {
+	Repository string              `json:"repository"`
+	Reason     string              `json:"reason"`
+	BlockedBy  []string            `json:"blockedBy"`
+	Changes    []StandingChangeDTO `json:"changes"`
+	OwedSince  *time.Time          `json:"owedSince"`
+}
+
+type StandingPickDTO struct {
+	Repository  string   `json:"repository"`
+	CycleBroken bool     `json:"cycleBroken"`
+	BlockedBy   []string `json:"blockedBy"`
+}
+
+type StandingDTO struct {
+	Outcome  string             `json:"outcome"`
+	Summary  string             `json:"summary"`
+	Capacity *int               `json:"capacity"`
+	Free     *int               `json:"free"`
+	CIQueued *int               `json:"ciQueued"`
+	Owed     int                `json:"owed"`
+	Held     int                `json:"held"`
+	Picks    []StandingPickDTO  `json:"picks"`
+	Standing []StandingEntryDTO `json:"standing"`
+	Refused  []string           `json:"refused"`
+}
+
+// --- External peer interfaces for BumpDispatcher -----------------------------
+
+// TargetInfo summarizes one target node's release capacity from qits-system.
+type TargetInfo struct {
+	Connected      bool
+	Quarantined    bool
+	RequestsAtOnce int
+	RequestsFree   int
+	Provisioned    int
+}
+
+// CIRoomReading is the cluster capacity snapshot from qits-system.
+type CIRoomReading struct {
+	Readable bool
+	Error    string
+	CIQueued int
+	Targets  []TargetInfo
+}
+
+// CIRoomReader queries qits-system for release capacity.
+type CIRoomReader interface {
+	ReadCIRoom(ctx context.Context) CIRoomReading
+}
+
+// ListedRequest is one release request returned by qits-release for a repository.
+type ListedRequest struct {
+	ID       string
+	State    string
+	Open     bool
+	InFlight bool
+	Placed   bool
+}
+
+// RequestListing is the response of listing a repository's release requests.
+type RequestListing struct {
+	Readable bool
+	Requests []ListedRequest
+}
+
+// RequestOutcome is the result of opening/asking a main-only release request.
+type RequestOutcome struct {
+	Outcome   string // "REQUESTED", "RETRY", "REFUSED"
+	RequestID string
+	Message   string
+}
+
+// ReleaseClient interacts with qits-release for listing and requesting main-only bumps.
+type ReleaseClient interface {
+	ListRequests(ctx context.Context, repoID string) RequestListing
+	RequestMainOnly(ctx context.Context, repoID, branch string, changes []pending.Change) RequestOutcome
+}
+
+// --- BumpOrder ---------------------------------------------------------------
+
+// Candidate is one repository owed a bump.
+type Candidate struct {
+	Repository string
+	Group      string
+	Changes    []pending.Change
+	Held       bool
+}
+
+// Pick is a candidate chosen for dispatch.
+type Pick struct {
+	Candidate   Candidate
+	BlockedBy   []string
+	CycleBroken bool
+}
+
+// OrderedStanding is one candidate's standing classification (READY, HELD, BLOCKED, CYCLE).
+type OrderedStanding struct {
+	Candidate Candidate
+	Reason    string
+	BlockedBy []string
+}
+
+// NextUpTo selects up to limit candidates (READY first, then at most 1 knot cycle-break).
+func NextUpTo(candidates []Candidate, producers map[string]string, limit int) []Pick {
+	if limit <= 0 || len(candidates) == 0 {
+		return nil
+	}
+	owed := make(map[string]bool, len(candidates))
+	held := make(map[string]bool)
+	for _, c := range candidates {
+		owed[c.Repository] = true
+		if c.Held {
+			held[c.Repository] = true
+		}
+	}
+	blockers := computeBlockers(candidates, owed, producers)
+
+	var picks []Pick
+	var freeBlocked []Candidate
+	for _, c := range candidates {
+		if c.Held {
+			continue
+		}
+		if len(blockers[c.Repository]) == 0 {
+			if len(picks) < limit {
+				picks = append(picks, Pick{Candidate: c, BlockedBy: []string{}, CycleBroken: false})
+			}
+		} else {
+			freeBlocked = append(freeBlocked, c)
+		}
+	}
+
+	if len(picks) < limit && len(freeBlocked) > 0 {
+		// Find a closed knot among free candidates that waits on nothing outside the knot.
+		if brk, ok := findCycleBreak(freeBlocked, blockers, held); ok {
+			picks = append(picks, brk)
+		}
+	}
+	return picks
+}
+
+// Standing classifies every candidate as READY, HELD, BLOCKED, or CYCLE.
+func Standing(candidates []Candidate, producers map[string]string) []OrderedStanding {
+	owed := make(map[string]bool, len(candidates))
+	held := make(map[string]bool)
+	for _, c := range candidates {
+		owed[c.Repository] = true
+		if c.Held {
+			held[c.Repository] = true
+		}
+	}
+	blockers := computeBlockers(candidates, owed, producers)
+	inClosedKnot := closedKnotMembers(candidates, blockers, held)
+
+	out := make([]OrderedStanding, 0, len(candidates))
+	for _, c := range candidates {
+		bl := blockers[c.Repository]
+		reason := "READY"
+		switch {
+		case c.Held:
+			reason = "HELD"
+		case len(bl) > 0 && inClosedKnot[c.Repository]:
+			reason = "CYCLE"
+		case len(bl) > 0:
+			reason = "BLOCKED"
+		}
+		out = append(out, OrderedStanding{
+			Candidate: c,
+			Reason:    reason,
+			BlockedBy: bl,
+		})
+	}
+	return out
+}
+
+func computeBlockers(candidates []Candidate, owed map[string]bool, producers map[string]string) map[string][]string {
+	out := make(map[string][]string, len(candidates))
+	for _, c := range candidates {
+		set := make(map[string]bool)
+		for _, ch := range c.Changes {
+			var pub string
+			if strings.EqualFold(ch.Ecosystem, version.EcosystemGitlink) {
+				pub = ch.Name
+			} else {
+				pub = producers[strings.ToLower(ch.Ecosystem)+" "+ch.Name]
+			}
+			if pub != "" && pub != c.Repository && owed[pub] {
+				set[pub] = true
+			}
+		}
+		list := make([]string, 0, len(set))
+		for k := range set {
+			list = append(list, k)
+		}
+		sort.Strings(list)
+		out[c.Repository] = list
+	}
+	return out
+}
+
+func closedKnotMembers(candidates []Candidate, blockers map[string][]string, held map[string]bool) map[string]bool {
+	ready := make(map[string]bool)
+	for _, c := range candidates {
+		if !c.Held && len(blockers[c.Repository]) == 0 {
+			ready[c.Repository] = true
+		}
+	}
+	// A free blocked node is in a closed knot iff every node reachable along blockers
+	// is neither held nor ready and can reach back to itself (or into a cycle with no escape).
+	freeBlocked := make(map[string]bool)
+	for _, c := range candidates {
+		if !c.Held && len(blockers[c.Repository]) > 0 {
+			freeBlocked[c.Repository] = true
+		}
+	}
+	out := make(map[string]bool)
+	for node := range freeBlocked {
+		// BFS over blockers; if any reachable node is held or ready, it escapes the knot.
+		visited := map[string]bool{node: true}
+		queue := []string{node}
+		escapes := false
+		for len(queue) > 0 {
+			cur := queue[0]
+			queue = queue[1:]
+			for _, next := range blockers[cur] {
+				if held[next] || ready[next] {
+					escapes = true
+					break
+				}
+				if !visited[next] {
+					visited[next] = true
+					queue = append(queue, next)
+				}
+			}
+			if escapes {
+				break
+			}
+		}
+		if !escapes {
+			out[node] = true
+		}
+	}
+	return out
+}
+
+func findCycleBreak(freeBlocked []Candidate, blockers map[string][]string, held map[string]bool) (Pick, bool) {
+	knot := closedKnotMembers(freeBlocked, blockers, held)
+	var best *Candidate
+	for i := range freeBlocked {
+		c := &freeBlocked[i]
+		if !knot[c.Repository] {
+			continue
+		}
+		if best == nil || len(blockers[c.Repository]) < len(blockers[best.Repository]) {
+			best = c
+		}
+	}
+	if best == nil {
+		return Pick{}, false
+	}
+	return Pick{
+		Candidate:   *best,
+		BlockedBy:   blockers[best.Repository],
+		CycleBroken: true,
+	}, true
+}
+
+// --- QuietHours --------------------------------------------------------------
+
+// CoversQuietHours reports whether instant falls in a quiet window like "22:00-06:00".
+func CoversQuietHours(spec, tzName string, now time.Time) bool {
+	spec = strings.TrimSpace(spec)
+	if spec == "" {
+		return false
+	}
+	loc, err := time.LoadLocation(tzName)
+	if err != nil {
+		loc = time.UTC
+	}
+	local := now.In(loc)
+	curMin := local.Hour()*60 + local.Minute()
+	for _, part := range strings.Split(spec, ",") {
+		p := strings.TrimSpace(part)
+		dash := strings.IndexByte(p, '-')
+		if dash <= 0 {
+			continue
+		}
+		start, ok1 := parseHHMM(p[:dash])
+		end, ok2 := parseHHMM(p[dash+1:])
+		if !ok1 || !ok2 {
+			continue
+		}
+		if start <= end {
+			if curMin >= start && curMin < end {
+				return true
+			}
+		} else {
+			if curMin >= start || curMin < end {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func parseHHMM(s string) (int, bool) {
+	parts := strings.SplitN(strings.TrimSpace(s), ":", 2)
+	if len(parts) != 2 {
+		return 0, false
+	}
+	h, err1 := strconv.Atoi(parts[0])
+	m, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, false
+	}
+	return h*60 + m, true
+}
+
+// --- Dispatcher --------------------------------------------------------------
+
+type seenListing struct {
+	listing RequestListing
+	at      time.Time
+}
+
+// Dispatcher implements GET /maintenance/api/bumps/standing and the periodic bump tick.
+// All in-memory maps (listings, refused) are strictly TTL-evicted so memory stays tiny.
+type Dispatcher struct {
+	Q        *store.Queries
+	Cfg      config.Config
+	CIRoom   CIRoomReader
+	Releases ReleaseClient
+	Clock    func() time.Time
+	Log      *slog.Logger
+
+	mu       sync.Mutex
+	listings map[string]seenListing
+	refused  map[string]time.Time
+}
+
+func (d *Dispatcher) now() time.Time {
+	if d.Clock != nil {
+		return d.Clock().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// ClearCaches forgets in-memory refusal and release-listing caches (for tests).
+func (d *Dispatcher) ClearCaches() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.listings = nil
+	d.refused = nil
+}
+
+// Standing computes GET /maintenance/api/bumps/standing without mutating DB state.
+func (d *Dispatcher) Standing(ctx context.Context) (StandingDTO, error) {
+	now := d.now()
+	candidates, refusedList, owedSince, err := d.assess(ctx, now, false)
+	if err != nil {
+		return StandingDTO{}, err
+	}
+	producers, err := d.producers(ctx)
+	if err != nil {
+		return StandingDTO{}, err
+	}
+	dec := d.explain(ctx, now, candidates, producers)
+
+	ordered := Standing(candidates, producers)
+	standingEntries := make([]StandingEntryDTO, 0, len(ordered))
+	for _, entry := range ordered {
+		chs := make([]StandingChangeDTO, 0, len(entry.Candidate.Changes))
+		for _, ch := range entry.Candidate.Changes {
+			chs = append(chs, StandingChangeDTO{
+				Ecosystem: ch.Ecosystem,
+				Name:      ch.Name,
+				From:      ch.From,
+				To:        ch.To,
+			})
+		}
+		standingEntries = append(standingEntries, StandingEntryDTO{
+			Repository: entry.Candidate.Repository,
+			Reason:     entry.Reason,
+			BlockedBy:  entry.BlockedBy,
+			Changes:    chs,
+			OwedSince:  owedSince[entry.Candidate.Repository],
+		})
+	}
+
+	picks := make([]StandingPickDTO, 0, len(dec.picks))
+	for _, p := range dec.picks {
+		picks = append(picks, StandingPickDTO{
+			Repository:  p.Candidate.Repository,
+			CycleBroken: p.CycleBroken,
+			BlockedBy:   p.BlockedBy,
+		})
+	}
+	heldCount := 0
+	for _, c := range candidates {
+		if c.Held {
+			heldCount++
+		}
+	}
+	if refusedList == nil {
+		refusedList = []string{}
+	}
+	return StandingDTO{
+		Outcome:  dec.outcome,
+		Summary:  dec.summary,
+		Capacity: dec.capacity,
+		Free:     dec.free,
+		CIQueued: dec.ciQueued,
+		Owed:     len(candidates),
+		Held:     heldCount,
+		Picks:    picks,
+		Standing: standingEntries,
+		Refused:  refusedList,
+	}, nil
+}
+
+// Tick evaluates standing, updates owed_since stamps, and opens main-only release requests for picks.
+func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
+	now := d.now()
+	candidates, _, _, err := d.assess(ctx, now, true)
+	if err != nil {
+		return nil, err
+	}
+	producers, err := d.producers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	dec := d.explain(ctx, now, candidates, producers)
+	if d.Releases == nil || len(dec.picks) == 0 {
+		return nil, nil
+	}
+	var opened []string
+	for _, p := range dec.picks {
+		row, err := d.Q.GetRepository(ctx, p.Candidate.Repository)
+		if err != nil || row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
+			continue
+		}
+		branch := "main"
+		if row.MainBranch != nil && strings.TrimSpace(*row.MainBranch) != "" {
+			branch = strings.TrimSpace(*row.MainBranch)
+		}
+		res := d.Releases.RequestMainOnly(ctx, *row.CatalogID, branch, p.Candidate.Changes)
+		switch res.Outcome {
+		case "REQUESTED":
+			rawChanges, _ := json.Marshal(p.Candidate.Changes)
+			chStr := string(rawChanges)
+			purpose := "MAIN_ONLY"
+			_ = d.Q.UpsertReleaseRequestMemo(ctx, store.UpsertReleaseRequestMemoParams{
+				RequestID:  res.RequestID,
+				Repository: p.Candidate.Repository,
+				Opened:     true,
+				Purpose:    &purpose,
+				Branch:     &branch,
+				Changes:    &chStr,
+				OpenedAt:   &now,
+				UpdatedAt:  now,
+			})
+			_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: p.Candidate.Repository, OwedSince: nil})
+			_ = d.Q.SetRepositoryReofferOwedAt(ctx, store.SetRepositoryReofferOwedAtParams{Name: p.Candidate.Repository, ReofferOwedAt: nil})
+			d.invalidateListing(*row.CatalogID)
+			opened = append(opened, res.RequestID)
+		case "RETRY":
+			// Retry on next tick.
+		default:
+			d.markRefused(p.Candidate.Repository, now)
+		}
+	}
+	return opened, nil
+}
+
+type decision struct {
+	outcome  string
+	summary  string
+	capacity *int
+	free     *int
+	ciQueued *int
+	picks    []Pick
+}
+
+func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Candidate, producers map[string]string) decision {
+	if !d.Cfg.BumpEnabled {
+		return decision{outcome: "DISABLED", summary: "qits.maintenance.bump.enabled is false"}
+	}
+	if !d.Cfg.BumpInternalAuto {
+		return decision{outcome: "DISABLED", summary: "qits.maintenance.bump.internal.auto is false"}
+	}
+	if len(candidates) == 0 {
+		return decision{outcome: "NOTHING_OWED", summary: "nothing is owed a bump"}
+	}
+	if CoversQuietHours(d.Cfg.BumpQuietHours, d.Cfg.TimeZone, now) {
+		return decision{
+			outcome: "QUIET_HOURS",
+			summary: fmt.Sprintf("%d bump(s) are owed, and this hour is quiet (qits.maintenance.bump.dispatch.quiet-hours=%s)",
+				len(candidates), d.Cfg.BumpQuietHours),
+		}
+	}
+	if d.CIRoom == nil {
+		return decision{outcome: "CI_UNREADABLE", summary: "qits-system is not configured, which counts as busy"}
+	}
+	room := d.CIRoom.ReadCIRoom(ctx)
+	if !room.Readable {
+		q := room.CIQueued
+		return decision{outcome: "CI_UNREADABLE", summary: room.Error + ", which counts as busy", ciQueued: &q}
+	}
+
+	eligible, capacity, poolFree, provisioned, releaseTargets := 0, 0, 0, 0, 0
+	reserve := d.Cfg.BumpReservePerNode
+	perNodeFreeSum := 0
+	for _, t := range room.Targets {
+		if t.Connected && !t.Quarantined {
+			eligible++
+			if t.RequestsAtOnce > 0 {
+				releaseTargets++
+				capacity += t.RequestsAtOnce
+				poolFree += t.RequestsFree
+				provisioned += t.Provisioned
+				if adj := t.RequestsFree - reserve; adj > 0 {
+					perNodeFreeSum += adj
+				}
+			}
+		}
+	}
+	ciQ := room.CIQueued
+	if capacity == 0 {
+		z := 0
+		return decision{
+			outcome:  "NO_SLOTS",
+			summary:  fmt.Sprintf("no connected, unquarantined target takes a release request (%d of %d target(s) connected and unquarantined); nothing may be dispatched", eligible, len(room.Targets)),
+			capacity: &z, free: &z, ciQueued: &ciQ,
+		}
+	}
+
+	active, _ := d.Q.ListActiveBumps(ctx)
+	requested := 0
+	for _, b := range active {
+		if strings.EqualFold(b.Status, "REQUESTED") {
+			requested++
+		}
+	}
+	opening := d.unplacedBumps(ctx, candidates)
+	free := perNodeFreeSum - requested - opening
+	if free < 0 {
+		free = 0
+	}
+	capCopy := capacity
+	freeCopy := free
+	if free == 0 {
+		return decision{
+			outcome: "CI_BUSY",
+			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d provisioned), %d per node are kept for normal development (%d node(s)), and %d bump request(s) opened wait for a node",
+				poolFree, capacity, provisioned, reserve, releaseTargets, opening),
+			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
+		}
+	}
+
+	picks := NextUpTo(candidates, producers, free)
+	if len(picks) == 0 {
+		return decision{
+			outcome:  "WAITING_ON_RELEASES",
+			summary:  fmt.Sprintf("all %d owed bump(s) wait, directly or through another owed bump, on a release already on its way", len(candidates)),
+			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
+		}
+	}
+	var names []string
+	for _, p := range picks {
+		if p.CycleBroken {
+			names = append(names, fmt.Sprintf("%s (breaking a cycle, it waits on %s)", p.Candidate.Repository, strings.Join(p.BlockedBy, ", ")))
+		} else {
+			names = append(names, p.Candidate.Repository)
+		}
+	}
+	verb := "the next bump is "
+	if len(picks) > 1 {
+		verb = fmt.Sprintf("the next %d bumps are ", len(picks))
+	}
+	return decision{
+		outcome:  "DISPATCH",
+		summary:  fmt.Sprintf("%s%s (%d of %d release request(s) free for bumps, %d per node kept for normal development)", verb, strings.Join(names, ", "), free, capacity, reserve),
+		capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ, picks: picks,
+	}
+}
+
+func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps bool) ([]Candidate, []string, map[string]*time.Time, error) {
+	repos, err := d.Q.ListRepositories(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	behindRows, err := d.Q.ListActionableBehindPins(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	allGroups, err := d.Q.ListAllGroups(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	lastDispRows, _ := d.Q.ListLastDispatchedByRepository(ctx)
+	lastDisp := make(map[string]time.Time, len(lastDispRows))
+	for _, r := range lastDispRows {
+		lastDisp[r.Repository] = r.LastStartedAt
+	}
+
+	groupsByRepo := make(map[string][]pending.Group)
+	for _, g := range allGroups {
+		kind := ""
+		if g.Kind != nil {
+			kind = *g.Kind
+		}
+		groupsByRepo[g.Repository] = append(groupsByRepo[g.Repository], pending.Group{
+			Name:     g.Name,
+			Ordinal:  int(g.Ordinal),
+			Patterns: pending.ParsePatterns(g.Patterns),
+			Source:   g.Source,
+			Kind:     kind,
+		})
+	}
+	behindByRepo := make(map[string][]pending.Pin)
+	latestIndex := make(map[string]pending.Latest)
+	for _, r := range behindRows {
+		if !strings.EqualFold(r.Kind, pending.KindInternal) {
+			continue
+		}
+		behindByRepo[r.Repository] = append(behindByRepo[r.Repository], pending.Pin{
+			Repository:   r.Repository,
+			ManifestPath: r.ManifestPath,
+			Ecosystem:    r.Ecosystem,
+			Name:         r.Name,
+			Version:      r.Version,
+			Kind:         r.Kind,
+			Location:     r.Location,
+		})
+		lat, src := "", ""
+		if r.Latest != nil {
+			lat = *r.Latest
+		}
+		if r.SourceUrl != nil {
+			src = *r.SourceUrl
+		}
+		latestIndex[pending.Key(r.Ecosystem, r.Name)] = pending.Latest{
+			Ecosystem: r.Ecosystem, Name: r.Name, Latest: lat, SourceURL: src,
+		}
+	}
+
+	type assessedRow struct {
+		repo      store.MtRepository
+		candidate Candidate
+		owedSince *time.Time
+	}
+	var rows []assessedRow
+	var refusedList []string
+	owedSinceMap := make(map[string]*time.Time)
+
+	for _, repo := range repos {
+		st := strings.ToUpper(strings.TrimSpace(repo.Status))
+		if st == "ABSENT" || st == "UNDECLARED" || st == "ARCHIVED" || !repo.DependencyBumps {
+			continue
+		}
+		pins := behindByRepo[repo.Name]
+		if len(pins) == 0 {
+			if recordStamps && repo.OwedSince != nil {
+				_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: nil})
+			}
+			continue
+		}
+		pend := pending.Of(pins, latestIndex, groupsByRepo[repo.Name], nil)
+		var changes []pending.Change
+		groupName := "dependencies"
+		for _, p := range pend {
+			changes = append(changes, p.Change)
+			groupName = p.Group
+		}
+		if len(changes) == 0 {
+			continue
+		}
+		if d.isRefused(repo.Name, now) {
+			refusedList = append(refusedList, repo.Name)
+			continue
+		}
+		isHeld := d.isHeld(ctx, repo, changes, now)
+		osPtr := repo.OwedSince
+		if recordStamps && !isHeld && osPtr == nil {
+			t := now
+			osPtr = &t
+			_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: osPtr})
+		}
+		if osPtr != nil {
+			u := osPtr.UTC()
+			owedSinceMap[repo.Name] = &u
+		}
+		rows = append(rows, assessedRow{
+			repo:      repo,
+			candidate: Candidate{Repository: repo.Name, Group: groupName, Changes: changes, Held: isHeld},
+			owedSince: owedSinceMap[repo.Name],
+		})
+	}
+
+	// Sort: reoffer_owed_at set first, then owed_since ASC (nil last), then lastDispatched ASC, then name ASC.
+	sort.Slice(rows, func(i, j int) bool {
+		a, b := rows[i], rows[j]
+		aReoffer := a.repo.ReofferOwedAt != nil
+		bReoffer := b.repo.ReofferOwedAt != nil
+		if aReoffer != bReoffer {
+			return aReoffer
+		}
+		if a.owedSince != nil && b.owedSince != nil {
+			if !a.owedSince.Equal(*b.owedSince) {
+				return a.owedSince.Before(*b.owedSince)
+			}
+		} else if a.owedSince != nil || b.owedSince != nil {
+			return a.owedSince != nil
+		}
+		la, lb := lastDisp[a.repo.Name], lastDisp[b.repo.Name]
+		if !la.Equal(lb) {
+			return la.Before(lb)
+		}
+		return a.repo.Name < b.repo.Name
+	})
+
+	candidates := make([]Candidate, len(rows))
+	for i, r := range rows {
+		candidates[i] = r.candidate
+	}
+	sort.Strings(refusedList)
+	return candidates, refusedList, owedSinceMap, nil
+}
+
+func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, changes []pending.Change, now time.Time) bool {
+	if repo.CatalogID == nil || strings.TrimSpace(*repo.CatalogID) == "" {
+		return false
+	}
+	listing := d.cachedListing(ctx, *repo.CatalogID, now)
+	if !listing.Readable {
+		return true
+	}
+	for _, r := range listing.Requests {
+		if r.Open || r.InFlight {
+			return true
+		}
+	}
+	if repo.ReofferOwedAt != nil {
+		return false
+	}
+	newest, err := d.Q.GetNewestOpenedReleaseRequest(ctx, store.GetNewestOpenedReleaseRequestParams{
+		Repository: repo.Name,
+		Purpose:    ptrStr("MAIN_ONLY"),
+	})
+	if errors.Is(err, pgx.ErrNoRows) || err != nil {
+		return false
+	}
+	if newest.Changes == nil || !sameChanges(*newest.Changes, changes) {
+		return false
+	}
+	if newest.WithdrawnAt != nil {
+		hold := d.Cfg.BumpNothingFoundHold
+		if hold <= 0 {
+			hold = 6 * time.Hour
+		}
+		return now.Sub(*newest.WithdrawnAt) < hold
+	}
+	return true
+}
+
+func (d *Dispatcher) unplacedBumps(ctx context.Context, candidates []Candidate) int {
+	unplaced := 0
+	now := d.now()
+	for _, c := range candidates {
+		if !c.Held {
+			continue
+		}
+		row, err := d.Q.GetRepository(ctx, c.Repository)
+		if err != nil || row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
+			continue
+		}
+		listing := d.cachedListing(ctx, *row.CatalogID, now)
+		for _, r := range listing.Requests {
+			if r.Open && !r.Placed {
+				if memo, err := d.Q.GetReleaseRequestMemo(ctx, r.ID); err == nil && memo.Opened {
+					unplaced++
+				}
+			}
+		}
+	}
+	return unplaced
+}
+
+func (d *Dispatcher) cachedListing(ctx context.Context, repoID string, now time.Time) RequestListing {
+	ttl := d.Cfg.BumpReleaseStateTTL
+	if ttl <= 0 {
+		ttl = 60 * time.Second
+	}
+	d.mu.Lock()
+	if d.listings != nil {
+		if seen, ok := d.listings[repoID]; ok && now.Sub(seen.at) < ttl {
+			d.mu.Unlock()
+			return seen.listing
+		}
+	}
+	d.mu.Unlock()
+
+	if d.Releases == nil {
+		return RequestListing{Readable: true}
+	}
+	listing := d.Releases.ListRequests(ctx, repoID)
+	d.mu.Lock()
+	if d.listings == nil {
+		d.listings = make(map[string]seenListing)
+	}
+	// Evict stale entries so map stays bounded.
+	for k, v := range d.listings {
+		if now.Sub(v.at) >= ttl {
+			delete(d.listings, k)
+		}
+	}
+	d.listings[repoID] = seenListing{listing: listing, at: now}
+	d.mu.Unlock()
+	return listing
+}
+
+func (d *Dispatcher) invalidateListing(repoID string) {
+	d.mu.Lock()
+	delete(d.listings, repoID)
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) isRefused(repo string, now time.Time) bool {
+	ttl := d.Cfg.BumpRefusalTTL
+	if ttl <= 0 {
+		ttl = 6 * time.Hour
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	at, ok := d.refused[repo]
+	if !ok {
+		return false
+	}
+	if now.Sub(at) >= ttl {
+		delete(d.refused, repo)
+		return false
+	}
+	return true
+}
+
+func (d *Dispatcher) markRefused(repo string, now time.Time) {
+	d.mu.Lock()
+	if d.refused == nil {
+		d.refused = make(map[string]time.Time)
+	}
+	d.refused[repo] = now
+	d.mu.Unlock()
+}
+
+func (d *Dispatcher) producers(ctx context.Context) (map[string]string, error) {
+	rows, err := d.Q.ListAllProducers(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(rows))
+	for _, r := range rows {
+		k := strings.ToLower(r.Ecosystem) + " " + r.Name
+		if _, exists := out[k]; !exists && r.Repository != "" {
+			out[k] = r.Repository
+		}
+	}
+	return out, nil
+}
+
+func sameChanges(storedJSON string, current []pending.Change) bool {
+	var stored []pending.Change
+	if err := json.Unmarshal([]byte(storedJSON), &stored); err != nil {
+		return false
+	}
+	if len(stored) != len(current) {
+		return false
+	}
+	keyOf := func(c pending.Change) string {
+		return strings.ToLower(c.Ecosystem) + "|" + c.ManifestPath + "|" + c.Name + "|" + c.To
+	}
+	set := make(map[string]bool, len(stored))
+	for _, c := range stored {
+		set[keyOf(c)] = true
+	}
+	for _, c := range current {
+		if !set[keyOf(c)] {
+			return false
+		}
+	}
+	return true
+}
+
+func ptrStr(s string) *string { return &s }

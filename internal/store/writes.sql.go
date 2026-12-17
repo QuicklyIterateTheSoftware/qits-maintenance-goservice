@@ -115,6 +115,65 @@ func (q *Queries) GetArtifact(ctx context.Context, id string) (MtArtifact, error
 	return i, err
 }
 
+const getNewestOpenedReleaseRequest = `-- name: GetNewestOpenedReleaseRequest :one
+SELECT request_id, repository, opened, purpose, branch, changes, opened_at, upstream_restarts, upstream_restarted_at, withdrawn_at, withdrawn_reason, updated_at
+FROM mt_release_request
+WHERE repository = $1 AND opened = TRUE AND purpose = $2
+ORDER BY opened_at DESC NULLS LAST, updated_at DESC
+LIMIT 1
+`
+
+type GetNewestOpenedReleaseRequestParams struct {
+	Repository string
+	Purpose    *string
+}
+
+func (q *Queries) GetNewestOpenedReleaseRequest(ctx context.Context, arg GetNewestOpenedReleaseRequestParams) (MtReleaseRequest, error) {
+	row := q.db.QueryRow(ctx, getNewestOpenedReleaseRequest, arg.Repository, arg.Purpose)
+	var i MtReleaseRequest
+	err := row.Scan(
+		&i.RequestID,
+		&i.Repository,
+		&i.Opened,
+		&i.Purpose,
+		&i.Branch,
+		&i.Changes,
+		&i.OpenedAt,
+		&i.UpstreamRestarts,
+		&i.UpstreamRestartedAt,
+		&i.WithdrawnAt,
+		&i.WithdrawnReason,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getReleaseRequestMemo = `-- name: GetReleaseRequestMemo :one
+SELECT request_id, repository, opened, purpose, branch, changes, opened_at, upstream_restarts, upstream_restarted_at, withdrawn_at, withdrawn_reason, updated_at
+FROM mt_release_request
+WHERE request_id = $1
+`
+
+func (q *Queries) GetReleaseRequestMemo(ctx context.Context, requestID string) (MtReleaseRequest, error) {
+	row := q.db.QueryRow(ctx, getReleaseRequestMemo, requestID)
+	var i MtReleaseRequest
+	err := row.Scan(
+		&i.RequestID,
+		&i.Repository,
+		&i.Opened,
+		&i.Purpose,
+		&i.Branch,
+		&i.Changes,
+		&i.OpenedAt,
+		&i.UpstreamRestarts,
+		&i.UpstreamRestartedAt,
+		&i.WithdrawnAt,
+		&i.WithdrawnReason,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getSbomTicketByCoordinate = `-- name: GetSbomTicketByCoordinate :one
 SELECT id, project_id, ecosystem, name, ticket_id, ticket_slug, opened_at, closed_at
 FROM mt_sbom_ticket
@@ -346,6 +405,126 @@ func (q *Queries) InsertSbomTicketVersion(ctx context.Context, arg InsertSbomTic
 	return err
 }
 
+const listActiveBumps = `-- name: ListActiveBumps :many
+SELECT id, repository, group_name, status, mode, started_at
+FROM mt_bump
+WHERE status IN ('REQUESTED', 'RUNNING')
+ORDER BY started_at ASC
+`
+
+type ListActiveBumpsRow struct {
+	ID         string
+	Repository string
+	GroupName  string
+	Status     string
+	Mode       string
+	StartedAt  time.Time
+}
+
+func (q *Queries) ListActiveBumps(ctx context.Context) ([]ListActiveBumpsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveBumps)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveBumpsRow
+	for rows.Next() {
+		var i ListActiveBumpsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Repository,
+			&i.GroupName,
+			&i.Status,
+			&i.Mode,
+			&i.StartedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllProducers = `-- name: ListAllProducers :many
+WITH repo_ranked AS (
+    SELECT
+        name,
+        catalog_id,
+        status,
+        ROW_NUMBER() OVER (
+            PARTITION BY catalog_id
+            ORDER BY
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
+                last_scan_at DESC NULLS LAST,
+                name ASC
+        ) AS rn
+    FROM mt_repository
+    WHERE catalog_id IS NOT NULL AND btrim(catalog_id) <> ''
+),
+catalog_winners AS (
+    SELECT catalog_id, name AS live_name, status AS winner_status
+    FROM repo_ranked
+    WHERE rn = 1
+),
+spelling_map AS (
+    SELECT catalog_id AS spelling, live_name AS canonical
+    FROM catalog_winners
+    UNION ALL
+    SELECT r.name AS spelling, w.live_name AS canonical
+    FROM mt_repository r
+    JOIN catalog_winners w ON w.catalog_id = r.catalog_id
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+      AND w.live_name <> r.name
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+newest AS (
+    SELECT DISTINCT ON (LOWER(ecosystem), name)
+        ecosystem,
+        name,
+        repository
+    FROM mt_artifact
+    WHERE name IS NOT NULL AND repository IS NOT NULL
+    ORDER BY LOWER(ecosystem), name, occurred_at DESC NULLS LAST, version DESC
+)
+SELECT
+    n.ecosystem,
+    n.name,
+    COALESCE(sm.canonical, n.repository)::text AS repository
+FROM newest n
+LEFT JOIN spelling_map sm ON sm.spelling = n.repository
+ORDER BY n.ecosystem ASC, n.name ASC
+`
+
+type ListAllProducersRow struct {
+	Ecosystem  string
+	Name       string
+	Repository string
+}
+
+// Newest mt_artifact per (ecosystem, name) -> canonical producing repository (including contracts, for BumpOrder).
+func (q *Queries) ListAllProducers(ctx context.Context) ([]ListAllProducersRow, error) {
+	rows, err := q.db.Query(ctx, listAllProducers)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllProducersRow
+	for rows.Next() {
+		var i ListAllProducersRow
+		if err := rows.Scan(&i.Ecosystem, &i.Name, &i.Repository); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDistinctPinsForLatestRefresh = `-- name: ListDistinctPinsForLatestRefresh :many
 SELECT DISTINCT ecosystem, name, kind
 FROM mt_pin
@@ -377,6 +556,38 @@ func (q *Queries) ListDistinctPinsForLatestRefresh(ctx context.Context, arg List
 	for rows.Next() {
 		var i ListDistinctPinsForLatestRefreshRow
 		if err := rows.Scan(&i.Ecosystem, &i.Name, &i.Kind); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLastDispatchedByRepository = `-- name: ListLastDispatchedByRepository :many
+SELECT repository, MAX(started_at)::timestamptz AS last_started_at
+FROM mt_bump
+WHERE trigger = 'SCHEDULED'
+GROUP BY repository
+`
+
+type ListLastDispatchedByRepositoryRow struct {
+	Repository    string
+	LastStartedAt time.Time
+}
+
+func (q *Queries) ListLastDispatchedByRepository(ctx context.Context) ([]ListLastDispatchedByRepositoryRow, error) {
+	rows, err := q.db.Query(ctx, listLastDispatchedByRepository)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLastDispatchedByRepositoryRow
+	for rows.Next() {
+		var i ListLastDispatchedByRepositoryRow
+		if err := rows.Scan(&i.Repository, &i.LastStartedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

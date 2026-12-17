@@ -18,6 +18,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-maintenance-goservice/docs"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
@@ -72,6 +73,7 @@ type Deps struct {
 	Sbom          sbom.Service
 	SbomCheck     *sbomcheck.Service
 	Scan          scan.Service
+	Bumps         *bump.Dispatcher
 	Proxy         *upstream.Proxy
 	Probes        *health.Registry
 	Log           *slog.Logger
@@ -112,16 +114,6 @@ func Register(mux Mux, d Deps) {
 		if d.Proxy != nil {
 			h = d.Proxy.Gate(h)
 		}
-		return protect(roles, h)
-	}
-	fallback := func(roles []string) http.Handler {
-		var h http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if d.Proxy != nil && d.Proxy.Enabled() {
-				d.Proxy.Forward(w, r)
-				return
-			}
-			writeError(w, http.StatusNotImplemented, "not implemented yet in qits-maintenance-goservice")
-		})
 		return protect(roles, h)
 	}
 
@@ -486,8 +478,15 @@ func Register(mux Mux, d Deps) {
 		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
 	}))
 
-	// Remaining route (getBumpStanding) — Step 4.
-	mux.Handle("GET /maintenance/api/bumps/standing", fallback(ReadRoles))
+	mux.Handle("GET /maintenance/api/bumps/standing", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		resp, err := d.Bumps.Standing(r.Context())
+		if err != nil {
+			logError(d.Log, "get bump standing failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to compute bump standing")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
 }
 
 func writeDeployedPactsError(w http.ResponseWriter, log *slog.Logger, msg string, err error) {

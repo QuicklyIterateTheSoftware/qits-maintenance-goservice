@@ -1,6 +1,6 @@
 // Command qits-maintenance-goservice is qits-maintenance in Go (qits-4039):
 // answers the estate dependency graph from PostgreSQL rather than in-process
-// memory, with a toggle-gated cutover proxy to legacy Java qits-maintenance.
+// memory, with a qits-toggles-gated cutover proxy to legacy Java qits-maintenance.
 package main
 
 import (
@@ -18,20 +18,32 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
+	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
+	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/upstream"
 	"qits.wohlben.eu/qits-maintenance-goservice/migrations"
 )
+
+const Publisher = "qits-maintenance-goservice"
 
 func main() { os.Exit(start()) }
 
@@ -62,6 +74,41 @@ func ignoreHangups(log *slog.Logger) func() {
 		signal.Stop(hup)
 		close(hup)
 		<-done
+	}
+}
+
+type workQueue struct {
+	ch  chan workItem
+	log *slog.Logger
+}
+
+type workItem struct {
+	label string
+	fn    func(context.Context)
+}
+
+func newWorkQueue(ctx context.Context, log *slog.Logger) *workQueue {
+	wq := &workQueue{ch: make(chan workItem, 512), log: log}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case item := <-wq.ch:
+				item.fn(ctx)
+			}
+		}
+	}()
+	return wq
+}
+
+func (wq *workQueue) Submit(label string, fn func(context.Context)) {
+	select {
+	case wq.ch <- workItem{label: label, fn: fn}:
+	default:
+		if wq.log != nil {
+			wq.log.Warn("work queue full; dropping background job", "label", label)
+		}
 	}
 }
 
@@ -113,15 +160,30 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 
-	// Cutover proxy to legacy Java qits-maintenance. Toggle client is wired once
-	// the maintenance-go toggle is declared in qits-toggles-service.
-	proxy, err := upstream.New(cfg.JavaOrigin, nil, cfg.ToggleSlug, cfg.ToggleDefaultOn, log)
+	var toggleClient *toggles.Client
+	if cfg.ToggleSlug != "" && cfg.TogglesURL != "" {
+		toggleClient, err = toggles.New(toggles.Options{
+			URL:        cfg.TogglesURL,
+			Tokens:     tokens,
+			HTTP:       httpx.NewClient(nil),
+			OnBehalfOf: func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
+			Logger:     log,
+		})
+		if err != nil {
+			return err
+		}
+	}
+
+	proxy, err := upstream.New(cfg.JavaOrigin, toggleClient, cfg.ToggleSlug, cfg.ToggleDefaultOn, log)
 	if err != nil {
 		return err
 	}
 
-	validator := auth.NewValidator()
+	wq := newWorkQueue(ctx, log)
+	peerClient := peers.New(cfg, tokens)
 	queries := store.New(pool)
+	validator := auth.NewValidator()
+
 	graphSvc := graph.Service{Q: queries, Log: log}
 	readsSvc := reads.Service{Q: queries}
 	adoptionSvc := adoption.Service{
@@ -130,25 +192,110 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		CacheEnabled: cfg.AdoptionLatestCache,
 		Log:          log,
 	}
-	inventorySvc := inventory.Service{
-		Q:     queries,
-		Graph: graphSvc,
-		Log:   log,
+	goPrefix := ""
+	if len(cfg.InternalGoPrefixes) > 0 {
+		goPrefix = cfg.InternalGoPrefixes[0]
 	}
+	sbomSvc := sbom.Service{
+		Q:              queries,
+		Graph:          graphSvc,
+		Fetcher:        peerClient,
+		Submit:         wq.Submit,
+		GoModulePrefix: goPrefix,
+		Log:            log,
+	}
+	sbomCheckSvc := &sbomcheck.Service{
+		Q:            queries,
+		Ingest:       sbomSvc,
+		Presence:     peerClient,
+		Tickets:      peerClient,
+		PendingGrace: cfg.SbomCheckPendingGrace,
+		FileTickets:  cfg.SbomCheckFileTickets,
+		Log:          log,
+	}
+	scanSvc := scan.Service{
+		Q:          queries,
+		Graph:      graphSvc,
+		Catalog:    peerClient,
+		GitHost:    peers.ScanRepoAdapter{C: peerClient},
+		Registries: peerClient,
+		Ownership: manifest.OwnershipRules{
+			MavenGroups:   cfg.InternalMavenGroups,
+			NPMScopes:     cfg.InternalNPMScopes,
+			ImagePrefixes: cfg.InternalImagePrefixes,
+			GoPrefixes:    cfg.InternalGoPrefixes,
+		},
+		Submit: wq.Submit,
+		Log:    log,
+	}
+	deployedPactsSvc := &deployedpacts.Service{
+		Q:        queries,
+		Deployed: peerClient,
+		Jars:     peerClient,
+		GitHost:  peerClient,
+		Log:      log,
+	}
+	inventorySvc := inventory.Service{
+		Q:             queries,
+		Graph:         graphSvc,
+		Deployed:      peerClient,
+		DeployedPacts: deployedPactsSvc,
+		Log:           log,
+	}
+	bumpDispatcher := &bump.Dispatcher{
+		Q:        queries,
+		Cfg:      cfg,
+		CIRoom:   peerClient,
+		Releases: peerClient,
+		Log:      log,
+	}
+
+	listeners := bus.Listeners(bus.Deps{
+		Q:              queries,
+		Graph:          graphSvc,
+		Sbom:           sbomSvc,
+		Scan:           scanSvc,
+		Certificate:    certificate,
+		GoModulePrefix: goPrefix,
+		Log:            log,
+	})
+	esBus, err := eventstream.New(eventstream.Options{
+		Tokens:        tokens,
+		Client:        httpx.NewClient(nil),
+		DB:            esdb,
+		Causation:     func(ctx context.Context) string { return httpx.From(ctx).CausationID },
+		WithCausation: httpx.WithCausation,
+		OnBehalfOf:    func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
+		Logger:        telemetry.Logger("eventstream"),
+		Publisher:     Publisher,
+		Listeners:     listeners,
+	})
+	if err != nil {
+		return err
+	}
+	go esBus.Run(ctx)
+
+	// Background schedules: refresh mt_latest_adoption, sweep pending SBOMs, bump dispatch tick.
+	go runSchedules(ctx, cfg, proxy, adoptionSvc, sbomSvc, bumpDispatcher, log)
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
 	probes.AddReadiness("eventstream database", esdb.Ping)
 
 	appHandler := server.New(server.Deps{
-		Auth:      validator,
-		Graph:     graphSvc,
-		Reads:     readsSvc,
-		Adoption:  adoptionSvc,
-		Inventory: inventorySvc,
-		Proxy:     proxy,
-		Probes:    &probes,
-		Log:       log,
+		Auth:          validator,
+		Graph:         graphSvc,
+		Reads:         readsSvc,
+		Adoption:      adoptionSvc,
+		Inventory:     inventorySvc,
+		DeployedPacts: deployedPactsSvc,
+		Sbom:          sbomSvc,
+		SbomCheck:     sbomCheckSvc,
+		Scan:          scanSvc,
+		Bumps:         bumpDispatcher,
+		Proxy:         proxy,
+		Probes:        &probes,
+		Log:           log,
 	})
 	handler := ingress.Wrap(appHandler, ingressOptions(cfg, certificate, validator, tokens, log))
 
@@ -176,11 +323,54 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		"addr", plain.Addr().String(),
 		"tls", secure != nil,
 		"gate", certificate != nil && cfg.Ingress.Gate,
-		"javaProxy", proxy.Enabled())
+		"javaProxy", proxy.Enabled(),
+		"toggleSlug", cfg.ToggleSlug)
 	if listening != nil {
 		listening(plain.Addr(), secure)
 	}
 	return tlsserve.Serve(ctx, handler, opts)
+}
+
+func runSchedules(ctx context.Context, cfg config.Config, proxy *upstream.Proxy, adopt adoption.Service, sboms sbom.Service, disp *bump.Dispatcher, log *slog.Logger) {
+	adoptEvery := cfg.AdoptionRefreshEvery
+	if adoptEvery <= 0 {
+		adoptEvery = 60 * time.Second
+	}
+	bumpEvery := cfg.BumpPollInterval
+	if bumpEvery <= 0 {
+		bumpEvery = 15 * time.Second
+	}
+	adoptTicker := time.NewTicker(adoptEvery)
+	sbomTicker := time.NewTicker(2 * time.Minute)
+	bumpTicker := time.NewTicker(bumpEvery)
+	defer adoptTicker.Stop()
+	defer sbomTicker.Stop()
+	defer bumpTicker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-adoptTicker.C:
+			if cfg.AdoptionLatestCache {
+				if err := adopt.RefreshAll(ctx); err != nil {
+					log.Warn("mt_latest_adoption refresh failed", "error", err)
+				}
+			}
+		case <-sbomTicker.C:
+			if proxy == nil || proxy.UseGo(ctx) {
+				_ = sboms.SweepPending(ctx, 50)
+			}
+		case <-bumpTicker.C:
+			// Only dispatch bumps when Go owns maintenance (toggle on or proxy disabled),
+			// so Java and Go never double-dispatch during cutover.
+			if cfg.BumpEnabled && (proxy == nil || proxy.UseGo(ctx)) {
+				if _, err := disp.Tick(ctx); err != nil {
+					log.Warn("bump dispatch tick failed", "error", err)
+				}
+			}
+		}
+	}
 }
 
 func certificateFromEnv(cfg config.Config, tokens tlscert.TokenSource) (*tlscert.Holder, error) {

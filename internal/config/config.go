@@ -164,7 +164,7 @@ func Load() (Config, error) {
 		},
 
 		JavaOrigin:      javaOrigin,
-		ToggleSlug:      strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_GO_TOGGLE")),
+		ToggleSlug:      envOr("QITS_MAINTENANCE_GO_TOGGLE", "maintenance-go"),
 		ToggleDefaultOn: envBool("QITS_MAINTENANCE_GO_DEFAULT", false),
 	}
 	return cfg, nil
