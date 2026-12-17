@@ -334,7 +334,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	}
 
 	// Parse manifests from tree.
-	var rootProps map[string]string
+	var rootProps map[string]manifest.PomProp
 	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, "pom.xml"); err == nil && ok {
 		var p []manifest.ParsedPin
 		p, rootProps = manifest.ParsePom("pom.xml", content, s.Ownership, nil)
@@ -404,7 +404,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	// Replace pins, main pins, groups, and pact edges for this repository.
 	_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
 	_ = s.Q.DeleteMainPinsByRepository(ctx, entry.Name)
-	for _, p := range parsedPins {
+	for _, p := range manifest.DedupePins(parsedPins) {
 		_ = s.Q.InsertPin(ctx, store.InsertPinParams{
 			ID:           uuid.NewString(),
 			Repository:   entry.Name,

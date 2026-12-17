@@ -213,13 +213,22 @@ type pomDep struct {
 
 var reMavenPropRef = regexp.MustCompile(`^\$\{([^}]+)\}$`)
 
-// ParsePom extracts Maven dependency pins from a pom.xml file.
-func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps map[string]string) ([]ParsedPin, map[string]string) {
+// PomProp is a Maven property value together with the pom that defines it.
+type PomProp struct {
+	Value string
+	File  string
+}
+
+// ParsePom extracts Maven dependency pins from a pom.xml file. A pin whose
+// version is a property reference names the pom that defines the property, so a
+// child that reads a root property is pinned at the root pom.xml, where a bump
+// has to edit it.
+func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps map[string]PomProp) ([]ParsedPin, map[string]PomProp) {
 	var proj pomProject
 	if err := xml.Unmarshal([]byte(content), &proj); err != nil {
 		return nil, parentProps
 	}
-	props := make(map[string]string, len(parentProps)+len(proj.Properties.Inner))
+	props := make(map[string]PomProp, len(parentProps)+len(proj.Properties.Inner))
 	for k, v := range parentProps {
 		props[k] = v
 	}
@@ -227,7 +236,7 @@ func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps ma
 		name := strings.TrimSpace(p.XMLName.Local)
 		val := strings.TrimSpace(p.Value)
 		if name != "" && val != "" {
-			props[name] = val
+			props[name] = PomProp{Value: val, File: manifestPath}
 		}
 	}
 
@@ -242,6 +251,7 @@ func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps ma
 		}
 		coord := g + ":" + a
 		loc := defaultLoc
+		path := manifestPath
 		kind := ""
 		resolved := v
 		if m := reMavenPropRef.FindStringSubmatch(v); m != nil {
@@ -249,8 +259,9 @@ func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps ma
 			if propName == "project.version" || propName == "revision" {
 				kind = pending.KindReactor
 				resolved = v
-			} else if pv, ok := props[propName]; ok && !strings.Contains(pv, "${") {
-				resolved = pv
+			} else if pv, ok := props[propName]; ok && !strings.Contains(pv.Value, "${") {
+				resolved = pv.Value
+				path = pv.File
 				loc = pending.LocationPrefixProperty + propName
 				kind = rules.Classify(version.EcosystemMaven, coord)
 			} else {
@@ -268,7 +279,7 @@ func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps ma
 		}
 		seen[key] = true
 		pins = append(pins, ParsedPin{
-			ManifestPath: manifestPath,
+			ManifestPath: path,
 			Ecosystem:    version.EcosystemMaven,
 			Name:         coord,
 			Version:      resolved,
@@ -289,13 +300,30 @@ func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps ma
 	return pins, props
 }
 
-func resolveProp(s string, props map[string]string) string {
+func resolveProp(s string, props map[string]PomProp) string {
 	if m := reMavenPropRef.FindStringSubmatch(s); m != nil {
 		if pv, ok := props[m[1]]; ok {
-			return pv
+			return pv.Value
 		}
 	}
 	return s
+}
+
+// DedupePins drops pins that repeat another pin's manifest, coordinate and
+// location, keeping the first. Two child poms reading one root property now
+// yield the same pin at the root pom.xml.
+func DedupePins(pins []ParsedPin) []ParsedPin {
+	seen := make(map[string]bool, len(pins))
+	out := pins[:0:0]
+	for _, p := range pins {
+		k := p.ManifestPath + "\x00" + p.Ecosystem + "\x00" + p.Name + "\x00" + p.Location
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, p)
+	}
+	return out
 }
 
 // --- package.json + package-lock.json parser ---------------------------------

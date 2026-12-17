@@ -3,11 +3,13 @@ package scan_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/ids"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
@@ -35,6 +37,24 @@ func (emptyRepos) ListTree(context.Context, string, string, string) ([]scan.Tree
 }
 func (emptyRepos) ReadBlob(context.Context, string, string, string, string) (string, bool, error) {
 	return "", false, nil
+}
+
+// blobRepos answers every repository with one commit and the given files.
+type blobRepos struct{ files map[string]string }
+
+func (blobRepos) HeadSha(context.Context, string, string, string) (string, error) {
+	return "abc123", nil
+}
+func (b blobRepos) ListTree(context.Context, string, string, string) ([]scan.TreeEntry, error) {
+	var out []scan.TreeEntry
+	for p := range b.files {
+		out = append(out, scan.TreeEntry{Path: p, Type: "blob"})
+	}
+	return out, nil
+}
+func (b blobRepos) ReadBlob(_ context.Context, _, _, _, p string) (string, bool, error) {
+	c, ok := b.files[p]
+	return c, ok, nil
 }
 
 // seeded is a row before the scan: its status and whether it has a pin and a group.
@@ -166,5 +186,79 @@ func TestFailedOrEmptyCatalogMarksNothingAbsent(t *testing.T) {
 				t.Errorf("qits-maintenance-service: %+v, want the row untouched", got)
 			}
 		})
+	}
+}
+
+func pom(props, deps string) string {
+	return `<project><properties>` + props + `</properties><dependencies>` + deps + `</dependencies></project>`
+}
+
+func dep(version string) string {
+	return `<dependency><groupId>eu.wohlben.qits</groupId><artifactId>qits-x-golden-masters</artifactId><version>` + version + `</version></dependency>`
+}
+
+type pinRow struct{ path, location string }
+
+// scanPins scans one repository holding the given files and returns its maven pins.
+func scanPins(t *testing.T, files map[string]string) []pinRow {
+	t.Helper()
+	pool := testkit.OpenDB(t)
+	q := store.New(pool)
+	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
+	svc := scan.Service{
+		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-service")},
+		GitHost:   blobRepos{files: files},
+		Ownership: manifest.OwnershipRules{MavenGroups: []string{"eu.wohlben.qits"}},
+		Submit:    now,
+	}
+	if _, err := svc.Request(context.Background(), "INTERNAL", "", "MANUAL"); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(context.Background(),
+		`SELECT manifest_path, location FROM mt_pin WHERE repository = 'qits-x-service' AND ecosystem = 'maven' ORDER BY manifest_path, location`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []pinRow
+	for rows.Next() {
+		var r pinRow
+		if err := rows.Scan(&r.path, &r.location); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+func TestPropertyPinNamesThePomThatDefinesTheProperty(t *testing.T) {
+	prop := "qits.x-golden-masters.version"
+	root := pom("<"+prop+">1</"+prop+">", "")
+
+	got := scanPins(t, map[string]string{"pom.xml": root, "a/pom.xml": pom("", dep("${"+prop+"}"))})
+	if want := []pinRow{{"pom.xml", "property:" + prop}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("inherited from the root: %v, want %v", got, want)
+	}
+
+	got = scanPins(t, map[string]string{"pom.xml": root, "a/pom.xml": pom("<"+prop+">2</"+prop+">", dep("${"+prop+"}"))})
+	if want := []pinRow{{"a/pom.xml", "property:" + prop}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("defined by the child: %v, want %v", got, want)
+	}
+
+	got = scanPins(t, map[string]string{"pom.xml": root, "a/pom.xml": pom("", dep("3"))})
+	if want := []pinRow{{"a/pom.xml", "dependency:eu.wohlben.qits:qits-x-golden-masters"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("literal version: %v, want %v", got, want)
+	}
+}
+
+func TestTwoChildrenReadingOneRootPropertyYieldOnePin(t *testing.T) {
+	prop := "qits.x-golden-masters.version"
+	got := scanPins(t, map[string]string{
+		"pom.xml":   pom("<"+prop+">1</"+prop+">", ""),
+		"a/pom.xml": pom("", dep("${"+prop+"}")),
+		"b/pom.xml": pom("", dep("${"+prop+"}")),
+	})
+	if want := []pinRow{{"pom.xml", "property:" + prop}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pins: %v, want one at pom.xml", got)
 	}
 }
