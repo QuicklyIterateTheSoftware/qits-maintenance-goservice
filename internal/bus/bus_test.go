@@ -138,3 +138,34 @@ func TestRepositoryRenamedRetiresTheOldName(t *testing.T) {
 		t.Errorf("scans of the new name: %d, want 1", n)
 	}
 }
+
+func finalized(t *testing.T, d Deps, payload string) {
+	t.Helper()
+	if err := handleReleaseFinalized(context.Background(), d, eventstream.Frame{ID: ids.New().String(), Name: "ReleaseRequestStateChanged", Payload: payload}); err != nil {
+		t.Fatalf("ReleaseRequestStateChanged: %v", err)
+	}
+}
+
+// A finalize merges the release into main and no SCMPush follows it, so the
+// repository is rescanned on the event itself (qits-4067).
+func TestFinalizedRequestsAScanOfTheRepository(t *testing.T) {
+	d, pool := lifecycleDeps(t, map[string]string{"qits-workspace-oci": "cat-1"})
+
+	finalized(t, d, `{"state":"FINALIZED","previousState":"RELEASED","repoId":"cat-1","repoName":"qits-workspace-oci","version":"2026.1217.220802"}`)
+
+	if n := scansRequested(t, pool, "qits-workspace-oci"); n != 1 {
+		t.Errorf("scans after FINALIZED: %d, want 1", n)
+	}
+}
+
+func TestOtherStatesRequestNoScan(t *testing.T) {
+	d, pool := lifecycleDeps(t, map[string]string{"qits-workspace-oci": "cat-1"})
+
+	finalized(t, d, `{"state":"RELEASED","repoId":"cat-1","repoName":"qits-workspace-oci","version":"2026.1217.220802"}`)
+	finalized(t, d, `{"state":"REJECTED","repoId":"cat-1","repoName":"qits-workspace-oci"}`)
+	finalized(t, d, `not json`)
+
+	if n := scansRequested(t, pool, "qits-workspace-oci"); n != 0 {
+		t.Errorf("scans after other states: %d, want 0", n)
+	}
+}

@@ -166,15 +166,22 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 
 func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
-		State   string `json:"state"`
-		RepoID  string `json:"repoId"`
-		Version string `json:"version"`
+		State    string `json:"state"`
+		RepoID   string `json:"repoId"`
+		RepoName string `json:"repoName"`
+		Version  string `json:"version"`
 	}
 	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
 		return nil
 	}
 	if !strings.EqualFold(strings.TrimSpace(p.State), "FINALIZED") {
 		return nil
+	}
+	// A finalize is what moves main: the release tag is merged into it then,
+	// and qits-githost publishes no SCMPush for that merge. Rescan the
+	// repository so its main pins (and the GC keeps read from them) follow.
+	if name := strings.TrimSpace(p.RepoName); name != "" {
+		_, _ = d.Scan.Request(ctx, "INTERNAL", name, "EVENT")
 	}
 	repoID := strings.TrimSpace(p.RepoID)
 	ver := strings.TrimSpace(p.Version)
