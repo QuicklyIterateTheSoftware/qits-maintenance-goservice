@@ -42,7 +42,7 @@ func (s Service) RecordRelease(ctx context.Context, project, repo, tagVersion st
 			gitlinks[te.Path] = te.Sha
 		}
 	}
-	var rootProps map[string]string
+	var rootProps map[string]manifest.PomProp
 	if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, "pom.xml"); err == nil && ok {
 		var p []manifest.ParsedPin
 		p, rootProps = manifest.ParsePom("pom.xml", content, s.Ownership, nil)
@@ -105,7 +105,7 @@ func (s Service) RecordRelease(ctx context.Context, project, repo, tagVersion st
 	if err := s.Q.DeleteReleasePins(ctx, relID); err != nil {
 		return err
 	}
-	for _, p := range parsedPins {
+	for _, p := range manifest.DedupePins(parsedPins) {
 		if p.Kind != pending.KindInternal && !(p.Kind == pending.KindExternal && p.Ecosystem == version.EcosystemDocker) {
 			continue
 		}
