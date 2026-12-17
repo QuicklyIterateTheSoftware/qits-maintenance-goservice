@@ -510,13 +510,14 @@ func (c *Client) Get(ctx context.Context, ticketID string) (sbomcheck.TicketInfo
 	}, nil
 }
 
-func (c *Client) Create(ctx context.Context, projectID, title, description string) (sbomcheck.TicketInfo, error) {
+func (c *Client) Create(ctx context.Context, projectID, title, impetus, description string) (sbomcheck.TicketInfo, error) {
 	u := fmt.Sprintf("%s/projects/api/work", c.Cfg.ProjectsURL)
 	status, body, err := c.postJSON(ctx, u, map[string]any{
 		"archetype":   "TICKET",
 		"project":     projectID,
 		"ticketType":  "MAINTENANCE",
 		"title":       title,
+		"impetus":     impetus,
 		"description": description,
 	})
 	if err != nil {

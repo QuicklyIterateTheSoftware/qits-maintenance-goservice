@@ -20,5 +20,5 @@ contracts:
     qits-deployments-service: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
-    qits-projects-service: { packages: [maven] }
+    qits-projects-goservice: { packages: [maven] }
     qits-system-service: { packages: [maven] }

@@ -23,7 +23,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
-	projectsgoldenmasters "qits.wohlben.eu/qits-projects-golden-masters"
+	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
@@ -124,7 +124,7 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 }
 
 func projectsPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-service")
+	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	trigger := contracts.OnOperation("runSbomCheck")
 	const createState = "a project exists"
 	op, err := gm.Operation(createState, "createWork")
@@ -136,6 +136,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		"project":     matchers.FromProviderState(op.Expression("{projectId}"), op.Params["projectId"]),
 		"ticketType":  "MAINTENANCE",
 		"title":       "Missing SBOM for maven eu.wohlben.qits:contract-no-sbom",
+		"impetus":     "eu.wohlben.qits:contract-no-sbom 1.0.0 is in qits-artifacts with no usable SBOM (MISSING).",
 		"description": "SBOM is missing in qits-artifacts.",
 	})
 	if err != nil {
@@ -155,6 +156,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
 				_, err := c.Create(ctx, op.Params["projectId"],
 					"Missing SBOM for maven eu.wohlben.qits:contract-no-sbom",
+					"eu.wohlben.qits:contract-no-sbom 1.0.0 is in qits-artifacts with no usable SBOM (MISSING).",
 					"SBOM is missing in qits-artifacts.")
 				return err
 			},

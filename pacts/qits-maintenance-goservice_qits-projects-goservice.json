@@ -7,7 +7,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-projects-service",
+            "app": "qits-projects-goservice",
             "operationId": "addWorkComment"
           },
           "qits-trigger": {
@@ -72,7 +72,7 @@
       "comments": {
         "references": {
           "qits-call": {
-            "app": "qits-projects-service",
+            "app": "qits-projects-goservice",
             "operationId": "createWork"
           },
           "qits-trigger": {
@@ -97,6 +97,7 @@
           "content": {
             "archetype": "TICKET",
             "description": "SBOM is missing in qits-artifacts.",
+            "impetus": "eu.wohlben.qits:contract-no-sbom 1.0.0 is in qits-artifacts with no usable SBOM (MISSING).",
             "project": "00000000-0000-4000-8000-000000000001",
             "ticketType": "MAINTENANCE",
             "title": "Missing SBOM for maven eu.wohlben.qits:contract-no-sbom"
@@ -199,6 +200,6 @@
     }
   },
   "provider": {
-    "name": "qits-projects-service"
+    "name": "qits-projects-goservice"
   }
 }

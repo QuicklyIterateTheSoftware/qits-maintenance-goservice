@@ -50,7 +50,8 @@ type TicketInfo struct {
 // TicketClient files, comments on, and closes SBOM tickets in qits-projects.
 type TicketClient interface {
 	Get(ctx context.Context, ticketID string) (TicketInfo, error)
-	Create(ctx context.Context, projectID, title, description string) (TicketInfo, error)
+	// Create files a MAINTENANCE ticket. The projects service refuses a ticket without an impetus.
+	Create(ctx context.Context, projectID, title, impetus, description string) (TicketInfo, error)
 	Comment(ctx context.Context, ticketID, body string) error
 	Drop(ctx context.Context, ticketID string) error
 }
@@ -353,7 +354,7 @@ func (s *Service) fileGroup(ctx context.Context, proj, eco, name string, grp []c
 	first := grp[0]
 	title := fmt.Sprintf("Missing SBOM for %s %s", eco, name)
 	desc := fmt.Sprintf("Release %s %s %s has no usable SBOM (%s).", eco, name, first.row.Version, first.reason)
-	created, err := s.Tickets.Create(ctx, proj, title, desc)
+	created, err := s.Tickets.Create(ctx, proj, title, ticketImpetus(name, first.row.Version, first.reason), desc)
 	if err != nil {
 		return err
 	}
@@ -435,4 +436,9 @@ func (s *Service) openTicketsDTO(ctx context.Context) ([]TicketDTO, error) {
 		})
 	}
 	return out, nil
+}
+
+// ticketImpetus is why a new SBOM ticket is filed: the text the Java qits-maintenance sent.
+func ticketImpetus(name, version, reason string) string {
+	return fmt.Sprintf("%s %s is in qits-artifacts with no usable SBOM (%s).", name, version, reason)
 }
