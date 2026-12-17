@@ -2,10 +2,11 @@
 #
 # Runs beside legacy Java qits-maintenance during cutover (`takes_host_from: qits-maintenance`),
 # with its own fresh Postgres databases (`qits_maintenance_goservice` and
-# `qits_maintenance_goservice_eventstream`), own `idp:client`, and toggle-gated proxy to legacy
-# Java (`QITS_MAINTENANCE_JAVA_ORIGIN`) so routes can be switched over safely and rolled back if
-# regressions are found.
+# `qits_maintenance_goservice_eventstream`), own `idp:client`, and temporary cutover proxy
+# (`QITS_MAINTENANCE_JAVA_ORIGIN`, default `http://<env>-qits-maintenance:8080`) forwarding
+# unported or toggled-off routes to legacy Java until cutover completes.
 
+application: qits-maintenance-goservice
 host: maintenance
 takes_host_from: qits-maintenance
 routes: /maintenance

@@ -5,7 +5,9 @@ go 1.27.0
 require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
+	qits.wohlben.eu/qits-certificates-golden-masters v0.20261212.94930
 	qits.wohlben.eu/qits-eventstream-golib v0.20261216.123852
+	qits.wohlben.eu/qits-idp-golden-masters v0.20261215.110042
 	qits.wohlben.eu/qits-integrations-golib v0.20261216.134110
 )
 

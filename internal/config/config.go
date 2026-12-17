@@ -102,6 +102,15 @@ func Load() (Config, error) {
 		goPrefixes = []string{"qits." + domain}
 	}
 
+	javaOrigin, javaOriginSet := os.LookupEnv("QITS_MAINTENANCE_JAVA_ORIGIN")
+	if !javaOriginSet {
+		javaOrigin = fmt.Sprintf("http://%s-qits-maintenance:8080", env)
+	}
+	javaOrigin = strings.TrimRight(strings.TrimSpace(javaOrigin), "/")
+	if strings.EqualFold(javaOrigin, "off") || strings.EqualFold(javaOrigin, "false") || strings.EqualFold(javaOrigin, "none") {
+		javaOrigin = ""
+	}
+
 	cfg := Config{
 		Addr:            envOr("QITS_ADDR", ":8080"),
 		TLSAddr:         envOr("QITS_TLS_ADDR", ":443"),
@@ -154,12 +163,9 @@ func Load() (Config, error) {
 			CORS: envBool("QITS_INGRESS_CORS_ENABLED", true),
 		},
 
-		JavaOrigin:      strings.TrimRight(strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_JAVA_ORIGIN")), "/"),
+		JavaOrigin:      javaOrigin,
 		ToggleSlug:      strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_GO_TOGGLE")),
 		ToggleDefaultOn: envBool("QITS_MAINTENANCE_GO_DEFAULT", false),
-	}
-	if strings.EqualFold(cfg.JavaOrigin, "off") || strings.EqualFold(cfg.JavaOrigin, "false") {
-		cfg.JavaOrigin = ""
 	}
 	return cfg, nil
 }

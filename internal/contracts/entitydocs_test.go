@@ -8,8 +8,7 @@ import (
 )
 
 var entityDocs = entitydocs.Options{
-	Application: "qits-maintenance-goservice",
-	Units:       []entitydocs.Unit{{Name: "maintenance", Schema: "migrations"}},
+	Units: []entitydocs.Unit{{Name: "maintenance", Schema: "migrations"}},
 	Tables: map[string]entitydocs.Marking{
 		"mt_artifact": entitydocs.Domain(
 			"getAdoptionByRelease", "getRepository", "getSbomCheckReport",

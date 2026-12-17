@@ -1,27 +1,21 @@
 # How this repository releases: the packaged go-service recipe.
 #
-# During cutover (before retiring Java qits-maintenance-service), contracts.provider stays
-# qits-maintenance-service so all deployed consumer pacts verify against this Go service.
-# Once Java is retired, a cleanup release takes over @apidocs/qits-maintenance, golden-masters
-# and contracts.application: qits-maintenance.
+# During cutover (while legacy Java qits-maintenance-service still runs), this repository publishes
+# its own @apidocs/qits-maintenance-goservice and @contracts/qits-maintenance-goservice so nothing
+# collides with Java's @apidocs/qits-maintenance and @contracts/qits-maintenance.
+# Once all routes are ported, contracts.provider: qits-maintenance-service is added to verify all
+# deployed consumer pacts; once Java is retired, a cleanup release takes over qits-maintenance.
 archetype: go-service
 
 artifacts:
   - { type: docker, name: qits/qits-maintenance-goservice, sbom: .sbom/sbom.json }
+  - { type: docs, name: "@apidocs/qits-maintenance-goservice", path: docs/openapi.yml }
 
 contracts:
-  provider: qits-maintenance-service
+  application: qits-maintenance-goservice
+  golden-masters: { from: golden-masters/, packages: [maven, npm, go] }
   entities: docs/entities.json
   database: docs/database/
   pacts:
-    qits-artifacts-goservice: { packages: [maven] }
     qits-certificates-service: { packages: [maven] }
-    qits-deployments-service: { packages: [maven] }
-    qits-events-service: { packages: [maven] }
-    qits-githost-goservice: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
-    qits-mirror-service: { packages: [maven] }
-    qits-projects-goservice: { packages: [maven] }
-    qits-release-service: { packages: [maven] }
-    qits-system-service: { packages: [maven] }
-    qits-toggles-service: { packages: [maven] }

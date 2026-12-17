@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -17,10 +18,9 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
-	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-integrations-golib/telemetry"
+	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
-	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/ingress"
@@ -68,11 +68,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if err != nil {
 		return err
 	}
-	certificate, err := certificateFromEnv(cfg)
+	tokens, err := auth.FromEnv()
 	if err != nil {
 		return err
 	}
-	tokens, err := auth.FromEnv()
+	certificate, err := certificateFromEnv(cfg, tokens)
 	if err != nil {
 		return err
 	}
@@ -111,21 +111,9 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 
-	var toggleClient *toggles.Client
-	if cfg.ToggleSlug != "" && cfg.TogglesURL != "" {
-		toggleClient, err = toggles.New(toggles.Options{
-			URL:        cfg.TogglesURL,
-			Tokens:     tokens,
-			HTTP:       httpx.NewClient(nil),
-			OnBehalfOf: func(ctx context.Context) string { return httpx.From(ctx).OnBehalfOf },
-			Logger:     log,
-		})
-		if err != nil {
-			return err
-		}
-	}
-
-	proxy, err := upstream.New(cfg.JavaOrigin, toggleClient, cfg.ToggleSlug, cfg.ToggleDefaultOn, log)
+	// Cutover proxy to legacy Java qits-maintenance. Toggle client is wired once
+	// the maintenance-go toggle is declared in qits-toggles-service.
+	proxy, err := upstream.New(cfg.JavaOrigin, nil, cfg.ToggleSlug, cfg.ToggleDefaultOn, log)
 	if err != nil {
 		return err
 	}
@@ -161,6 +149,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	var secure net.Addr
 	if certificate != nil {
+		go certificate.Run(ctx)
 		tl, err := net.Listen("tcp", cfg.TLSAddr)
 		if err != nil {
 			plain.Close()
@@ -179,14 +168,17 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	return tlsserve.Serve(ctx, handler, opts)
 }
 
-func certificateFromEnv(cfg config.Config) (*tlsserve.Files, error) {
+func certificateFromEnv(cfg config.Config, tokens tlscert.TokenSource) (*tlscert.Holder, error) {
 	if !cfg.Ingress.TLS {
 		return nil, nil
 	}
-	return tlsserve.FileSourceFromEnv()
+	if strings.TrimSpace(os.Getenv(tlscert.EnvCertFile)) == "" && strings.TrimSpace(os.Getenv(tlscert.EnvKeyFile)) == "" {
+		return nil, nil
+	}
+	return tlscert.New(tlscert.Options{Tokens: tokens})
 }
 
-func ingressOptions(cfg config.Config, certificate *tlsserve.Files, validator *auth.Validator,
+func ingressOptions(cfg config.Config, certificate *tlscert.Holder, validator *auth.Validator,
 	tokens *auth.ClientCredentials, log *slog.Logger) ingress.Options {
 	if certificate == nil {
 		return ingress.Options{}
