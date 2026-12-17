@@ -1,0 +1,43 @@
+{
+  "outcome": "WAITING_ON_RELEASES",
+  "summary": "all 2 owed bump(s) wait, directly or through another owed bump, on a release already on its way",
+  "capacity": 5,
+  "free": 4,
+  "ciQueued": 0,
+  "owed": 2,
+  "held": 1,
+  "picks": [],
+  "standing": [
+    {
+      "repository": "contract-service",
+      "reason": "BLOCKED",
+      "blockedBy": [
+        "contract-javalib"
+      ],
+      "changes": [
+        {
+          "ecosystem": "maven",
+          "name": "eu.wohlben.qits:contract-core",
+          "from": "2026.811.1",
+          "to": "2026.821.1"
+        }
+      ],
+      "owedSince": "2026-01-01T00:00:00Z"
+    },
+    {
+      "repository": "contract-javalib",
+      "reason": "HELD",
+      "blockedBy": [],
+      "changes": [
+        {
+          "ecosystem": "maven",
+          "name": "eu.wohlben.qits:qits-eventstream",
+          "from": "2026.811.1",
+          "to": "2026.821.3"
+        }
+      ],
+      "owedSince": null
+    }
+  ],
+  "refused": []
+}

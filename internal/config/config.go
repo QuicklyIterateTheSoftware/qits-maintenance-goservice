@@ -1,0 +1,218 @@
+// Package config reads qits-maintenance-goservice's runtime configuration from
+// environment variables, matching the defaults of qits-maintenance-service.
+package config
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config holds the service's runtime settings.
+type Config struct {
+	Addr            string
+	TLSAddr         string
+	Domain          string
+	Environment     string
+	DBRetryDeadline time.Duration
+	CallTimeout     time.Duration
+	TimeZone        string
+
+	// Peer service origins.
+	ProjectsURL    string
+	ReleaseURL     string
+	GithostURL     string
+	DeploymentsURL string
+	SystemURL      string
+	ArtifactsURL   string
+	TogglesURL     string
+
+	// Registries and mirrors.
+	MavenRegistryURL string
+	NPMRegistryURL   string
+	OCIRegistryURL   string
+	GoRegistryURL    string
+	MavenMirrorURL   string
+	NPMMirrorURL     string
+
+	// Internal coordinate ownership rules.
+	InternalMavenGroups   []string
+	InternalNPMScopes     []string
+	InternalImagePrefixes []string
+	InternalGoPrefixes    []string
+
+	// Schedules & policy.
+	AdoptionLatestCache   bool
+	AdoptionRefreshEvery  time.Duration
+	SbomCheckPendingGrace time.Duration
+	SbomCheckFileTickets  bool
+
+	// Bumping policy.
+	BumpEnabled          bool
+	BumpInternalAuto     bool
+	BumpReservePerNode   int
+	BumpReleaseStateTTL  time.Duration
+	BumpRefusalTTL       time.Duration
+	BumpNothingFoundHold time.Duration
+	BumpRetryAttempts    int
+	BumpRetryBackoff     time.Duration
+	BumpChangelogWait    time.Duration
+	BumpPollInterval     time.Duration
+	BumpQuietHours       string
+
+	// Direct ingress (tls: wildcard).
+	Ingress IngressConfig
+
+	// Cutover proxy to legacy Java qits-maintenance (qits-4039).
+	// When JavaOrigin is non-empty, routes not yet served by Go (or disabled via
+	// the qits-toggles slug) proxy transparently to legacy Java.
+	JavaOrigin       string
+	ToggleSlug       string
+	ToggleDefaultOn  bool
+}
+
+// IngressConfig toggles direct-ingress features.
+type IngressConfig struct {
+	TLS  bool
+	Gate bool
+	CORS bool
+}
+
+// Load reads Config from the process environment.
+func Load() (Config, error) {
+	domain := strings.TrimSpace(os.Getenv("QITS_DOMAIN"))
+	env := envOr("QITS_ENVIRONMENT", "dev")
+
+	peer := func(envKey, label, suffix string) string {
+		if v := strings.TrimSpace(os.Getenv(envKey)); v != "" {
+			return strings.TrimRight(v, "/")
+		}
+		if domain == "" {
+			return ""
+		}
+		return fmt.Sprintf("https://%s.qits.%s%s", label, domain, suffix)
+	}
+
+	var goPrefixes []string
+	if raw := strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_INTERNAL_GO_PREFIXES")); raw != "" {
+		goPrefixes = splitCSV(raw)
+	} else if domain != "" {
+		goPrefixes = []string{"qits." + domain}
+	}
+
+	cfg := Config{
+		Addr:            envOr("QITS_ADDR", ":8080"),
+		TLSAddr:         envOr("QITS_TLS_ADDR", ":443"),
+		Domain:          domain,
+		Environment:     env,
+		DBRetryDeadline: envDuration("QITS_DB_RETRY_DEADLINE", 15*time.Second),
+		CallTimeout:     envDuration("QITS_MAINTENANCE_CALL_TIMEOUT", 60*time.Second),
+		TimeZone:        envOr("QITS_MAINTENANCE_TIME_ZONE", "UTC"),
+
+		ProjectsURL:    peer("QITS_MAINTENANCE_TARGETS_PROJECTS_URL", "projects", ""),
+		ReleaseURL:     peer("QITS_MAINTENANCE_TARGETS_RELEASE_URL", "release", ""),
+		GithostURL:     peer("QITS_MAINTENANCE_TARGETS_GITHOST_URL", "githost", ""),
+		DeploymentsURL: peer("QITS_MAINTENANCE_TARGETS_DEPLOYMENTS_URL", "deployments", ""),
+		SystemURL:      peer("QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "system", ""),
+		ArtifactsURL:   peer("QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL", "registry", ""),
+		TogglesURL:     peer("QITS_TOGGLES_URL", "toggles", ""),
+
+		MavenRegistryURL: peer("QITS_MAINTENANCE_REGISTRIES_MAVEN_URL", "registry", "/artifacts/maven/maven"),
+		NPMRegistryURL:   peer("QITS_MAINTENANCE_REGISTRIES_NPM_URL", "registry", "/artifacts/npm/npm"),
+		OCIRegistryURL:   peer("QITS_MAINTENANCE_REGISTRIES_OCI_URL", "registry", "/v2"),
+		GoRegistryURL:    peer("QITS_MAINTENANCE_REGISTRIES_GO_URL", "registry", "/artifacts/go/go"),
+		MavenMirrorURL:   peer("QITS_MAINTENANCE_MIRROR_MAVEN_URL", "mirror", "/artifacts/maven/central"),
+		NPMMirrorURL:     peer("QITS_MAINTENANCE_MIRROR_NPM_URL", "mirror", "/npm/npmjs"),
+
+		InternalMavenGroups:   splitCSV(envOr("QITS_MAINTENANCE_INTERNAL_MAVEN_GROUPS", "eu.wohlben.qits")),
+		InternalNPMScopes:     splitCSV(envOr("QITS_MAINTENANCE_INTERNAL_NPM_SCOPES", "@qits")),
+		InternalImagePrefixes: splitCSV(envOr("QITS_MAINTENANCE_INTERNAL_IMAGE_PREFIXES", "qits/")),
+		InternalGoPrefixes:    goPrefixes,
+
+		AdoptionLatestCache:   envBool("QITS_MAINTENANCE_ADOPTION_LATEST_CACHE", true),
+		AdoptionRefreshEvery:  envDuration("QITS_MAINTENANCE_ADOPTION_REFRESH_EVERY", 60*time.Second),
+		SbomCheckPendingGrace: envDuration("QITS_MAINTENANCE_SBOM_CHECK_PENDING_GRACE", 24*time.Hour),
+		SbomCheckFileTickets:  envBool("QITS_MAINTENANCE_SBOM_CHECK_FILE_TICKETS", true),
+
+		BumpEnabled:          envBool("QITS_MAINTENANCE_BUMP_ENABLED", true),
+		BumpInternalAuto:     envBool("QITS_MAINTENANCE_BUMP_INTERNAL_AUTO", true),
+		BumpReservePerNode:   envInt("QITS_MAINTENANCE_BUMP_DISPATCH_RESERVE_PER_NODE", 1),
+		BumpReleaseStateTTL:  envDuration("QITS_MAINTENANCE_BUMP_DISPATCH_RELEASE_STATE_TTL", 60*time.Second),
+		BumpRefusalTTL:       envDuration("QITS_MAINTENANCE_BUMP_DISPATCH_REFUSAL_TTL", 6*time.Hour),
+		BumpNothingFoundHold: envDuration("QITS_MAINTENANCE_BUMP_DISPATCH_NOTHING_FOUND_HOLD", 6*time.Hour),
+		BumpRetryAttempts:    envInt("QITS_MAINTENANCE_BUMP_DISPATCH_RETRY_ATTEMPTS", 5),
+		BumpRetryBackoff:     envDuration("QITS_MAINTENANCE_BUMP_DISPATCH_RETRY_BACKOFF", 30*time.Second),
+		BumpChangelogWait:    envDuration("QITS_MAINTENANCE_BUMP_CHANGELOG_WAIT", time.Hour),
+		BumpPollInterval:     envDuration("QITS_MAINTENANCE_BUMP_POLL_INTERVAL", 15*time.Second),
+		BumpQuietHours:       strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_BUMP_DISPATCH_QUIET_HOURS")),
+
+		Ingress: IngressConfig{
+			TLS:  envBool("QITS_INGRESS_TLS_ENABLED", true),
+			Gate: envBool("QITS_INGRESS_AUTH_ENABLED", true),
+			CORS: envBool("QITS_INGRESS_CORS_ENABLED", true),
+		},
+
+		JavaOrigin:      strings.TrimRight(strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_JAVA_ORIGIN")), "/"),
+		ToggleSlug:      strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_GO_TOGGLE")),
+		ToggleDefaultOn: envBool("QITS_MAINTENANCE_GO_DEFAULT", false),
+	}
+	if strings.EqualFold(cfg.JavaOrigin, "off") || strings.EqualFold(cfg.JavaOrigin, "false") {
+		cfg.JavaOrigin = ""
+	}
+	return cfg, nil
+}
+
+func envOr(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return def
+	}
+	return b
+}
+
+func envInt(key string, def int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return def
+	}
+	return n
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil {
+		return def
+	}
+	return d
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if p := strings.TrimSpace(part); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}

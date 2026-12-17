@@ -1,0 +1,1044 @@
+{
+  "formatVersion": 2,
+  "application": "qits-maintenance-goservice",
+  "entities": [
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtAdoptionGeneration",
+      "table": "mt_adoption_generation",
+      "marking": "technical",
+      "reason": "Monotonic counter of adoption-input writes so mt_latest_adoption staleness survives restarts without an in-process map.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtArtifact",
+      "table": "mt_artifact",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAdoptionByRelease",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/by-release",
+          "dto": "AdoptionJourneyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getSbomCheckReport",
+          "method": "GET",
+          "path": "/maintenance/api/sbom-check",
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listArtifactVersions",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts/versions",
+          "dto": "ArtifactVersionDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listArtifacts",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts",
+          "dto": "ArtifactDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencyDependents",
+          "method": "GET",
+          "path": "/maintenance/api/dependencies/dependents",
+          "dto": "DependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listLatestAdoption",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/latest",
+          "dto": "LatestAdoptionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositoryDependents",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/dependents",
+          "dto": "RepositoryDependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listUserflowTraces",
+          "method": "GET",
+          "path": "/maintenance/api/userflows/traces",
+          "dto": "UserflowTracesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "runSbomCheck",
+          "method": "POST",
+          "path": "/maintenance/api/sbom-check/runs",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtArtifactComponent",
+      "table": "mt_artifact_component",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listArtifacts",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts",
+          "dto": "ArtifactDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencyDependents",
+          "method": "GET",
+          "path": "/maintenance/api/dependencies/dependents",
+          "dto": "DependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositoryDependents",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/dependents",
+          "dto": "RepositoryDependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtArtifactDependentSummary",
+      "table": "mt_artifact_dependent_summary",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listArtifacts",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts",
+          "dto": "ArtifactDto",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtArtifactEdge",
+      "table": "mt_artifact_edge",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtBranch",
+      "table": "mt_branch",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositories",
+          "method": "GET",
+          "path": "/maintenance/api/repositories",
+          "dto": "RepositoryDto",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtBump",
+      "table": "mt_bump",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getBump",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/{id}",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBumpStanding",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/standing",
+          "dto": "BumpStandingDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencyChanges",
+          "method": "GET",
+          "path": "/maintenance/api/dependency-changes",
+          "dto": "DependencyChangesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listPendingBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/pending",
+          "dto": "PendingBumpsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtBumpDependency",
+      "table": "mt_bump_dependency",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listDependencyChanges",
+          "method": "GET",
+          "path": "/maintenance/api/dependency-changes",
+          "dto": "DependencyChangesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtDependencyEdge",
+      "table": "mt_dependency_edge",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAdoptionByRelease",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/by-release",
+          "dto": "AdoptionJourneyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepositoryDownstream",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/downstream",
+          "dto": "DownstreamDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listLatestAdoption",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/latest",
+          "dto": "LatestAdoptionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtFinalizedRelease",
+      "table": "mt_finalized_release",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-projects:ReleaseRequest",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtGitlinkPin",
+      "table": "mt_gitlink_pin",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listDependencyPins",
+          "method": "GET",
+          "path": "/maintenance/api/pins",
+          "dto": "PinSourceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtGitlinkTree",
+      "table": "mt_gitlink_tree",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listDependencyPins",
+          "method": "GET",
+          "path": "/maintenance/api/pins",
+          "dto": "PinSourceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtGroup",
+      "table": "mt_group",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getBump",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/{id}",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBumpStanding",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/standing",
+          "dto": "BumpStandingDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listPendingBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/pending",
+          "dto": "PendingBumpsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositories",
+          "method": "GET",
+          "path": "/maintenance/api/repositories",
+          "dto": "RepositoryDto",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtLatest",
+      "table": "mt_latest",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getBump",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/{id}",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBumpStanding",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/standing",
+          "dto": "BumpStandingDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listArtifacts",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts",
+          "dto": "ArtifactDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencies",
+          "method": "GET",
+          "path": "/maintenance/api/dependencies",
+          "dto": "DependencyDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencyDependents",
+          "method": "GET",
+          "path": "/maintenance/api/dependencies/dependents",
+          "dto": "DependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listPendingBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/pending",
+          "dto": "PendingBumpsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositories",
+          "method": "GET",
+          "path": "/maintenance/api/repositories",
+          "dto": "RepositoryDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listRepositoryDependents",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/dependents",
+          "dto": "RepositoryDependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtLatestAdoption",
+      "table": "mt_latest_adoption",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listLatestAdoption",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/latest",
+          "dto": "LatestAdoptionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtMainPin",
+      "table": "mt_main_pin",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listDependencyPins",
+          "method": "GET",
+          "path": "/maintenance/api/pins",
+          "dto": "PinSourceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/maintenance/api/pins/images",
+          "dto": "ImagePinDto",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPactEdge",
+      "table": "mt_pact_edge",
+      "marking": "technical",
+      "reason": "A scan-derived index of the contracts.pacts keys consumers' release.yml declare, replaced wholesale by each consumer scan and read by PactAdoptions and UserflowTraces.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPin",
+      "table": "mt_pin",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAdoptionByRelease",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/by-release",
+          "dto": "AdoptionJourneyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBump",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/{id}",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBumpStanding",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/standing",
+          "dto": "BumpStandingDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepositoryArchiveBlockers",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/archive-blockers",
+          "dto": "ArchiveBlockersDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencies",
+          "method": "GET",
+          "path": "/maintenance/api/dependencies",
+          "dto": "DependencyDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencyPins",
+          "method": "GET",
+          "path": "/maintenance/api/pins",
+          "dto": "PinSourceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/maintenance/api/pins/images",
+          "dto": "ImagePinDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listPendingBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/pending",
+          "dto": "PendingBumpsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositories",
+          "method": "GET",
+          "path": "/maintenance/api/repositories",
+          "dto": "RepositoryDto",
+          "kind": "schema",
+          "cardinality": "list"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPublishedArtifact",
+      "table": "mt_published_artifact",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-ci:CiReleaseAnnouncement",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtRelease",
+      "table": "mt_release",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listDependencyPins",
+          "method": "GET",
+          "path": "/maintenance/api/pins",
+          "dto": "PinSourceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listLatestAdoption",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/latest",
+          "dto": "LatestAdoptionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReleasePactProvider",
+      "table": "mt_release_pact_providers",
+      "marking": "technical",
+      "reason": "A cache of the contracts.pacts keys each released tag's release.yml declares, written once per (repository, version) and read only by DeployedPacts.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReleasePin",
+      "table": "mt_release_pin",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "listDependencyPins",
+          "method": "GET",
+          "path": "/maintenance/api/pins",
+          "dto": "PinSourceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReleaseRequest",
+      "table": "mt_release_request",
+      "marking": "technical",
+      "reason": "Internal dispatcher deduplication memo recording which main-only release requests BumpDispatcher opened and for which pending change set.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtRepository",
+      "table": "mt_repository",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getAdoptionByRelease",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/by-release",
+          "dto": "AdoptionJourneyDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBump",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/{id}",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getBumpStanding",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/standing",
+          "dto": "BumpStandingDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepository",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}",
+          "dto": "RepositoryDetailDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepositoryArchiveBlockers",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/archive-blockers",
+          "dto": "ArchiveBlockersDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getRepositoryDownstream",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/downstream",
+          "dto": "DownstreamDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getSbomCheckReport",
+          "method": "GET",
+          "path": "/maintenance/api/sbom-check",
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "getScan",
+          "method": "GET",
+          "path": "/maintenance/api/scans/{id}",
+          "dto": "ScanDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listArtifactVersions",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts/versions",
+          "dto": "ArtifactVersionDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listArtifacts",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts",
+          "dto": "ArtifactDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps",
+          "dto": "BumpDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencies",
+          "method": "GET",
+          "path": "/maintenance/api/dependencies",
+          "dto": "DependencyDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listDependencyChanges",
+          "method": "GET",
+          "path": "/maintenance/api/dependency-changes",
+          "dto": "DependencyChangesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDependencyDependents",
+          "method": "GET",
+          "path": "/maintenance/api/dependencies/dependents",
+          "dto": "DependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDependencyPins",
+          "method": "GET",
+          "path": "/maintenance/api/pins",
+          "dto": "PinSourceDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listDeployedPactInteractions",
+          "method": "GET",
+          "path": "/maintenance/api/deployed-pacts/interactions",
+          "dto": "DeployedPactInteractionsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listImagePins",
+          "method": "GET",
+          "path": "/maintenance/api/pins/images",
+          "dto": "ImagePinDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listLatestAdoption",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/latest",
+          "dto": "LatestAdoptionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listPendingBumps",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/pending",
+          "dto": "PendingBumpsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listRepositories",
+          "method": "GET",
+          "path": "/maintenance/api/repositories",
+          "dto": "RepositoryDto",
+          "kind": "schema",
+          "cardinality": "list"
+        },
+        {
+          "operationId": "listRepositoryDependents",
+          "method": "GET",
+          "path": "/maintenance/api/repositories/{name}/dependents",
+          "dto": "RepositoryDependentsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listUserflowTraces",
+          "method": "GET",
+          "path": "/maintenance/api/userflows/traces",
+          "dto": "UserflowTracesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "runSbomCheck",
+          "method": "POST",
+          "path": "/maintenance/api/sbom-check/runs",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtSbomCheckRun",
+      "table": "mt_sbom_check_run",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getSbomCheckReport",
+          "method": "GET",
+          "path": "/maintenance/api/sbom-check",
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "runSbomCheck",
+          "method": "POST",
+          "path": "/maintenance/api/sbom-check/runs",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtSbomTicket",
+      "table": "mt_sbom_ticket",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getSbomCheckReport",
+          "method": "GET",
+          "path": "/maintenance/api/sbom-check",
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "runSbomCheck",
+          "method": "POST",
+          "path": "/maintenance/api/sbom-check/runs",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtSbomTicketVersion",
+      "table": "mt_sbom_ticket_version",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getSbomCheckReport",
+          "method": "GET",
+          "path": "/maintenance/api/sbom-check",
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "runSbomCheck",
+          "method": "POST",
+          "path": "/maintenance/api/sbom-check/runs",
+          "dto": null,
+          "kind": null,
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtScan",
+      "table": "mt_scan",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getScan",
+          "method": "GET",
+          "path": "/maintenance/api/scans/{id}",
+          "dto": "ScanDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    }
+  ]
+}

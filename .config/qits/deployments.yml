@@ -1,0 +1,25 @@
+# How qits-deployments deploys qits-maintenance-goservice (qits-4039, cutover phase).
+#
+# Runs beside legacy Java qits-maintenance during cutover (`takes_host_from: qits-maintenance`),
+# with its own fresh Postgres databases (`qits_maintenance_goservice` and
+# `qits_maintenance_goservice_eventstream`), own `idp:client`, and toggle-gated proxy to legacy
+# Java (`QITS_MAINTENANCE_JAVA_ORIGIN`) so routes can be switched over safely and rolled back if
+# regressions are found.
+
+host: maintenance
+takes_host_from: qits-maintenance
+routes: /maintenance
+exposure: private
+
+health_path: /maintenance/q/health/ready
+api-docs: /maintenance/q/openapi
+
+tls: wildcard
+ingress: direct
+certificate_reload: memory
+
+update_order: start-first
+
+memory: 256m
+
+resources: postgresql:db, postgresql:eventstream:qits_maintenance_goservice_eventstream, idp:client

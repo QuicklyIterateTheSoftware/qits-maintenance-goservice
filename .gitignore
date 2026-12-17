@@ -1,17 +1,11 @@
-# Build output and dependency directories are per-language; add yours as the component grows.
-target/
-build/
-dist/
-out/
-node_modules/
-
-# Local environment and editor state — never committed.
+.qits-reports/
+.sbom/
+qits-maintenance-goservice
+*.test
 .env
 .env.local
 .DS_Store
 *.swp
 .idea/
 .vscode/
-
-# Logs
 *.log

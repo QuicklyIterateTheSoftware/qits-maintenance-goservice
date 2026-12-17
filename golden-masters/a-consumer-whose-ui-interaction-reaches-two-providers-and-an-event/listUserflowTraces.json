@@ -1,0 +1,278 @@
+{
+  "consumer": "qits-landing-app",
+  "traces": [
+    {
+      "interaction": "show-run",
+      "routes": [
+        "projects/:slug/ci/runs/:id"
+      ],
+      "calls": [
+        {
+          "consumer": "qits-landing-app",
+          "provider": "qits-ci-service",
+          "operationId": "getRun",
+          "method": "GET",
+          "path": "/ci/api/runs/run-1",
+          "states": [
+            "a run"
+          ],
+          "pactVersion": "2026.1201.1",
+          "via": null,
+          "eventsRecorded": false,
+          "publishes": [],
+          "calls": [
+            {
+              "consumer": "qits-ci-service",
+              "provider": "qits-projects-service",
+              "operationId": "moveWorkStatus",
+              "method": "POST",
+              "path": "/projects/api/work/qits-1/status",
+              "states": [
+                "a refined ticket"
+              ],
+              "pactVersion": "2026.1201.1",
+              "via": null,
+              "eventsRecorded": true,
+              "publishes": [
+                {
+                  "event": "WorkStatusChanged",
+                  "reactions": [
+                    {
+                      "consumer": "qits-workspaces-service",
+                      "provider": "qits-ci-service",
+                      "operationId": "getRun",
+                      "method": "GET",
+                      "path": "/ci/api/runs/run-1",
+                      "states": [
+                        "a run"
+                      ],
+                      "pactVersion": "2026.1201.1",
+                      "via": null,
+                      "eventsRecorded": false,
+                      "publishes": [],
+                      "calls": [],
+                      "unresolved": null,
+                      "cycle": true
+                    }
+                  ],
+                  "cycle": false
+                }
+              ],
+              "calls": [
+                {
+                  "consumer": "qits-projects-service",
+                  "provider": "qits-ci-service",
+                  "operationId": "getRun",
+                  "method": "GET",
+                  "path": "/ci/api/runs/run-1",
+                  "states": [
+                    "a run"
+                  ],
+                  "pactVersion": "2026.1201.1",
+                  "via": null,
+                  "eventsRecorded": false,
+                  "publishes": [],
+                  "calls": [],
+                  "unresolved": null,
+                  "cycle": true
+                },
+                {
+                  "consumer": "qits-projects-service",
+                  "provider": "qits-githost-service",
+                  "operationId": "getBranch",
+                  "method": "GET",
+                  "path": "/githost/api/branches/main",
+                  "states": [
+                    "a branch"
+                  ],
+                  "pactVersion": "2026.1201.1",
+                  "via": null,
+                  "eventsRecorded": false,
+                  "publishes": [],
+                  "calls": [],
+                  "unresolved": "the golden masters eu.wohlben.qits:qits-githost-golden-masters:2026.1201.2 could not be read: not a readable golden-masters jar: the body is not a zip",
+                  "cycle": false
+                }
+              ],
+              "unresolved": null,
+              "cycle": false
+            }
+          ],
+          "unresolved": null,
+          "cycle": false
+        }
+      ]
+    },
+    {
+      "interaction": "show-work",
+      "routes": [
+        "projects/:slug/work/:id"
+      ],
+      "calls": [
+        {
+          "consumer": "qits-landing-app",
+          "provider": "qits-projects-service",
+          "operationId": "getWork",
+          "method": "GET",
+          "path": "/projects/api/work/qits-1",
+          "states": [
+            "a refined ticket"
+          ],
+          "pactVersion": "2026.1201.1",
+          "via": null,
+          "eventsRecorded": true,
+          "publishes": [],
+          "calls": [],
+          "unresolved": null,
+          "cycle": false
+        }
+      ]
+    },
+    {
+      "interaction": "transition-work-status",
+      "routes": [
+        "projects/:slug/work/:id"
+      ],
+      "calls": [
+        {
+          "consumer": "qits-landing-app",
+          "provider": "qits-ci-service",
+          "operationId": "listRuns",
+          "method": "GET",
+          "path": "/ci/api/runs",
+          "states": [
+            "some runs"
+          ],
+          "pactVersion": "2026.1201.1",
+          "via": null,
+          "eventsRecorded": false,
+          "publishes": [],
+          "calls": [],
+          "unresolved": null,
+          "cycle": false
+        },
+        {
+          "consumer": "qits-landing-app",
+          "provider": "qits-projects-service",
+          "operationId": "moveWorkStatus",
+          "method": "POST",
+          "path": "/projects/api/work/qits-1/status",
+          "states": [
+            "a refined ticket",
+            "a ticket in review"
+          ],
+          "pactVersion": "2026.1201.1",
+          "via": null,
+          "eventsRecorded": true,
+          "publishes": [
+            {
+              "event": "EntityCommented",
+              "reactions": [],
+              "cycle": false
+            },
+            {
+              "event": "WorkStatusChanged",
+              "reactions": [
+                {
+                  "consumer": "qits-workspaces-service",
+                  "provider": "qits-ci-service",
+                  "operationId": "getRun",
+                  "method": "GET",
+                  "path": "/ci/api/runs/run-1",
+                  "states": [
+                    "a run"
+                  ],
+                  "pactVersion": "2026.1201.1",
+                  "via": null,
+                  "eventsRecorded": false,
+                  "publishes": [],
+                  "calls": [
+                    {
+                      "consumer": "qits-ci-service",
+                      "provider": "qits-projects-service",
+                      "operationId": "moveWorkStatus",
+                      "method": "POST",
+                      "path": "/projects/api/work/qits-1/status",
+                      "states": [
+                        "a refined ticket"
+                      ],
+                      "pactVersion": "2026.1201.1",
+                      "via": null,
+                      "eventsRecorded": true,
+                      "publishes": [],
+                      "calls": [],
+                      "unresolved": null,
+                      "cycle": true
+                    }
+                  ],
+                  "unresolved": null,
+                  "cycle": false
+                }
+              ],
+              "cycle": false
+            }
+          ],
+          "calls": [
+            {
+              "consumer": "qits-projects-service",
+              "provider": "qits-ci-service",
+              "operationId": "getRun",
+              "method": "GET",
+              "path": "/ci/api/runs/run-1",
+              "states": [
+                "a run"
+              ],
+              "pactVersion": "2026.1201.1",
+              "via": null,
+              "eventsRecorded": false,
+              "publishes": [],
+              "calls": [
+                {
+                  "consumer": "qits-ci-service",
+                  "provider": "qits-projects-service",
+                  "operationId": "moveWorkStatus",
+                  "method": "POST",
+                  "path": "/projects/api/work/qits-1/status",
+                  "states": [
+                    "a refined ticket"
+                  ],
+                  "pactVersion": "2026.1201.1",
+                  "via": null,
+                  "eventsRecorded": true,
+                  "publishes": [],
+                  "calls": [],
+                  "unresolved": null,
+                  "cycle": true
+                }
+              ],
+              "unresolved": null,
+              "cycle": false
+            },
+            {
+              "consumer": "qits-projects-service",
+              "provider": "qits-githost-service",
+              "operationId": "getBranch",
+              "method": "GET",
+              "path": "/githost/api/branches/main",
+              "states": [
+                "a branch"
+              ],
+              "pactVersion": "2026.1201.1",
+              "via": null,
+              "eventsRecorded": false,
+              "publishes": [],
+              "calls": [],
+              "unresolved": "the golden masters eu.wohlben.qits:qits-githost-golden-masters:2026.1201.2 could not be read: not a readable golden-masters jar: the body is not a zip",
+              "cycle": false
+            }
+          ],
+          "unresolved": null,
+          "cycle": false
+        }
+      ]
+    }
+  ],
+  "unresolved": [
+    "the pact eu.wohlben.qits:qits-landing-app-pacts-qits-docs-service:2026.1201.1 could not be read: no such jar in the registry"
+  ]
+}

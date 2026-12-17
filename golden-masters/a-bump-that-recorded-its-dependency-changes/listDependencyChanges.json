@@ -1,0 +1,45 @@
+{
+  "commits": [
+    {
+      "sha": "d1e2b3a4c5d6e7f8091a2b3c4d5e6f708192a3b4",
+      "bumpId": "00000000-0000-4000-8000-000000000001",
+      "repository": "contract-service",
+      "branch": "maintenance/automations/dependency-bump/00000000-0000-4000-8000-000000000002",
+      "dependencies": [
+        {
+          "ecosystem": "maven",
+          "manifestPath": "service/pom.xml",
+          "name": "eu.wohlben.qits:qits-platform-access-monorepo-pacts-qits-projects-service",
+          "from": "2026.1127.205740",
+          "to": "2026.1130.173024",
+          "upstreamRepository": "qits-platform-access-monorepo",
+          "versions": [
+            {
+              "version": "2026.1128.82456",
+              "releaseRequestQualifiedId": "qits-platform-access-monorepo-rr-269",
+              "tickets": [
+                "qits-2743"
+              ],
+              "ticketsRead": true
+            },
+            {
+              "version": "2026.1130.173024",
+              "releaseRequestQualifiedId": "qits-platform-access-monorepo-rr-275",
+              "tickets": [],
+              "ticketsRead": false
+            }
+          ]
+        },
+        {
+          "ecosystem": "maven",
+          "manifestPath": "pom.xml",
+          "name": "io.quarkus.platform:quarkus-bom",
+          "from": "3.40.0",
+          "to": "3.40.1",
+          "upstreamRepository": null,
+          "versions": []
+        }
+      ]
+    }
+  ]
+}

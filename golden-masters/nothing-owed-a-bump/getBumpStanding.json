@@ -1,0 +1,12 @@
+{
+  "outcome": "NOTHING_OWED",
+  "summary": "nothing is owed a bump",
+  "capacity": null,
+  "free": null,
+  "ciQueued": null,
+  "owed": 0,
+  "held": 0,
+  "picks": [],
+  "standing": [],
+  "refused": []
+}

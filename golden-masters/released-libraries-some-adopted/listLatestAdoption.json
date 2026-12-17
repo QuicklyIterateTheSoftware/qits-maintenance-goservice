@@ -1,0 +1,18 @@
+{
+  "repositories": [
+    {
+      "repository": "contract-events-javalib",
+      "catalogId": "00000000-0000-4000-8000-000000000002",
+      "version": "2026.905.3",
+      "adopted": 0,
+      "adopters": 1
+    },
+    {
+      "repository": "contract-ui-jslib",
+      "catalogId": "00000000-0000-4000-8000-000000000003",
+      "version": "2026.905.1",
+      "adopted": 1,
+      "adopters": 2
+    }
+  ]
+}

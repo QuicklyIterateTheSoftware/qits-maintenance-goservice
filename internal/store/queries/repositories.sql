@@ -1,0 +1,193 @@
+-- Core repository, pin, latest, group, and operational CRUD queries.
+
+-- name: ListRepositories :many
+SELECT * FROM mt_repository
+ORDER BY name ASC;
+
+-- name: GetRepository :one
+SELECT * FROM mt_repository
+WHERE name = $1;
+
+-- name: UpsertRepository :exec
+INSERT INTO mt_repository (
+    name, project, catalog_id, archetype, main_branch,
+    last_scan_at, head_sha, status, message,
+    reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, $8, $9,
+    $10, $11, $12, $13
+)
+ON CONFLICT (name) DO UPDATE SET
+    project = EXCLUDED.project,
+    catalog_id = COALESCE(NULLIF(EXCLUDED.catalog_id, ''), mt_repository.catalog_id),
+    archetype = EXCLUDED.archetype,
+    main_branch = EXCLUDED.main_branch,
+    last_scan_at = EXCLUDED.last_scan_at,
+    head_sha = EXCLUDED.head_sha,
+    status = EXCLUDED.status,
+    message = EXCLUDED.message,
+    dependency_bumps = EXCLUDED.dependency_bumps,
+    dependency_bumps_reason = EXCLUDED.dependency_bumps_reason;
+
+-- name: DeletePinsByRepository :exec
+DELETE FROM mt_pin WHERE repository = $1;
+
+-- name: InsertPin :exec
+INSERT INTO mt_pin (
+    id, repository, manifest_path, ecosystem, name, version, range, kind, location
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
+);
+
+-- name: ListPinsByRepository :many
+SELECT * FROM mt_pin
+WHERE repository = $1
+ORDER BY manifest_path ASC, ecosystem ASC, name ASC, location ASC;
+
+-- name: DeleteGroupsByRepository :exec
+DELETE FROM mt_group WHERE repository = $1;
+
+-- name: InsertGroup :exec
+INSERT INTO mt_group (
+    id, repository, name, ordinal, patterns, source, kind
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7
+);
+
+-- name: ListGroupsByRepository :many
+SELECT * FROM mt_group
+WHERE repository = $1
+ORDER BY ordinal ASC, name ASC;
+
+-- name: GetLatest :one
+SELECT * FROM mt_latest
+WHERE LOWER(ecosystem) = LOWER($1) AND name = $2;
+
+-- name: UpsertLatest :exec
+INSERT INTO mt_latest (
+    id, ecosystem, name, latest, checked_at, source_url, error
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7
+)
+ON CONFLICT (ecosystem, name) DO UPDATE SET
+    latest = EXCLUDED.latest,
+    checked_at = EXCLUDED.checked_at,
+    source_url = EXCLUDED.source_url,
+    error = EXCLUDED.error;
+
+-- name: BumpAdoptionGeneration :one
+UPDATE mt_adoption_generation
+SET generation = generation + 1
+WHERE id = 1
+RETURNING generation;
+
+-- name: GetAdoptionGeneration :one
+SELECT generation FROM mt_adoption_generation WHERE id = 1;
+
+-- name: GetLatestAdoption :one
+SELECT * FROM mt_latest_adoption WHERE project = $1;
+
+-- name: ListLatestAdoptions :many
+SELECT * FROM mt_latest_adoption ORDER BY project ASC;
+
+-- name: UpsertLatestAdoption :exec
+INSERT INTO mt_latest_adoption (project, answer, computed_at, inputs_generation)
+VALUES ($1, $2, $3, $4)
+ON CONFLICT (project) DO UPDATE SET
+    answer = EXCLUDED.answer,
+    computed_at = EXCLUDED.computed_at,
+    inputs_generation = EXCLUDED.inputs_generation;
+
+-- name: DeleteLatestAdoption :exec
+DELETE FROM mt_latest_adoption WHERE project = $1;
+
+-- name: ListArtifactVersions :many
+WITH repo_ranked AS (
+    SELECT
+        name,
+        catalog_id,
+        status,
+        ROW_NUMBER() OVER (
+            PARTITION BY catalog_id
+            ORDER BY
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                last_scan_at DESC NULLS LAST,
+                name ASC
+        ) AS rn
+    FROM mt_repository
+    WHERE catalog_id IS NOT NULL AND btrim(catalog_id) <> ''
+),
+catalog_winners AS (
+    SELECT catalog_id, name AS live_name, status AS winner_status
+    FROM repo_ranked
+    WHERE rn = 1
+),
+spelling_map AS (
+    SELECT catalog_id AS spelling, live_name AS canonical
+    FROM catalog_winners
+    UNION ALL
+    SELECT r.name AS spelling, w.live_name AS canonical
+    FROM mt_repository r
+    JOIN catalog_winners w ON w.catalog_id = r.catalog_id
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED')
+      AND w.live_name <> r.name
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED')
+)
+SELECT
+    a.version,
+    COALESCE(sm.canonical, a.repository, '')::text AS repository,
+    a.occurred_at,
+    a.sbom_status,
+    a.sbom_error,
+    a.ingested_at
+FROM mt_artifact a
+LEFT JOIN spelling_map sm ON sm.spelling = a.repository
+WHERE LOWER(a.ecosystem) = LOWER(sqlc.arg(ecosystem)::text)
+  AND a.name = sqlc.arg(name)::text
+ORDER BY a.occurred_at DESC NULLS LAST, a.version DESC;
+
+-- name: GetScan :one
+SELECT * FROM mt_scan WHERE id = $1;
+
+-- name: InsertScan :exec
+INSERT INTO mt_scan (
+    id, scope, repository, trigger, status, started_at, finished_at, message
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+
+-- name: UpdateScan :exec
+UPDATE mt_scan
+SET status = $2, finished_at = $3, message = $4
+WHERE id = $1;
+
+-- name: GetBump :one
+SELECT * FROM mt_bump WHERE id = $1;
+
+-- name: ListBumpsByRepository :many
+SELECT * FROM mt_bump
+WHERE repository = $1
+ORDER BY started_at DESC;
+
+-- name: ListBumps :many
+SELECT * FROM mt_bump
+ORDER BY started_at DESC
+LIMIT $1;
+
+-- name: ListBumpDependenciesByBump :many
+SELECT * FROM mt_bump_dependency
+WHERE bump_id = $1
+ORDER BY position ASC;
+
+-- name: ListBumpsByResultShas :many
+SELECT * FROM mt_bump
+WHERE result_sha = ANY(sqlc.arg(shas)::text[])
+ORDER BY started_at DESC;
+
+-- name: GetLatestSbomCheckRun :one
+SELECT * FROM mt_sbom_check_run
+ORDER BY ran_at DESC
+LIMIT 1;
+
+-- name: InsertSbomCheckRun :exec
+INSERT INTO mt_sbom_check_run (id, ran_at, filed, report)
+VALUES ($1, $2, $3, $4);

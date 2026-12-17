@@ -1,0 +1,20 @@
+{
+  "repository": "contract-provider-service",
+  "blocked": true,
+  "blockers": [
+    {
+      "repository": "contract-consumer-service",
+      "pacts": true,
+      "pins": [
+        "eu.wohlben.qits:contract-provider-client"
+      ]
+    },
+    {
+      "repository": "contract-pinner-service",
+      "pacts": false,
+      "pins": [
+        "eu.wohlben.qits:contract-provider-client"
+      ]
+    }
+  ]
+}

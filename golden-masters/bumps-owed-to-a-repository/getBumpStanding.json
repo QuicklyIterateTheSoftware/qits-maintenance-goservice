@@ -1,0 +1,33 @@
+{
+  "outcome": "DISPATCH",
+  "summary": "the next bump is contract-service (4 of 5 release request(s) free for bumps, 1 per node kept for normal development)",
+  "capacity": 5,
+  "free": 4,
+  "ciQueued": 0,
+  "owed": 1,
+  "held": 0,
+  "picks": [
+    {
+      "repository": "contract-service",
+      "cycleBroken": false,
+      "blockedBy": []
+    }
+  ],
+  "standing": [
+    {
+      "repository": "contract-service",
+      "reason": "READY",
+      "blockedBy": [],
+      "changes": [
+        {
+          "ecosystem": "maven",
+          "name": "eu.wohlben.qits:qits-eventstream",
+          "from": "2026.811.1",
+          "to": "2026.821.3"
+        }
+      ],
+      "owedSince": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "refused": []
+}
