@@ -36,10 +36,10 @@ type Deps struct {
 	Log      *slog.Logger
 }
 
-// RunIfEmpty populates an empty qits_maintenance_goservice database once from
-// legacy Java qits-maintenance, githost, registries, and qits-artifacts SBOMs.
-// Checks mt_repository (rather than mt_artifact) because eventstream listeners
-// may already have written recent SoftwareRelease rows before the first scan.
+// RunIfEmpty populates an empty or partial qits_maintenance_goservice database once
+// from legacy Java qits-maintenance, githost, registries, and qits-artifacts SBOMs.
+// Gates on both mt_repository (<10) and mt_artifact (<100) so eventstream rows
+// written before cutover never suppress the one-time historical backfill.
 func RunIfEmpty(ctx context.Context, d Deps) {
 	if d.Q == nil || d.Java == nil {
 		return
@@ -51,23 +51,38 @@ func RunIfEmpty(ctx context.Context, d Deps) {
 		}
 		return
 	}
-	if len(repos) > 0 {
+	arts, err := d.Q.CountArtifacts(ctx)
+	if err != nil {
+		if d.Log != nil {
+			d.Log.Warn("backfill: could not count mt_artifact", "error", err)
+		}
+		return
+	}
+	if len(repos) >= 10 && arts >= 100 {
 		return
 	}
 
 	if d.Log != nil {
-		d.Log.Info("backfill: mt_repository is empty; starting one-time cutover backfill from legacy Java")
+		d.Log.Info("backfill: starting one-time cutover backfill from legacy Java",
+			"existingRepos", len(repos), "existingArtifacts", arts)
 	}
-
-	artCount, sbomIngested := backfillArtifacts(ctx, d)
-	bumpCount := backfillBumps(ctx, d)
-	backfillSbomCheck(ctx, d)
 
 	if err := d.Scan.RunNow(ctx, "ALL", ""); err != nil && d.Log != nil {
 		d.Log.Warn("backfill: initial estate scan had errors", "error", err)
 	}
 
+	artCount, sbomIngested := backfillArtifacts(ctx, d)
+	bumpCount := backfillBumps(ctx, d)
+	backfillSbomCheck(ctx, d)
 	healed := backfillDeployedReleases(ctx, d)
+
+	if err := d.Scan.Graph.RefreshEdges(ctx); err != nil && d.Log != nil {
+		d.Log.Warn("backfill: refresh edges failed", "error", err)
+	}
+	if err := d.Scan.Graph.RefreshSummary(ctx); err != nil && d.Log != nil {
+		d.Log.Warn("backfill: refresh summary failed", "error", err)
+	}
+	_, _ = d.Q.BumpAdoptionGeneration(ctx)
 	_ = d.Adoption.RefreshAll(ctx)
 	if d.Log != nil {
 		d.Log.Info("backfill: cutover backfill finished",
@@ -144,10 +159,10 @@ func backfillArtifacts(ctx context.Context, d Deps) (int, int) {
 					SbomError: &msg,
 				})
 			case "INGESTED":
-				// Ingest the newest 2 versions of each artifact right away in this
+				// Ingest the newest version of each artifact right away in this
 				// goroutine so dependent summaries & transitives are immediately warm;
 				// older versions stay PENDING for the periodic SBOM sweep.
-				if ingestedForArt < 2 {
+				if ingestedForArt < 1 {
 					d.Sbom.Ingest(ctx, artID)
 					ingestedForArt++
 					queued++
