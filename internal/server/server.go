@@ -5,8 +5,10 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
@@ -15,8 +17,13 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-maintenance-goservice/docs"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/upstream"
 )
+
+var reFullSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
+
+const maxDependencyChangeSHAs = 50
 
 // Roles matching qits-maintenance-service's @RolesAllowed sets.
 var (
@@ -41,6 +48,7 @@ var (
 type Deps struct {
 	Auth   *auth.Validator
 	Graph  graph.Service
+	Reads  reads.Service
 	Proxy  *upstream.Proxy
 	Probes *health.Registry
 	Log    *slog.Logger
@@ -152,6 +160,84 @@ func Register(mux Mux, d Deps) {
 		writeJSON(w, http.StatusOK, items)
 	}))
 
+	mux.Handle("GET /maintenance/api/repositories/{name}/dependents", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		resp, err := d.Graph.RepositoryDependents(r.Context(), name)
+		if err != nil {
+			logError(d.Log, "repository dependents failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to query repository dependents")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/repositories/{name}/archive-blockers", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		name := r.PathValue("name")
+		resp, err := d.Graph.ArchiveBlockers(r.Context(), name)
+		if err != nil {
+			logError(d.Log, "archive blockers failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to compute archive blockers")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/dependency-changes", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		shas := r.URL.Query()["sha"]
+		if len(shas) == 0 {
+			writeError(w, http.StatusBadRequest, "name at least one commit: ?sha=<40-hex sha>")
+			return
+		}
+		if len(shas) > maxDependencyChangeSHAs {
+			writeError(w, http.StatusBadRequest, "at most 50 commits per call")
+			return
+		}
+		for _, sha := range shas {
+			if !reFullSHA.MatchString(sha) {
+				writeError(w, http.StatusBadRequest, "not a full 40-hex commit sha: "+sha)
+				return
+			}
+		}
+		resp, err := d.Reads.DependencyChanges(r.Context(), shas)
+		if err != nil {
+			logError(d.Log, "dependency changes failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to read dependency changes")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/scans/{id}", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		resp, err := d.Reads.GetScan(r.Context(), id)
+		if errors.Is(err, reads.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "no such scan: "+id)
+			return
+		}
+		if err != nil {
+			logError(d.Log, "get scan failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to read scan")
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
+	}))
+
+	mux.Handle("GET /maintenance/api/sbom-check", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		raw, err := d.Reads.LatestSbomCheckReport(r.Context())
+		if errors.Is(err, reads.ErrNotFound) {
+			writeError(w, http.StatusNotFound, "no sbom check has run yet")
+			return
+		}
+		if err != nil {
+			logError(d.Log, "get sbom check failed", err)
+			writeError(w, http.StatusInternalServerError, "failed to read sbom check report")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(raw)
+	}))
+
 	// Remaining OpenAPI routes — wired for OpenAPI parity and toggle-gated proxy fallback
 	// until each domain package lands in Go.
 	mux.Handle("GET /maintenance/api/adoption/by-release", fallback(ReadRoles))
@@ -162,19 +248,14 @@ func Register(mux Mux, d Deps) {
 	mux.Handle("GET /maintenance/api/bumps/standing", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/bumps/{id}", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/dependencies", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/dependency-changes", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/deployed-pacts", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/deployed-pacts/interactions", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/pins", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/pins/images", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/repositories", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/repositories/{name}", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/repositories/{name}/archive-blockers", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/repositories/{name}/dependents", fallback(ReadRoles))
-	mux.Handle("GET /maintenance/api/sbom-check", fallback(ReadRoles))
 	mux.Handle("POST /maintenance/api/sbom-check/runs", fallback(WriteRoles))
 	mux.Handle("POST /maintenance/api/scans", fallback(WriteRoles))
-	mux.Handle("GET /maintenance/api/scans/{id}", fallback(ReadRoles))
 	mux.Handle("GET /maintenance/api/userflows/traces", fallback(ReadRoles))
 }
 

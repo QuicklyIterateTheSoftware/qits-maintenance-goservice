@@ -11,7 +11,7 @@ WITH repo_ranked AS (
         ROW_NUMBER() OVER (
             PARTITION BY catalog_id
             ORDER BY
-                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
                 last_scan_at DESC NULLS LAST,
                 name ASC
         ) AS rn
@@ -32,9 +32,9 @@ spelling_map AS (
     SELECT r.name AS spelling, w.live_name AS canonical
     FROM mt_repository r
     JOIN catalog_winners w ON w.catalog_id = r.catalog_id
-    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED')
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
       AND w.live_name <> r.name
-      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED')
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 ),
 -- Every (upstream, ecosystem, name) coordinate published by any repository,
 -- including the synthetic (gitlink, repo) coordinate for every known repo.
@@ -120,7 +120,7 @@ filtered_edges AS (
       AND btrim(e.upstream_repository) <> ''
       AND btrim(e.downstream_repository) <> ''
       AND (r.name IS NULL OR (
-            UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED')
+            UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
         AND UPPER(COALESCE(r.archetype, '')) <> 'PROJECT'
       ))
 ),
@@ -148,7 +148,7 @@ WITH repo_ranked AS (
         ROW_NUMBER() OVER (
             PARTITION BY catalog_id
             ORDER BY
-                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
                 last_scan_at DESC NULLS LAST,
                 name ASC
         ) AS rn
@@ -167,9 +167,9 @@ spelling_map AS (
     SELECT r.name AS spelling, w.live_name AS canonical
     FROM mt_repository r
     JOIN catalog_winners w ON w.catalog_id = r.catalog_id
-    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED')
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
       AND w.live_name <> r.name
-      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED')
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 ),
 resolved AS (
     SELECT COALESCE(
@@ -239,7 +239,7 @@ WITH repo_ranked AS (
         ROW_NUMBER() OVER (
             PARTITION BY catalog_id
             ORDER BY
-                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
                 last_scan_at DESC NULLS LAST,
                 name ASC
         ) AS rn
@@ -258,9 +258,9 @@ spelling_map AS (
     SELECT r.name AS spelling, w.live_name AS canonical
     FROM mt_repository r
     JOIN catalog_winners w ON w.catalog_id = r.catalog_id
-    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED')
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
       AND w.live_name <> r.name
-      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED')
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 ),
 newest AS (
     SELECT DISTINCT ON (a.ecosystem || ' ' || a.name)
@@ -300,7 +300,7 @@ WITH repo_ranked AS (
         ROW_NUMBER() OVER (
             PARTITION BY catalog_id
             ORDER BY
-                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
                 last_scan_at DESC NULLS LAST,
                 name ASC
         ) AS rn
@@ -319,9 +319,9 @@ spelling_map AS (
     SELECT r.name AS spelling, w.live_name AS canonical
     FROM mt_repository r
     JOIN catalog_winners w ON w.catalog_id = r.catalog_id
-    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED')
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
       AND w.live_name <> r.name
-      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED')
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 )
 SELECT
     a.ecosystem,
@@ -348,7 +348,7 @@ WITH RECURSIVE repo_ranked AS (
         ROW_NUMBER() OVER (
             PARTITION BY catalog_id
             ORDER BY
-                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
                 last_scan_at DESC NULLS LAST,
                 name ASC
         ) AS rn
@@ -373,7 +373,7 @@ repo_spellings AS (
     JOIN mt_repository r2 ON r2.catalog_id = r.catalog_id
     WHERE r.name = sqlc.arg(repository)::text
       AND r.catalog_id IS NOT NULL AND btrim(r.catalog_id) <> ''
-      AND UPPER(r2.status) IN ('ABSENT', 'UNDECLARED')
+      AND UPPER(r2.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 ),
 newest_ingested_artifacts AS (
     SELECT DISTINCT ON (a.ecosystem, a.name)
@@ -510,7 +510,7 @@ WITH repo_ranked AS (
         ROW_NUMBER() OVER (
             PARTITION BY catalog_id
             ORDER BY
-                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
                 last_scan_at DESC NULLS LAST,
                 name ASC
         ) AS rn
@@ -529,9 +529,9 @@ spelling_map AS (
     SELECT r.name AS spelling, w.live_name AS canonical
     FROM mt_repository r
     JOIN catalog_winners w ON w.catalog_id = r.catalog_id
-    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED')
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
       AND w.live_name <> r.name
-      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED')
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 ),
 newest_artifacts AS (
     SELECT DISTINCT ON (a.ecosystem, a.name)
@@ -559,3 +559,177 @@ FROM newest_artifacts na
 LEFT JOIN mt_latest l ON LOWER(l.ecosystem) = LOWER(na.ecosystem) AND l.name = na.name
 LEFT JOIN mt_artifact_dependent_summary s ON s.ecosystem = na.ecosystem AND s.name = na.name
 ORDER BY na.name ASC, na.ecosystem ASC;
+
+-- name: RepositoryNewestArtifacts :many
+WITH repo_ranked AS (
+    SELECT
+        name,
+        catalog_id,
+        status,
+        ROW_NUMBER() OVER (
+            PARTITION BY catalog_id
+            ORDER BY
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
+                last_scan_at DESC NULLS LAST,
+                name ASC
+        ) AS rn
+    FROM mt_repository
+    WHERE catalog_id IS NOT NULL AND btrim(catalog_id) <> ''
+),
+catalog_winners AS (
+    SELECT catalog_id, name AS live_name, status AS winner_status
+    FROM repo_ranked
+    WHERE rn = 1
+),
+spelling_map AS (
+    SELECT catalog_id AS spelling, live_name AS canonical
+    FROM catalog_winners
+    UNION ALL
+    SELECT r.name AS spelling, w.live_name AS canonical
+    FROM mt_repository r
+    JOIN catalog_winners w ON w.catalog_id = r.catalog_id
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+      AND w.live_name <> r.name
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+target AS (
+    SELECT COALESCE(
+        (SELECT canonical FROM spelling_map WHERE spelling = sqlc.arg(repository)::text LIMIT 1),
+        sqlc.arg(repository)::text
+    ) AS canonical_name
+),
+target_spellings AS (
+    SELECT canonical_name AS spelling FROM target
+    UNION
+    SELECT r.catalog_id AS spelling
+    FROM mt_repository r, target t
+    WHERE r.name = t.canonical_name
+      AND r.catalog_id IS NOT NULL AND btrim(r.catalog_id) <> ''
+    UNION
+    SELECT r2.name AS spelling
+    FROM mt_repository r
+    JOIN mt_repository r2 ON r2.catalog_id = r.catalog_id
+    JOIN target t ON r.name = t.canonical_name
+    WHERE r.catalog_id IS NOT NULL AND btrim(r.catalog_id) <> ''
+      AND UPPER(r2.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+newest AS (
+    SELECT DISTINCT ON (a.ecosystem, a.name)
+        a.ecosystem,
+        a.name,
+        a.occurred_at
+    FROM mt_artifact a
+    JOIN target_spellings ts ON ts.spelling = a.repository
+    WHERE LOWER(a.ecosystem) IN ('maven', 'npm', 'docker', 'gitlink', 'go')
+    ORDER BY a.ecosystem, a.name, a.occurred_at DESC NULLS LAST, a.version ASC
+)
+SELECT
+    n.ecosystem,
+    n.name,
+    l.latest
+FROM newest n
+LEFT JOIN mt_latest l ON LOWER(l.ecosystem) = LOWER(n.ecosystem) AND l.name = n.name
+ORDER BY n.ecosystem ASC, n.name ASC;
+
+-- name: ArchiveBlockersForRepository :many
+WITH repo_ranked AS (
+    SELECT
+        name,
+        catalog_id,
+        status,
+        ROW_NUMBER() OVER (
+            PARTITION BY catalog_id
+            ORDER BY
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
+                last_scan_at DESC NULLS LAST,
+                name ASC
+        ) AS rn
+    FROM mt_repository
+    WHERE catalog_id IS NOT NULL AND btrim(catalog_id) <> ''
+),
+catalog_winners AS (
+    SELECT catalog_id, name AS live_name, status AS winner_status
+    FROM repo_ranked
+    WHERE rn = 1
+),
+spelling_map AS (
+    SELECT catalog_id AS spelling, live_name AS canonical
+    FROM catalog_winners
+    UNION ALL
+    SELECT r.name AS spelling, w.live_name AS canonical
+    FROM mt_repository r
+    JOIN catalog_winners w ON w.catalog_id = r.catalog_id
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+      AND w.live_name <> r.name
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+target AS (
+    SELECT COALESCE(
+        (SELECT canonical FROM spelling_map WHERE spelling = sqlc.arg(spelling)::text LIMIT 1),
+        sqlc.arg(spelling)::text
+    ) AS canonical_name
+),
+target_spellings AS (
+    SELECT canonical_name AS spelling FROM target
+    UNION
+    SELECT r.catalog_id AS spelling
+    FROM mt_repository r, target t
+    WHERE r.name = t.canonical_name
+      AND r.catalog_id IS NOT NULL AND btrim(r.catalog_id) <> ''
+    UNION
+    SELECT r2.name AS spelling
+    FROM mt_repository r
+    JOIN mt_repository r2 ON r2.catalog_id = r.catalog_id
+    JOIN target t ON r.name = t.canonical_name
+    WHERE r.catalog_id IS NOT NULL AND btrim(r.catalog_id) <> ''
+      AND UPPER(r2.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+published_coords AS (
+    SELECT 'gitlink'::text AS ecosystem, canonical_name::text AS name FROM target
+    UNION
+    SELECT DISTINCT LOWER(a.ecosystem)::text AS ecosystem, a.name::text AS name
+    FROM mt_artifact a
+    JOIN target_spellings ts ON ts.spelling = a.repository
+    WHERE LOWER(a.ecosystem) IN ('maven', 'npm', 'docker', 'go')
+),
+pact_blockers AS (
+    SELECT DISTINCT
+        COALESCE(sm.canonical, pe.consumer_repository)::text AS repo
+    FROM mt_pact_edge pe
+    JOIN target t ON pe.provider_repository = t.canonical_name
+    LEFT JOIN spelling_map sm ON sm.spelling = pe.consumer_repository
+),
+pin_blockers AS (
+    SELECT DISTINCT
+        COALESCE(sm.canonical, p.repository)::text AS repo,
+        p.name::text AS pin_name
+    FROM mt_pin p
+    JOIN published_coords pc
+      ON LOWER(p.ecosystem) = pc.ecosystem
+     AND p.name = pc.name
+    LEFT JOIN spelling_map sm ON sm.spelling = p.repository
+    WHERE UPPER(p.kind) = 'INTERNAL'
+),
+combined AS (
+    SELECT repo, true AS is_pact, NULL::text AS pin_name FROM pact_blockers
+    UNION ALL
+    SELECT repo, false AS is_pact, pin_name FROM pin_blockers
+),
+live_filtered AS (
+    SELECT c.repo, c.is_pact, c.pin_name
+    FROM combined c
+    JOIN target t ON c.repo <> t.canonical_name
+    LEFT JOIN mt_repository r ON r.name = c.repo
+    WHERE btrim(c.repo) <> ''
+      AND (r.name IS NULL OR (
+            UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+        AND UPPER(COALESCE(r.archetype, '')) <> 'PROJECT'
+      ))
+)
+SELECT
+    repo::text AS repository,
+    BOOL_OR(is_pact)::boolean AS pacts,
+    COALESCE(ARRAY_AGG(DISTINCT pin_name ORDER BY pin_name) FILTER (WHERE pin_name IS NOT NULL), ARRAY[]::text[])::text[] AS pins
+FROM live_filtered
+GROUP BY repo
+ORDER BY repo ASC;

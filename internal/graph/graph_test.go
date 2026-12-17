@@ -340,3 +340,71 @@ func TestDependentsSummaryAndTransitivesInPostgres(t *testing.T) {
 		t.Errorf("unexpected trans-x transitive: %+v", trans[1])
 	}
 }
+
+func TestArchiveBlockersAndRepositoryDependents(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	svc := graph.Service{Q: store.New(pool)}
+
+	_, err := pool.Exec(ctx, `
+		INSERT INTO mt_repository (name, catalog_id, archetype, status, last_scan_at, dependency_bumps) VALUES
+			('contract-provider-service', 'cat-prov', 'SERVICE', 'OK', $1, true),
+			('contract-consumer-service', 'cat-cons', 'SERVICE', 'OK', $1, true),
+			('contract-pinner-service', 'cat-pin', 'SERVICE', 'OK', $1, true),
+			('archived-consumer', 'cat-arch', 'SERVICE', 'ARCHIVED', $1, true),
+			('qits-qits', 'cat-wrap', 'PROJECT', 'OK', $1, true)
+	`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO mt_artifact (id, ecosystem, name, version, repository, occurred_at, sbom_status)
+		VALUES ($1, 'maven', 'eu.wohlben.qits:contract-provider-client', '2026.1217.1', 'contract-provider-service', $2, 'INGESTED')
+	`, ids.New(), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO mt_pact_edge (id, consumer_repository, provider_repository) VALUES
+			($1, 'contract-consumer-service', 'contract-provider-service'),
+			($2, 'archived-consumer', 'contract-provider-service')
+	`, ids.New(), ids.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location) VALUES
+			($1, 'contract-consumer-service', 'pom.xml', 'maven', 'eu.wohlben.qits:contract-provider-client', '2026.1217.1', 'INTERNAL', 'dep'),
+			($2, 'contract-pinner-service', 'pom.xml', 'maven', 'eu.wohlben.qits:contract-provider-client', '2026.1217.1', 'INTERNAL', 'dep'),
+			($3, 'archived-consumer', 'pom.xml', 'maven', 'eu.wohlben.qits:contract-provider-client', '2026.1217.1', 'INTERNAL', 'dep'),
+			($4, 'qits-qits', '.gitmodules', 'gitlink', 'contract-provider-service', 'abc', 'INTERNAL', 'sub')
+	`, ids.New(), ids.New(), ids.New(), ids.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Lookup by catalog id -> resolves to contract-provider-service
+	blockers, err := svc.ArchiveBlockers(ctx, "cat-prov")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blockers.Repository != "contract-provider-service" || !blockers.Blocked || len(blockers.Blockers) != 2 {
+		t.Fatalf("unexpected archive blockers: %+v", blockers)
+	}
+	if blockers.Blockers[0].Repository != "contract-consumer-service" || !blockers.Blockers[0].Pacts || len(blockers.Blockers[0].Pins) != 1 {
+		t.Errorf("unexpected blocker[0]: %+v", blockers.Blockers[0])
+	}
+	if blockers.Blockers[1].Repository != "contract-pinner-service" || blockers.Blockers[1].Pacts || len(blockers.Blockers[1].Pins) != 1 {
+		t.Errorf("unexpected blocker[1]: %+v", blockers.Blockers[1])
+	}
+
+	// RepositoryDependents returns the published client artifact
+	repDeps, err := svc.RepositoryDependents(ctx, "contract-provider-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repDeps.Repository != "contract-provider-service" || len(repDeps.Artifacts) != 1 || repDeps.Artifacts[0].Name != "eu.wohlben.qits:contract-provider-client" {
+		t.Fatalf("unexpected repository dependents: %+v", repDeps)
+	}
+}

@@ -344,7 +344,7 @@ WITH repo_ranked AS (
         ROW_NUMBER() OVER (
             PARTITION BY catalog_id
             ORDER BY
-                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED') THEN 1 ELSE 0 END ASC,
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
                 last_scan_at DESC NULLS LAST,
                 name ASC
         ) AS rn
@@ -363,9 +363,9 @@ spelling_map AS (
     SELECT r.name AS spelling, w.live_name AS canonical
     FROM mt_repository r
     JOIN catalog_winners w ON w.catalog_id = r.catalog_id
-    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED')
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
       AND w.live_name <> r.name
-      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED')
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 )
 SELECT
     a.version,

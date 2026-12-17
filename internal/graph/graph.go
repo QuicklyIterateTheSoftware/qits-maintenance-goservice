@@ -321,3 +321,89 @@ func nullableText(s string) *string {
 	}
 	return &s
 }
+
+// RepositoryArtifactDependents is one artifact entry in GET /maintenance/api/repositories/{name}/dependents.
+type RepositoryArtifactDependents struct {
+	Ecosystem  string      `json:"ecosystem"`
+	Name       string      `json:"name"`
+	Latest     *string     `json:"latest"`
+	Dependents []Dependent `json:"dependents"`
+}
+
+// RepositoryDependentsResponse is the JSON wire response for GET /maintenance/api/repositories/{name}/dependents.
+type RepositoryDependentsResponse struct {
+	Repository string                         `json:"repository"`
+	Artifacts  []RepositoryArtifactDependents `json:"artifacts"`
+}
+
+// ArchiveBlocker is one blocking consumer in GET /maintenance/api/repositories/{name}/archive-blockers.
+type ArchiveBlocker struct {
+	Repository string   `json:"repository"`
+	Pacts      bool     `json:"pacts"`
+	Pins       []string `json:"pins"`
+}
+
+// ArchiveBlockersResponse is the JSON wire response for GET /maintenance/api/repositories/{name}/archive-blockers.
+type ArchiveBlockersResponse struct {
+	Repository string           `json:"repository"`
+	Blocked    bool             `json:"blocked"`
+	Blockers   []ArchiveBlocker `json:"blockers"`
+}
+
+// RepositoryDependents answers GET /maintenance/api/repositories/{name}/dependents from PostgreSQL.
+func (s Service) RepositoryDependents(ctx context.Context, repository string) (RepositoryDependentsResponse, error) {
+	arts, err := s.Q.RepositoryNewestArtifacts(ctx, repository)
+	if err != nil {
+		return RepositoryDependentsResponse{}, err
+	}
+	items := make([]RepositoryArtifactDependents, 0, len(arts))
+	for _, a := range arts {
+		deps, err := s.Dependents(ctx, a.Ecosystem, a.Name, false)
+		if err != nil {
+			return RepositoryDependentsResponse{}, err
+		}
+		items = append(items, RepositoryArtifactDependents{
+			Ecosystem:  a.Ecosystem,
+			Name:       a.Name,
+			Latest:     a.Latest,
+			Dependents: deps.Dependents,
+		})
+	}
+	return RepositoryDependentsResponse{
+		Repository: repository,
+		Artifacts:  items,
+	}, nil
+}
+
+// ArchiveBlockers answers GET /maintenance/api/repositories/{name}/archive-blockers in PostgreSQL.
+func (s Service) ArchiveBlockers(ctx context.Context, spelling string) (ArchiveBlockersResponse, error) {
+	trimmed := strings.TrimSpace(spelling)
+	if trimmed == "" {
+		return ArchiveBlockersResponse{Repository: "", Blocked: false, Blockers: []ArchiveBlocker{}}, nil
+	}
+	resolved, err := s.Q.ResolveCanonicalRepository(ctx, trimmed)
+	if err != nil {
+		return ArchiveBlockersResponse{}, err
+	}
+	rows, err := s.Q.ArchiveBlockersForRepository(ctx, trimmed)
+	if err != nil {
+		return ArchiveBlockersResponse{}, err
+	}
+	blockers := make([]ArchiveBlocker, 0, len(rows))
+	for _, r := range rows {
+		pins := r.Pins
+		if pins == nil {
+			pins = []string{}
+		}
+		blockers = append(blockers, ArchiveBlocker{
+			Repository: r.Repository,
+			Pacts:      r.Pacts,
+			Pins:       pins,
+		})
+	}
+	return ArchiveBlockersResponse{
+		Repository: resolved.Repository,
+		Blocked:    len(blockers) > 0,
+		Blockers:   blockers,
+	}, nil
+}

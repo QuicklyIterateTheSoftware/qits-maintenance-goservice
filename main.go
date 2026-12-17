@@ -24,6 +24,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/ingress"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/upstream"
@@ -132,6 +133,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	validator := auth.NewValidator()
 	queries := store.New(pool)
 	graphSvc := graph.Service{Q: queries, Log: log}
+	readsSvc := reads.Service{Q: queries}
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
@@ -140,6 +142,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	appHandler := server.New(server.Deps{
 		Auth:   validator,
 		Graph:  graphSvc,
+		Reads:  readsSvc,
 		Proxy:  proxy,
 		Probes: &probes,
 		Log:    log,
