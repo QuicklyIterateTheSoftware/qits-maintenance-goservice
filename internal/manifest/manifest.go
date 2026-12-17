@@ -391,66 +391,73 @@ func cleanNPMSpec(spec string) string {
 
 // --- Dockerfile parser -------------------------------------------------------
 
-var reDockerArg = regexp.MustCompile(`(?i)^\s*ARG\s+([A-Za-z_][A-Za-z0-9_]*)(?:=(.*))?$`)
+var reDockerArg = regexp.MustCompile(`(?i)^\s*ARG\s+(.*)$`)
 var reDockerFrom = regexp.MustCompile(`(?i)^\s*FROM\s+(?:--[^\s]+\s+)*([^\s]+)(?:\s+AS\s+([^\s]+))?`)
-var reDockerVar = regexp.MustCompile(`\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?`)
+var reDockerArgName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
-// ParseDockerfile extracts container image FROM pins from a Dockerfile.
+// ParseDockerfile extracts container image pins from a Dockerfile.
+//
+// An ARG whose default is an image reference (name:tag, with an optional
+// registry host, possibly templated) is a pin addressed "arg:<NAME>": that is
+// the location the dependency-bump script anchors its edit on. A FROM that
+// references an ARG (contains "$") produces no pin of its own, since the ARG
+// pin covers it. A FROM with a literal image:tag is a pin addressed
+// "FROM:<name>". Stage aliases, scratch and digests are skipped.
 func ParseDockerfile(manifestPath, content string, rules OwnershipRules) []ParsedPin {
-	args := make(map[string]string)
 	stages := make(map[string]bool)
 	var pins []ParsedPin
-	lines := strings.Split(content, "\n")
-	for idx, line := range lines {
+	newPin := func(name, tag, location string) ParsedPin {
+		kind := rules.Classify(version.EcosystemDocker, name)
+		if !version.Readable(version.EcosystemDocker, tag) {
+			kind = pending.KindUnresolved
+		}
+		return ParsedPin{
+			ManifestPath: manifestPath,
+			Ecosystem:    version.EcosystemDocker,
+			Name:         name,
+			Version:      tag,
+			Kind:         kind,
+			Location:     location,
+		}
+	}
+	for _, line := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
 		if m := reDockerArg.FindStringSubmatch(trimmed); m != nil {
-			args[m[1]] = strings.Trim(strings.TrimSpace(m[2]), `"'`)
+			for _, word := range strings.Fields(m[1]) {
+				argName, value, found := strings.Cut(word, "=")
+				if !found || !reDockerArgName.MatchString(argName) {
+					continue
+				}
+				value = strings.Trim(value, `"'`)
+				if strings.Contains(value, "://") || !strings.Contains(value, "/") || strings.Contains(value, "@") {
+					continue
+				}
+				name, tag, ok := splitDockerImage(value)
+				if !ok || strings.Contains(name, "$") || strings.Contains(tag, "$") {
+					continue
+				}
+				pins = append(pins, newPin(name, tag, "arg:"+argName))
+			}
 			continue
 		}
 		if m := reDockerFrom.FindStringSubmatch(trimmed); m != nil {
-			rawRef := m[1]
+			ref := m[1]
+			isStage := stages[strings.ToLower(ref)]
 			if alias := strings.TrimSpace(m[2]); alias != "" {
 				stages[strings.ToLower(alias)] = true
 			}
-			ref := reDockerVar.ReplaceAllStringFunc(rawRef, func(tok string) string {
-				sub := reDockerVar.FindStringSubmatch(tok)
-				if v, ok := args[sub[1]]; ok && v != "" {
-					return v
-				}
-				return tok
-			})
-			if strings.EqualFold(ref, "scratch") || stages[strings.ToLower(ref)] {
+			if strings.Contains(ref, "$") || strings.EqualFold(ref, "scratch") || isStage || strings.Contains(ref, "@") {
 				continue
 			}
-			// Drop digest if present.
-			if at := strings.IndexByte(ref, '@'); at >= 0 {
-				continue
-			}
-			// Strip leading registry host (contains dot or colon before first slash).
 			name, tag, ok := splitDockerImage(ref)
 			if !ok {
 				continue
 			}
-			kind := rules.Classify(version.EcosystemDocker, name)
-			if strings.Contains(tag, "$") || !version.Readable(version.EcosystemDocker, tag) {
-				kind = pending.KindUnresolved
-			}
-			pins = append(pins, ParsedPin{
-				ManifestPath: manifestPath,
-				Ecosystem:    version.EcosystemDocker,
-				Name:         name,
-				Version:      tag,
-				Kind:         kind,
-				Location:     "FROM:" + string(rune('0'+(idx+1)%10)),
-			})
+			pins = append(pins, newPin(name, tag, "FROM:"+name))
 		}
-	}
-	// Fix line-number location cleanly.
-	for i := range pins {
-		pins[i].Location = "FROM:" + pins[i].Name
 	}
 	return pins
 }
