@@ -161,6 +161,50 @@ func TestAskKeepsTheMainOnlyMemo(t *testing.T) {
 	}
 }
 
+// An open request whose memo holds the same change at another location is asked
+// again: the pin moved (a parser fix), and the bump step anchors on the location.
+func TestAskedAgainWhenOnlyTheLocationChanged(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.OpenDB(t))
+	owed(t, q, "2026.1210.1")
+	if err := q.InsertPin(ctx, store.InsertPinParams{ID: uuid.NewString(), Repository: "app-svc",
+		ManifestPath: "pom.xml", Ecosystem: "maven", Name: "eu.wohlben.qits:lib", Version: "2026.1201.1",
+		Kind: "INTERNAL", Location: "arg:BROWSER_BASE"}); err != nil {
+		t.Fatal(err)
+	}
+	openID := uuid.NewString()
+	opened := time.Date(2026, 12, 17, 11, 0, 0, 0, time.UTC)
+	old, _ := json.Marshal([]pending.Change{{Ecosystem: "maven", ManifestPath: "pom.xml", Name: "eu.wohlben.qits:lib",
+		To: "2026.1210.1", Location: ptr("FROM:qits/build-images/node-browser-base")}})
+	if err := q.UpsertReleaseRequestMemo(ctx, store.UpsertReleaseRequestMemoParams{RequestID: openID, Repository: "app-svc",
+		Opened: false, Purpose: ptr("INLINE"), Branch: ptr("main"), Changes: ptr(string(old)), UpdatedAt: opened}); err != nil {
+		t.Fatal(err)
+	}
+	rel := &fakeRelease{
+		listing: bump.RequestListing{Readable: true, Requests: []bump.ListedRequest{{ID: openID, State: "PENDING", Open: true}}},
+		answer:  bump.RequestOutcome{Outcome: "REQUESTED", RequestID: openID, Placement: "JOINED"},
+	}
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	if _, err := dispatcher(q, rel, &now).Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(rel.asks) != 1 {
+		t.Fatalf("want one ask, got %d", len(rel.asks))
+	}
+	if ch := rel.asks[0].changes; len(ch) != 1 || ch[0].Location == nil || *ch[0].Location != "arg:BROWSER_BASE" {
+		t.Fatalf("ask = %+v", rel.asks[0])
+	}
+	memo, err := q.GetReleaseRequestMemo(ctx, openID)
+	if err != nil || memo.Changes == nil {
+		t.Fatalf("memo = %+v, %v", memo, err)
+	}
+	var got []pending.Change
+	_ = json.Unmarshal([]byte(*memo.Changes), &got)
+	if len(got) != 1 || got[0].Location == nil || *got[0].Location != "arg:BROWSER_BASE" {
+		t.Fatalf("memo changes = %s", *memo.Changes)
+	}
+}
+
 // A release in flight is not asked: its tag is cut.
 func TestNoAskWhileOnlyAReleaseIsInFlight(t *testing.T) {
 	ctx := context.Background()

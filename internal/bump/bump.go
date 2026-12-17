@@ -1004,6 +1004,10 @@ func (d *Dispatcher) producers(ctx context.Context) (map[string]string, error) {
 	return out, nil
 }
 
+// sameChanges reports whether a stored ask carries exactly the planned changes,
+// in any order. The location is part of what an ask is: the bump step anchors
+// its edit on it, so a pin that moved (FROM:x to arg:Y) is a different ask
+// even when ecosystem, manifest, name and target version are unchanged.
 func sameChanges(storedJSON string, current []pending.Change) bool {
 	var stored []pending.Change
 	if err := json.Unmarshal([]byte(storedJSON), &stored); err != nil {
@@ -1013,7 +1017,11 @@ func sameChanges(storedJSON string, current []pending.Change) bool {
 		return false
 	}
 	keyOf := func(c pending.Change) string {
-		return strings.ToLower(c.Ecosystem) + "|" + c.ManifestPath + "|" + c.Name + "|" + c.To
+		loc := ""
+		if c.Location != nil {
+			loc = *c.Location
+		}
+		return strings.ToLower(c.Ecosystem) + "|" + c.ManifestPath + "|" + c.Name + "|" + c.To + "|" + loc
 	}
 	set := make(map[string]bool, len(stored))
 	for _, c := range stored {
