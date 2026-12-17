@@ -791,6 +791,67 @@ func (q *Queries) ListRepositories(ctx context.Context) ([]MtRepository, error) 
 	return items, nil
 }
 
+const listRepositoryNamesByCatalogID = `-- name: ListRepositoryNamesByCatalogID :many
+SELECT name FROM mt_repository
+WHERE catalog_id = $1::text
+ORDER BY name ASC
+`
+
+// The rows of one catalog repository: its live name and any old spellings.
+func (q *Queries) ListRepositoryNamesByCatalogID(ctx context.Context, catalogID string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRepositoryNamesByCatalogID, catalogID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markUnlistedRepositoriesAbsent = `-- name: MarkUnlistedRepositoriesAbsent :many
+UPDATE mt_repository
+SET status = 'ABSENT', message = $1::text
+WHERE NOT (name = ANY($2::text[]))
+  AND UPPER(status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+RETURNING name
+`
+
+type MarkUnlistedRepositoriesAbsentParams struct {
+	Message *string
+	Listed  []string
+}
+
+// A full scan marks ABSENT every live row the catalog no longer lists.
+func (q *Queries) MarkUnlistedRepositoriesAbsent(ctx context.Context, arg MarkUnlistedRepositoriesAbsentParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, markUnlistedRepositoriesAbsent, arg.Message, arg.Listed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateScan = `-- name: UpdateScan :exec
 UPDATE mt_scan
 SET status = $2, finished_at = $3, message = $4

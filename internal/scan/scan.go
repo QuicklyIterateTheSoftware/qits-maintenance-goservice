@@ -137,6 +137,9 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 			}
 			s.scanRepository(ctx, entry)
 		}
+		if onlyRepo == "" {
+			s.markUnlistedAbsent(ctx, entries)
+		}
 	}
 
 	if s.Registries != nil {
@@ -190,6 +193,43 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 	}
 	_, _ = s.Q.BumpAdoptionGeneration(ctx)
 	return nil
+}
+
+// unlistedMessage is the message on a row a full scan marks ABSENT.
+const unlistedMessage = "the catalog no longer lists this repository"
+
+// markUnlistedAbsent marks ABSENT every live row the catalog no longer lists,
+// and drops its pins and groups. A missed RepositoryDeleted or
+// RepositoryArchived event leaves such a row behind, and it then blocks
+// archives for ever. The catalog lists every project's rows, and only the
+// scan writes rows, so a row it does not list is gone. An empty list is
+// never believed: it would retire every row.
+func (s Service) markUnlistedAbsent(ctx context.Context, entries []CatalogEntry) {
+	if len(entries) == 0 {
+		return
+	}
+	listed := make([]string, 0, len(entries))
+	for _, e := range entries {
+		listed = append(listed, e.Name)
+	}
+	msg := unlistedMessage
+	gone, err := s.Q.MarkUnlistedRepositoriesAbsent(ctx, store.MarkUnlistedRepositoriesAbsentParams{
+		Message: &msg,
+		Listed:  listed,
+	})
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("could not mark unlisted repositories absent", "error", err)
+		}
+		return
+	}
+	for _, name := range gone {
+		_ = s.Q.DeletePinsByRepository(ctx, name)
+		_ = s.Q.DeleteGroupsByRepository(ctx, name)
+		if s.Log != nil {
+			s.Log.Info("repository marked absent: the catalog no longer lists it", "repository", name)
+		}
+	}
 }
 
 // ScanOne scans a single catalog entry's manifests and refreshes its inventory tables.
