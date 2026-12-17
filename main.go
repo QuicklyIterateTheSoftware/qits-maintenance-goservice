@@ -255,6 +255,11 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	go esBus.Run(ctx)
 
+	// Rewrite every stored pin with this process's parser (qits-4066).
+	if _, err := scanSvc.RequestAtBoot(ctx); err != nil {
+		log.Warn("the boot scan could not be requested", "error", err)
+	}
+
 	// Background schedules: refresh mt_latest_adoption, sweep pending SBOMs, bump dispatch tick.
 	go runSchedules(ctx, cfg, adoptionSvc, sbomSvc, bumpDispatcher, log)
 

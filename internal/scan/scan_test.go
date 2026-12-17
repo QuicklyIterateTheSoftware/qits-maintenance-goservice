@@ -262,3 +262,100 @@ func TestTwoChildrenReadingOneRootPropertyYieldOnePin(t *testing.T) {
 		t.Errorf("pins: %v, want one at pom.xml", got)
 	}
 }
+
+// dockerPins scans one repository holding the given files and returns its docker pins.
+func dockerPins(t *testing.T, pool *db.Pool, files map[string]string, run func(scan.Service) error) []pinRow {
+	t.Helper()
+	q := store.New(pool)
+	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
+	svc := scan.Service{
+		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-service")},
+		GitHost:   blobRepos{files: files},
+		Ownership: manifest.OwnershipRules{ImagePrefixes: []string{"qits/"}, MavenGroups: []string{"eu.wohlben.qits"}},
+		Submit:    now,
+	}
+	if err := run(svc); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := pool.Query(context.Background(),
+		`SELECT manifest_path, location FROM mt_pin WHERE repository = 'qits-x-service' ORDER BY manifest_path, location`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var out []pinRow
+	for rows.Next() {
+		var r pinRow
+		if err := rows.Scan(&r.path, &r.location); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+const argBase = "ARG WORKSPACE_BASE=registry.qits.${QITS_DOMAIN}/qits/workspace-base:2026.1208.72342\nFROM ${WORKSPACE_BASE}\n"
+
+func TestTestTreesAndVendoredCodeHoldNoManifests(t *testing.T) {
+	got := dockerPins(t, testkit.OpenDB(t), map[string]string{
+		"docker/Dockerfile": argBase,
+		"src/test/resources/estate/qits-agents-daemon/files/docker/Dockerfile.fixture": argBase,
+		"cli/src/test/resources/reactor/pom.xml":                                       pom("", dep("1")),
+		"internal/x/testdata/Dockerfile":                                               argBase,
+		"vendor/example.com/m/Dockerfile":                                              argBase,
+		"web/node_modules/x/package.json":                                              `{"dependencies":{"@qits/x":"1.0.0"}}`,
+	}, func(s scan.Service) error {
+		_, err := s.Request(context.Background(), "INTERNAL", "", "MANUAL")
+		return err
+	})
+	if want := []pinRow{{"docker/Dockerfile", "arg:WORKSPACE_BASE"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pins: %v, want only the repository's own Dockerfile", got)
+	}
+}
+
+func TestNotAManifest(t *testing.T) {
+	for p, want := range map[string]bool{
+		"Dockerfile":                            false,
+		"docker/Dockerfile.projects":            false,
+		"service/pom.xml":                       false,
+		"test/pom.xml":                          false,
+		"src/test":                              false,
+		"src/main/resources/x/package.json":     false,
+		"src/test/resources/x/Dockerfile":       true,
+		"a/src/test/pom.xml":                    true,
+		"internal/manifest/testdata/go.mod":     true,
+		"vendor/golang.org/x/sys/go.mod":        true,
+		"web/node_modules/@qits/x/package.json": true,
+	} {
+		if got := scan.NotAManifest(p); got != want {
+			t.Errorf("NotAManifest(%q) = %v, want %v", p, got, want)
+		}
+	}
+}
+
+// A pin stored by an older parser keeps its location until a scan rewrites
+// it, and the boot scan is that scan (qits-4066).
+func TestBootScanRewritesAStalePinLocation(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	seed(t, pool, []seeded{{name: "qits-x-service", project: "qits", archetype: "SERVICE", status: "OK"}})
+	if _, err := pool.Exec(context.Background(), `
+		UPDATE mt_pin SET manifest_path = 'docker/Dockerfile', ecosystem = 'docker', name = 'qits/workspace-base',
+		       version = '2026.1208.72342', location = 'FROM:qits/workspace-base'
+		 WHERE repository = 'qits-x-service'`); err != nil {
+		t.Fatal(err)
+	}
+	got := dockerPins(t, pool, map[string]string{"docker/Dockerfile": argBase}, func(s scan.Service) error {
+		_, err := s.RequestAtBoot(context.Background())
+		return err
+	})
+	if want := []pinRow{{"docker/Dockerfile", "arg:WORKSPACE_BASE"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("pins after the boot scan: %v, want %v", got, want)
+	}
+	var trigger string
+	if err := pool.QueryRow(context.Background(), `SELECT trigger FROM mt_scan`).Scan(&trigger); err != nil {
+		t.Fatal(err)
+	}
+	if trigger != "BOOT" {
+		t.Errorf("trigger %q, want BOOT", trigger)
+	}
+}

@@ -49,7 +49,7 @@ func (s Service) RecordRelease(ctx context.Context, project, repo, tagVersion st
 		parsedPins = append(parsedPins, p...)
 	}
 	for _, te := range tree {
-		if te.Type != "blob" {
+		if te.Type != "blob" || NotAManifest(te.Path) {
 			continue
 		}
 		base := path.Base(te.Path)

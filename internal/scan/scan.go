@@ -342,7 +342,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	}
 
 	for _, te := range tree {
-		if te.Type != "blob" {
+		if te.Type != "blob" || NotAManifest(te.Path) {
 			continue
 		}
 		base := path.Base(te.Path)
@@ -472,4 +472,34 @@ func optStr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// NotAManifest says that a file below a test tree or in vendored code is no
+// manifest of the repository, whatever its name: a scan takes no pin from it
+// (qits-4066). qits-bootstrap-cli keeps snapshots of the estate's Dockerfiles in
+// src/test/resources/estate/, and a bump that moves a snapshot breaks it. The
+// Java service read Dockerfiles only at the root and in docker/, and skipped
+// vendor/ and testdata/ for go.mod.
+func NotAManifest(p string) bool {
+	segments := strings.Split(p, "/")
+	for i, seg := range segments[:len(segments)-1] {
+		switch seg {
+		case "testdata", "vendor", "node_modules":
+			return true
+		case "src":
+			if i+1 < len(segments)-1 && segments[i+1] == "test" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// RequestAtBoot asks for an INTERNAL scan of every repository when the service
+// starts (qits-4066). A scan runs only on a repository's own events, so the
+// pins stored by an older parser stay as they were until the repository moves.
+// A parser fix then does not reach them, and every bump of such a pin fails.
+// The boot scan rewrites them all with the parser that is now running.
+func (s Service) RequestAtBoot(ctx context.Context) (string, error) {
+	return s.Request(ctx, "INTERNAL", "", "BOOT")
 }
