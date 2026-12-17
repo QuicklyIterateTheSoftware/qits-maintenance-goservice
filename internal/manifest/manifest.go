@@ -186,7 +186,10 @@ func ParseMaintenanceConfig(raw string) (MaintenanceFile, error) {
 // --- pom.xml parser ----------------------------------------------------------
 
 type pomProject struct {
-	Parent *struct {
+	GroupID    string `xml:"groupId"`
+	ArtifactID string `xml:"artifactId"`
+	Version    string `xml:"version"`
+	Parent     *struct {
 		GroupID    string `xml:"groupId"`
 		ArtifactID string `xml:"artifactId"`
 		Version    string `xml:"version"`
@@ -240,11 +243,13 @@ func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps ma
 		}
 	}
 
+	coords := pomCoordinates(&proj, manifestPath)
+
 	var pins []ParsedPin
 	seen := make(map[string]bool)
 	addDep := func(groupID, artifactID, rawVer, defaultLoc string) {
-		g := resolveProp(strings.TrimSpace(groupID), props)
-		a := resolveProp(strings.TrimSpace(artifactID), props)
+		g := resolveProp(strings.TrimSpace(groupID), props, coords)
+		a := resolveProp(strings.TrimSpace(artifactID), props, coords)
 		v := strings.TrimSpace(rawVer)
 		if g == "" || a == "" || v == "" {
 			return
@@ -300,10 +305,49 @@ func ParsePom(manifestPath, content string, rules OwnershipRules, parentProps ma
 	return pins, props
 }
 
-func resolveProp(s string, props map[string]PomProp) string {
+// pomCoordinates builds the pom's own coordinate keys (project.groupId and
+// friends). It is per pom and never inherited: a child without its own groupId
+// takes its parent's. Values that still contain a placeholder are left out.
+func pomCoordinates(proj *pomProject, manifestPath string) map[string]PomProp {
+	out := make(map[string]PomProp)
+	put := func(v string, keys ...string) {
+		v = strings.TrimSpace(v)
+		if v == "" || strings.Contains(v, "${") {
+			return
+		}
+		for _, k := range keys {
+			out[k] = PomProp{Value: v, File: manifestPath}
+		}
+	}
+	var pg, pv string
+	if proj.Parent != nil {
+		pg, pv = proj.Parent.GroupID, proj.Parent.Version
+		put(pg, "project.parent.groupId", "parent.groupId")
+		put(pv, "project.parent.version", "parent.version")
+	}
+	g := strings.TrimSpace(proj.GroupID)
+	if g == "" {
+		g = pg
+	}
+	put(g, "project.groupId", "pom.groupId")
+	put(proj.ArtifactID, "project.artifactId", "pom.artifactId")
+	v := strings.TrimSpace(proj.Version)
+	if v == "" {
+		v = pv
+	}
+	put(v, "project.version", "pom.version")
+	return out
+}
+
+// resolveProp resolves a ${name} reference against <properties> first, then the
+// pom's own coordinates.
+func resolveProp(s string, props, coords map[string]PomProp) string {
 	if m := reMavenPropRef.FindStringSubmatch(s); m != nil {
 		if pv, ok := props[m[1]]; ok {
 			return pv.Value
+		}
+		if cv, ok := coords[m[1]]; ok {
+			return cv.Value
 		}
 	}
 	return s
