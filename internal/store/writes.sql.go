@@ -26,6 +26,17 @@ func (q *Queries) CloseSbomTicket(ctx context.Context, arg CloseSbomTicketParams
 	return err
 }
 
+const countArtifacts = `-- name: CountArtifacts :one
+SELECT COUNT(*)::bigint FROM mt_artifact
+`
+
+func (q *Queries) CountArtifacts(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countArtifacts)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteArtifactEdges = `-- name: DeleteArtifactEdges :exec
 DELETE FROM mt_artifact_edge WHERE artifact_id = $1
 `
@@ -271,6 +282,86 @@ func (q *Queries) InsertArtifactEdge(ctx context.Context, arg InsertArtifactEdge
 		arg.ArtifactID,
 		arg.ParentComponentID,
 		arg.ChildComponentID,
+	)
+	return err
+}
+
+const insertBumpIfAbsent = `-- name: InsertBumpIfAbsent :exec
+INSERT INTO mt_bump (
+    id, repository, group_name, mode, branch, environment, trigger,
+    ci_event_id, ci_run_id, ci_run_status, status, changes,
+    started_at, finished_at, message, result_sha,
+    release_request_id, release_state, release_detail, release_state_at,
+    base_ref, replace_head, failed_step_index, failed_step_image,
+    failed_step_exit, failure_excerpt
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7,
+    $8, $9, $10, $11, $12,
+    $13, $14, $15, $16,
+    $17, $18, $19, $20,
+    $21, $22, $23, $24,
+    $25, $26
+)
+ON CONFLICT (id) DO NOTHING
+`
+
+type InsertBumpIfAbsentParams struct {
+	ID               string
+	Repository       string
+	GroupName        string
+	Mode             string
+	Branch           string
+	Environment      string
+	Trigger          string
+	CiEventID        *string
+	CiRunID          *string
+	CiRunStatus      *string
+	Status           string
+	Changes          *string
+	StartedAt        time.Time
+	FinishedAt       *time.Time
+	Message          *string
+	ResultSha        *string
+	ReleaseRequestID *string
+	ReleaseState     *string
+	ReleaseDetail    *string
+	ReleaseStateAt   *time.Time
+	BaseRef          *string
+	ReplaceHead      *string
+	FailedStepIndex  *int32
+	FailedStepImage  *string
+	FailedStepExit   *int32
+	FailureExcerpt   *string
+}
+
+func (q *Queries) InsertBumpIfAbsent(ctx context.Context, arg InsertBumpIfAbsentParams) error {
+	_, err := q.db.Exec(ctx, insertBumpIfAbsent,
+		arg.ID,
+		arg.Repository,
+		arg.GroupName,
+		arg.Mode,
+		arg.Branch,
+		arg.Environment,
+		arg.Trigger,
+		arg.CiEventID,
+		arg.CiRunID,
+		arg.CiRunStatus,
+		arg.Status,
+		arg.Changes,
+		arg.StartedAt,
+		arg.FinishedAt,
+		arg.Message,
+		arg.ResultSha,
+		arg.ReleaseRequestID,
+		arg.ReleaseState,
+		arg.ReleaseDetail,
+		arg.ReleaseStateAt,
+		arg.BaseRef,
+		arg.ReplaceHead,
+		arg.FailedStepIndex,
+		arg.FailedStepImage,
+		arg.FailedStepExit,
+		arg.FailureExcerpt,
 	)
 	return err
 }

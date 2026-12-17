@@ -27,6 +27,7 @@ type CatalogEntry struct {
 	CatalogID  string
 	Archetype  string
 	MainBranch string
+	Declared   bool
 	Archived   bool
 }
 
@@ -124,6 +125,11 @@ func (s Service) executeScan(ctx context.Context, scanID, scope, onlyRepo string
 	})
 }
 
+// RunNow executes a scan synchronously (used by startup backfill).
+func (s Service) RunNow(ctx context.Context, scope, onlyRepo string) error {
+	return s.run(ctx, scope, onlyRepo)
+}
+
 func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 	if s.Catalog != nil && s.GitHost != nil {
 		entries, err := s.Catalog.ListRepositories(ctx)
@@ -216,6 +222,23 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 			Status:          "ARCHIVED",
 			DependencyBumps: false,
 		})
+		_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
+		_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
+		return
+	}
+	if !entry.Declared {
+		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
+			Name:            entry.Name,
+			Project:         optStr(entry.Project),
+			CatalogID:       optStr(entry.CatalogID),
+			Archetype:       optStr(entry.Archetype),
+			MainBranch:      optStr(branch),
+			LastScanAt:      &now,
+			Status:          "UNDECLARED",
+			DependencyBumps: false,
+		})
+		_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
+		_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
 		return
 	}
 

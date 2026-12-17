@@ -6,7 +6,6 @@ package peers
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"encoding/xml"
 	"errors"
@@ -48,7 +47,7 @@ func New(cfg config.Config, tokens *auth.ClientCredentials) *Client {
 	return &Client{HTTP: hc, Cfg: cfg}
 }
 
-func (c *Client) get(ctx context.Context, rawURL string) (int, []byte, error) {
+func (c *Client) get(ctx context.Context, rawURL string, hdrOut ...*http.Header) (int, []byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return 0, nil, err
@@ -58,8 +57,20 @@ func (c *Client) get(ctx context.Context, rawURL string) (int, []byte, error) {
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
+	if len(hdrOut) > 0 && hdrOut[0] != nil {
+		*hdrOut[0] = resp.Header.Clone()
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	return resp.StatusCode, body, err
+}
+
+// FetchJavaJSON fetches an authenticated GET path from the legacy Java origin
+// during one-time cutover backfill, reusing Client.get.
+func (c *Client) FetchJavaJSON(ctx context.Context, path string) (int, []byte, error) {
+	if c.Cfg.JavaOrigin == "" {
+		return 0, nil, errors.New("java origin is not configured")
+	}
+	return c.get(ctx, c.Cfg.JavaOrigin+path)
 }
 
 func (c *Client) postJSON(ctx context.Context, rawURL string, payload any) (int, []byte, error) {
@@ -155,15 +166,16 @@ func (c *Client) ReadBlob(ctx context.Context, project, repo, ref, filePath stri
 	return deployedpacts.BlobLookup{Found: true, Content: content}
 }
 
+func encodeRevision(rev string) string {
+	return strings.ReplaceAll(rev, "/", "%2F")
+}
+
 func (c *Client) readGithostBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error) {
 	if c.Cfg.GithostURL == "" {
 		return "", false, errors.New("githost URL is not configured")
 	}
-	q := url.Values{}
-	q.Set("ref", ref)
-	q.Set("path", filePath)
-	u := fmt.Sprintf("%s/githost/api/repositories/%s/%s/blob?%s",
-		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo), q.Encode())
+	u := fmt.Sprintf("%s/git/%s/%s/blob/%s/%s",
+		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo), encodeRevision(ref), strings.TrimLeft(filePath, "/"))
 	status, body, err := c.get(ctx, u)
 	if err != nil {
 		return "", false, err
@@ -174,59 +186,39 @@ func (c *Client) readGithostBlob(ctx context.Context, project, repo, ref, filePa
 	if status < 200 || status >= 300 {
 		return "", false, fmt.Errorf("githost answered %d", status)
 	}
-	var doc struct {
-		Content  string `json:"content"`
-		Encoding string `json:"encoding"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return string(body), true, nil
-	}
-	if strings.EqualFold(doc.Encoding, "base64") {
-		raw, err := base64.StdEncoding.DecodeString(doc.Content)
-		if err != nil {
-			return "", false, err
-		}
-		return string(raw), true, nil
-	}
-	return doc.Content, true, nil
+	return string(body), true, nil
 }
 
-// HeadSha reads the head commit SHA of branch from githost.
+// HeadSha reads the commit SHA a revision resolves to via the Git-Commit-Sha header
+// of GET /git/<project>/<repo>/tree/<rev> (matching Java GitHostReader.head).
 func (c *Client) HeadSha(ctx context.Context, project, repo, branch string) (string, error) {
-	u := fmt.Sprintf("%s/githost/api/repositories/%s/%s/refs",
-		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo))
-	status, body, err := c.get(ctx, u)
+	if c.Cfg.GithostURL == "" {
+		return "", errors.New("githost URL is not configured")
+	}
+	u := fmt.Sprintf("%s/git/%s/%s/tree/%s",
+		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo), encodeRevision(branch))
+	var hdr http.Header
+	status, _, err := c.get(ctx, u, &hdr)
 	if err != nil {
 		return "", err
 	}
 	if status < 200 || status >= 300 {
-		return "", fmt.Errorf("githost refs answered %d", status)
+		return "", fmt.Errorf("githost tree answered %d", status)
 	}
-	var doc struct {
-		Refs []struct {
-			Name string `json:"name"`
-			Sha  string `json:"sha"`
-		} `json:"refs"`
+	sha := strings.TrimSpace(hdr.Get("Git-Commit-Sha"))
+	if sha == "" {
+		return "", fmt.Errorf("githost tree of %s had no Git-Commit-Sha header", repo)
 	}
-	if err := json.Unmarshal(body, &doc); err != nil {
-		return "", err
-	}
-	want := "refs/heads/" + branch
-	for _, r := range doc.Refs {
-		if r.Name == want || r.Name == branch {
-			return r.Sha, nil
-		}
-	}
-	return "", fmt.Errorf("branch %s not found in %s", branch, repo)
+	return sha, nil
 }
 
-// ListTree reads the recursive tree listing for ref from githost.
+// ListTree reads GET /git/<project>/<repo>/tree/<rev>?recursive=true from githost.
 func (c *Client) ListTree(ctx context.Context, project, repo, ref string) ([]scan.TreeEntry, error) {
-	q := url.Values{}
-	q.Set("ref", ref)
-	q.Set("recursive", "true")
-	u := fmt.Sprintf("%s/githost/api/repositories/%s/%s/tree?%s",
-		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo), q.Encode())
+	if c.Cfg.GithostURL == "" {
+		return nil, errors.New("githost URL is not configured")
+	}
+	u := fmt.Sprintf("%s/git/%s/%s/tree/%s?recursive=true",
+		c.Cfg.GithostURL, url.PathEscape(project), url.PathEscape(repo), encodeRevision(ref))
 	status, body, err := c.get(ctx, u)
 	if err != nil {
 		return nil, err
@@ -237,6 +229,7 @@ func (c *Client) ListTree(ctx context.Context, project, repo, ref string) ([]sca
 	var doc struct {
 		Entries []struct {
 			Path string `json:"path"`
+			Name string `json:"name"`
 			Type string `json:"type"`
 			Sha  string `json:"sha"`
 		} `json:"entries"`
@@ -246,7 +239,11 @@ func (c *Client) ListTree(ctx context.Context, project, repo, ref string) ([]sca
 	}
 	out := make([]scan.TreeEntry, 0, len(doc.Entries))
 	for _, e := range doc.Entries {
-		out = append(out, scan.TreeEntry{Path: e.Path, Type: e.Type, Sha: e.Sha})
+		p := e.Path
+		if p == "" {
+			p = e.Name
+		}
+		out = append(out, scan.TreeEntry{Path: p, Type: e.Type, Sha: e.Sha})
 	}
 	return out, nil
 }
@@ -266,51 +263,58 @@ func (a ScanRepoAdapter) ReadBlob(ctx context.Context, project, repo, ref, fileP
 
 // --- scan.CatalogReader ------------------------------------------------------
 
-// ListRepositories reads the repository catalog from qits-githost.
+// ListRepositories reads GET /githost/api/repository-records from qits-githost
+// (matching Java CatalogReader.read verbatim).
 func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, error) {
 	if c.Cfg.GithostURL == "" {
 		return nil, errors.New("githost URL is not configured")
 	}
-	status, body, err := c.get(ctx, c.Cfg.GithostURL+"/githost/api/repositories")
+	status, body, err := c.get(ctx, c.Cfg.GithostURL+"/githost/api/repository-records")
 	if err != nil {
 		return nil, err
 	}
 	if status < 200 || status >= 300 {
 		return nil, fmt.Errorf("githost catalog answered %d", status)
 	}
-	var list []struct {
-		ID         string `json:"id"`
-		Name       string `json:"name"`
-		Project    string `json:"project"`
-		Archetype  string `json:"archetype"`
-		MainBranch string `json:"mainBranch"`
-		Archived   bool   `json:"archived"`
+	var wrapped struct {
+		Repositories []struct {
+			ID         string `json:"id"`
+			Name       string `json:"name"`
+			ProjectID  string `json:"projectId"`
+			Project    string `json:"project"`
+			Archetype  string `json:"archetype"`
+			MainBranch string `json:"mainBranch"`
+			Declared   *bool  `json:"declared"`
+			Archived   bool   `json:"archived"`
+		} `json:"repositories"`
 	}
-	if err := json.Unmarshal(body, &list); err != nil {
-		// Also support wrapped {"repositories": [...]} shape.
-		var wrapped struct {
-			Repositories []struct {
-				ID         string `json:"id"`
-				Name       string `json:"name"`
-				Project    string `json:"project"`
-				Archetype  string `json:"archetype"`
-				MainBranch string `json:"mainBranch"`
-				Archived   bool   `json:"archived"`
-			} `json:"repositories"`
-		}
-		if err2 := json.Unmarshal(body, &wrapped); err2 != nil {
-			return nil, err
-		}
-		list = wrapped.Repositories
+	if err := json.Unmarshal(body, &wrapped); err != nil || wrapped.Repositories == nil {
+		return nil, fmt.Errorf("githost catalog body missing repositories array: %w", err)
 	}
-	out := make([]scan.CatalogEntry, 0, len(list))
-	for _, r := range list {
+	out := make([]scan.CatalogEntry, 0, len(wrapped.Repositories))
+	for _, r := range wrapped.Repositories {
+		proj := strings.TrimSpace(r.ProjectID)
+		if proj == "" {
+			proj = strings.TrimSpace(r.Project)
+		}
+		if strings.TrimSpace(r.Name) == "" || proj == "" {
+			continue
+		}
+		declared := true
+		if r.Declared != nil {
+			declared = *r.Declared
+		}
+		mb := strings.TrimSpace(r.MainBranch)
+		if mb == "" {
+			mb = "main"
+		}
 		out = append(out, scan.CatalogEntry{
-			Name:       r.Name,
-			Project:    r.Project,
-			CatalogID:  r.ID,
-			Archetype:  r.Archetype,
-			MainBranch: r.MainBranch,
+			Name:       strings.TrimSpace(r.Name),
+			Project:    proj,
+			CatalogID:  strings.TrimSpace(r.ID),
+			Archetype:  strings.TrimSpace(r.Archetype),
+			MainBranch: mb,
+			Declared:   declared,
 			Archived:   r.Archived,
 		})
 	}

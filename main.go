@@ -24,6 +24,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlsserve"
 	"qits.wohlben.eu/qits-integrations-golib/toggles"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/backfill"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
@@ -240,6 +241,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Graph:         graphSvc,
 		Deployed:      peerClient,
 		DeployedPacts: deployedPactsSvc,
+		Heal:          scan.NewHealer(scanSvc),
 		Log:           log,
 	}
 	bumpDispatcher := &bump.Dispatcher{
@@ -277,6 +279,19 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 
 	// Background schedules: refresh mt_latest_adoption, sweep pending SBOMs, bump dispatch tick.
 	go runSchedules(ctx, cfg, proxy, adoptionSvc, sbomSvc, bumpDispatcher, log)
+
+	// One-time idempotent cutover backfill from legacy Java if mt_artifact is empty.
+	if cfg.JavaOrigin != "" {
+		go backfill.RunIfEmpty(ctx, backfill.Deps{
+			Q:        queries,
+			Java:     peerClient,
+			Deployed: peerClient,
+			Sbom:     sbomSvc,
+			Scan:     scanSvc,
+			Adoption: adoptionSvc,
+			Log:      log,
+		})
+	}
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
