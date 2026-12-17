@@ -247,27 +247,36 @@ func handleScmEvent(ctx context.Context, d Deps, f eventstream.Frame) error {
 	return nil
 }
 
+// handleRepositoryLifecycle reads qits-githost's payloads: RepositoryArchived
+// and RepositoryRenamed carry oldName and newName, RepositoryDeleted carries
+// repositoryId and, when the row had one, name.
 func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
-		RepositoryName string `json:"repositoryName"`
-		NewName        string `json:"newName"`
-		OldName        string `json:"oldName"`
+		RepositoryID string `json:"repositoryId"`
+		Name         string `json:"name"`
+		NewName      string `json:"newName"`
+		OldName      string `json:"oldName"`
 	}
 	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
 		return nil
 	}
 	switch f.Name {
 	case "RepositoryArchived":
-		if name := strings.TrimSpace(p.RepositoryName); name != "" {
-			_ = d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: name, Status: "ARCHIVED"})
-			_ = d.Graph.RefreshEdges(ctx)
-			_, _ = d.Q.BumpAdoptionGeneration(ctx)
+		if old := strings.TrimSpace(p.OldName); old != "" {
+			retire(ctx, d, []string{old}, "ARCHIVED")
+		}
+		if nw := strings.TrimSpace(p.NewName); nw != "" {
+			_, _ = d.Scan.Request(ctx, "INTERNAL", nw, "EVENT")
 		}
 	case "RepositoryDeleted":
-		if name := strings.TrimSpace(p.RepositoryName); name != "" {
-			_ = d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: name, Status: "ABSENT"})
-			_ = d.Graph.RefreshEdges(ctx)
-			_, _ = d.Q.BumpAdoptionGeneration(ctx)
+		var names []string
+		if name := strings.TrimSpace(p.Name); name != "" {
+			names = []string{name}
+		} else if id := strings.TrimSpace(p.RepositoryID); id != "" {
+			names, _ = d.Q.ListRepositoryNamesByCatalogID(ctx, id)
+		}
+		if len(names) > 0 {
+			retire(ctx, d, names, "ABSENT")
 		}
 	case "RepositoryRenamed":
 		if old := strings.TrimSpace(p.OldName); old != "" {
@@ -278,6 +287,18 @@ func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame)
 		}
 	}
 	return nil
+}
+
+// retire gives each row the status and drops its pins and groups, as the
+// scan does for an archived or undeclared repository.
+func retire(ctx context.Context, d Deps, names []string, status string) {
+	for _, name := range names {
+		_ = d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: name, Status: status})
+		_ = d.Q.DeletePinsByRepository(ctx, name)
+		_ = d.Q.DeleteGroupsByRepository(ctx, name)
+	}
+	_ = d.Graph.RefreshEdges(ctx)
+	_, _ = d.Q.BumpAdoptionGeneration(ctx)
 }
 
 func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, sourceURL string, now time.Time) {

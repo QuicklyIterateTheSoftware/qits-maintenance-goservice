@@ -191,3 +191,17 @@ LIMIT 1;
 -- name: InsertSbomCheckRun :exec
 INSERT INTO mt_sbom_check_run (id, ran_at, filed, report)
 VALUES ($1, $2, $3, $4);
+
+-- name: ListRepositoryNamesByCatalogID :many
+-- The rows of one catalog repository: its live name and any old spellings.
+SELECT name FROM mt_repository
+WHERE catalog_id = sqlc.arg(catalog_id)::text
+ORDER BY name ASC;
+
+-- name: MarkUnlistedRepositoriesAbsent :many
+-- A full scan marks ABSENT every live row the catalog no longer lists.
+UPDATE mt_repository
+SET status = 'ABSENT', message = sqlc.narg(message)::text
+WHERE NOT (name = ANY(sqlc.arg(listed)::text[]))
+  AND UPPER(status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+RETURNING name;
