@@ -125,11 +125,6 @@ func (s Service) executeScan(ctx context.Context, scanID, scope, onlyRepo string
 	})
 }
 
-// RunNow executes a scan synchronously (used by startup backfill).
-func (s Service) RunNow(ctx context.Context, scope, onlyRepo string) error {
-	return s.run(ctx, scope, onlyRepo)
-}
-
 func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 	if s.Catalog != nil && s.GitHost != nil {
 		entries, err := s.Catalog.ListRepositories(ctx)
