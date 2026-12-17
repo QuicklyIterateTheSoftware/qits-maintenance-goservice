@@ -92,7 +92,7 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 			OperationID: "listPins",
 			Client:      peersGetClient,
 			Consumes:    []string{"pins[*].applicationName", "pins[*].shas[*]"},
-			AnyLength:   []string{"pins[].shas"},
+			AnyLength:   []string{"pins[].shas"}, // active + rollback versions
 			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
 				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{DeploymentsURL: base}}
 				_, err := c.ByApplication(ctx)
