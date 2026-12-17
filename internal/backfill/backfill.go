@@ -112,7 +112,7 @@ func backfillArtifacts(ctx context.Context, d Deps) (int, int) {
 	total, queued := 0, 0
 	for _, a := range arts {
 		q := url.Values{}
-		q.Set("type", a.Ecosystem)
+		q.Set("ecosystem", a.Ecosystem)
 		q.Set("name", a.Name)
 		vst, vbody, verr := d.Java.FetchJavaJSON(ctx, "/maintenance/api/artifacts/versions?"+q.Encode())
 		if verr != nil || vst < 200 || vst >= 300 {
