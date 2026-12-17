@@ -38,23 +38,25 @@ type Deps struct {
 
 // RunIfEmpty populates an empty qits_maintenance_goservice database once from
 // legacy Java qits-maintenance, githost, registries, and qits-artifacts SBOMs.
+// Checks mt_repository (rather than mt_artifact) because eventstream listeners
+// may already have written recent SoftwareRelease rows before the first scan.
 func RunIfEmpty(ctx context.Context, d Deps) {
 	if d.Q == nil || d.Java == nil {
 		return
 	}
-	n, err := d.Q.CountArtifacts(ctx)
+	repos, err := d.Q.ListRepositories(ctx)
 	if err != nil {
 		if d.Log != nil {
-			d.Log.Warn("backfill: could not count mt_artifact", "error", err)
+			d.Log.Warn("backfill: could not list mt_repository", "error", err)
 		}
 		return
 	}
-	if n > 0 {
+	if len(repos) > 0 {
 		return
 	}
 
 	if d.Log != nil {
-		d.Log.Info("backfill: mt_artifact is empty; starting one-time cutover backfill from legacy Java")
+		d.Log.Info("backfill: mt_repository is empty; starting one-time cutover backfill from legacy Java")
 	}
 
 	artCount, sbomIngested := backfillArtifacts(ctx, d)
