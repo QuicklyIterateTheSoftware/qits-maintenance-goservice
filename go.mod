@@ -8,7 +8,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pact-foundation/pact-go/v2 v2.9.1
 	gopkg.in/yaml.v3 v3.0.1
-	qits.wohlben.eu/qits-certificates-golden-masters v0.20261212.94930
+	qits.wohlben.eu/qits-certificates-golden-masters v0.20261218.144305
 	qits.wohlben.eu/qits-deployments-golden-masters v0.20261216.174828
 	qits.wohlben.eu/qits-events-golden-masters v0.20261212.95021
 	qits.wohlben.eu/qits-eventstream-golib v0.20261217.223435
