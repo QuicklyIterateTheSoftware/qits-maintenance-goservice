@@ -351,6 +351,9 @@ func (c *Client) FetchSbom(ctx context.Context, artifactType, name, ver string) 
 // --- sbomcheck.PresenceChecker & scan.RegistryLatest -------------------------
 
 // PresentVersions lists all currently stored versions of (eco, name) in qits-artifacts.
+// For Go modules, each listed v0.YYYYMMDD.HMMSS version is also keyed by its release
+// calver spelling (YYYY.MDD.HMMSS) because mt_artifact.version stores calver for Go
+// releases (matching Java ArtifactPresence.go).
 func (c *Client) PresentVersions(ctx context.Context, eco, name string) (map[string]bool, error) {
 	vers, _, err := c.listRegistryVersions(ctx, eco, "INTERNAL", name)
 	if err != nil {
@@ -359,6 +362,11 @@ func (c *Client) PresentVersions(ctx context.Context, eco, name string) (map[str
 	out := make(map[string]bool, len(vers))
 	for _, v := range vers {
 		out[v] = true
+		if strings.EqualFold(eco, version.EcosystemGo) {
+			if calver, ok := version.CalverFromGo(v); ok {
+				out[calver] = true
+			}
+		}
 	}
 	return out, nil
 }
