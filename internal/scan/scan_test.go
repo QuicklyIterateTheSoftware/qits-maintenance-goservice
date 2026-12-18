@@ -398,3 +398,52 @@ func TestBootScanRewritesAStalePinLocation(t *testing.T) {
 		t.Errorf("trigger %q, want BOOT", trigger)
 	}
 }
+
+// TestScanStoresProviderClaims records the provider names a repository serves:
+// contracts.provider (default: itself) and contracts.former-providers (qits-4195).
+func TestScanStoresProviderClaims(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
+	scanWith := func(files map[string]string) []string {
+		t.Helper()
+		svc := scan.Service{
+			Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-goservice")},
+			GitHost: blobRepos{files: files}, Submit: now,
+		}
+		if _, err := svc.Request(ctx, "INTERNAL", "", "MANUAL"); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := pool.Query(ctx, `SELECT provider_name FROM mt_provider_claim WHERE repository = 'qits-x-goservice' ORDER BY provider_name`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var n string
+			if err := rows.Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+
+	got := scanWith(map[string]string{".config/qits/release.yml": "contracts:\n  provider: qits-x-goservice\n  former-providers: [qits-x-service]\n"})
+	if want := []string{"qits-x-goservice", "qits-x-service"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("claims = %v, want %v", got, want)
+	}
+
+	// Replaced wholesale on the next scan.
+	got = scanWith(map[string]string{".config/qits/release.yml": "contracts:\n  provider: qits-x-service\n"})
+	if want := []string{"qits-x-service"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("claims after rescan = %v, want %v", got, want)
+	}
+
+	got = scanWith(map[string]string{})
+	if want := []string{"qits-x-goservice"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("claims without release.yml = %v, want %v", got, want)
+	}
+}

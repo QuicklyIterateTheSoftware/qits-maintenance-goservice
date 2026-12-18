@@ -71,6 +71,15 @@ func (q *Queries) DeletePactEdgesByConsumer(ctx context.Context, consumerReposit
 	return err
 }
 
+const deleteProviderClaimsByRepository = `-- name: DeleteProviderClaimsByRepository :exec
+DELETE FROM mt_provider_claim WHERE repository = $1
+`
+
+func (q *Queries) DeleteProviderClaimsByRepository(ctx context.Context, repository string) error {
+	_, err := q.db.Exec(ctx, deleteProviderClaimsByRepository, repository)
+	return err
+}
+
 const deleteReleasePins = `-- name: DeleteReleasePins :exec
 DELETE FROM mt_release_pin WHERE release_id = $1
 `
@@ -355,6 +364,23 @@ type InsertPactEdgeParams struct {
 
 func (q *Queries) InsertPactEdge(ctx context.Context, arg InsertPactEdgeParams) error {
 	_, err := q.db.Exec(ctx, insertPactEdge, arg.ID, arg.ConsumerRepository, arg.ProviderRepository)
+	return err
+}
+
+const insertProviderClaim = `-- name: InsertProviderClaim :exec
+INSERT INTO mt_provider_claim (id, repository, provider_name)
+VALUES ($1, $2, $3)
+ON CONFLICT (repository, provider_name) DO NOTHING
+`
+
+type InsertProviderClaimParams struct {
+	ID           string
+	Repository   string
+	ProviderName string
+}
+
+func (q *Queries) InsertProviderClaim(ctx context.Context, arg InsertProviderClaimParams) error {
+	_, err := q.db.Exec(ctx, insertProviderClaim, arg.ID, arg.Repository, arg.ProviderName)
 	return err
 }
 

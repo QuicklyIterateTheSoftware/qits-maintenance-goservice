@@ -717,6 +717,17 @@ pact_blockers AS (
     FROM mt_pact_edge pe
     JOIN target t ON pe.provider_repository = t.canonical_name
     LEFT JOIN spelling_map sm ON sm.spelling = pe.consumer_repository
+    -- qits-4195: a provider name another live repository serves
+    -- (contracts.provider / contracts.former-providers) is not the target's to keep.
+    WHERE NOT EXISTS (
+        SELECT 1
+        FROM mt_provider_claim pc
+        JOIN mt_repository cr ON cr.name = pc.repository
+        LEFT JOIN spelling_map csm ON csm.spelling = pc.repository
+        WHERE pc.provider_name = pe.provider_repository
+          AND COALESCE(csm.canonical, pc.repository) <> t.canonical_name
+          AND UPPER(cr.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+    )
 ),
 pin_blockers AS (
     SELECT DISTINCT

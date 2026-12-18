@@ -128,6 +128,96 @@ func ParseReleasePacts(raw string) ReleasePacts {
 	return ReleasePacts{Providers: providers}
 }
 
+// ReleaseProviders is the provider names a repository serves, parsed from the
+// contracts section of its .config/qits/release.yml (qits-4195).
+type ReleaseProviders struct {
+	// Provider is contracts.provider, or the repository's own name when the
+	// key is absent or blank.
+	Provider string
+	// FormerProviders is contracts.former-providers: names the repository
+	// still serves on behalf of the repositories it replaced.
+	FormerProviders []string
+	Problem         string
+}
+
+// Names returns the sorted, deduplicated provider names: Provider plus
+// FormerProviders.
+func (r ReleaseProviders) Names() []string {
+	seen := make(map[string]bool)
+	var out []string
+	for _, n := range append([]string{r.Provider}, r.FormerProviders...) {
+		if n != "" && !seen[n] {
+			seen[n] = true
+			out = append(out, n)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ParseReleaseProviders extracts contracts.provider and
+// contracts.former-providers. self is the repository's own name, the default
+// provider. A malformed file still answers self, with a Problem.
+func ParseReleaseProviders(raw, self string) ReleaseProviders {
+	self = strings.TrimSpace(self)
+	out := ReleaseProviders{Provider: self}
+	if strings.TrimSpace(raw) == "" {
+		return out
+	}
+	var root any
+	if err := yaml.Unmarshal([]byte(raw), &root); err != nil {
+		out.Problem = ".config/qits/release.yml is not valid yaml: " + strings.ReplaceAll(err.Error(), "\n", " ")
+		return out
+	}
+	rootMap, ok := root.(map[string]any)
+	if !ok {
+		if root != nil {
+			out.Problem = ".config/qits/release.yml is not a mapping"
+		}
+		return out
+	}
+	contractsMap, ok := rootMap["contracts"].(map[string]any)
+	if !ok {
+		if rootMap["contracts"] != nil {
+			out.Problem = "`contracts` in .config/qits/release.yml is not a mapping"
+		}
+		return out
+	}
+	switch p := contractsMap["provider"].(type) {
+	case nil:
+	case string:
+		if t := strings.TrimSpace(p); t != "" {
+			out.Provider = t
+		}
+	default:
+		out.Problem = "`contracts.provider` in .config/qits/release.yml is not a string"
+	}
+	switch fp := contractsMap["former-providers"].(type) {
+	case nil:
+	case string:
+		if t := strings.TrimSpace(fp); t != "" {
+			out.FormerProviders = []string{t}
+		}
+	case []any:
+		seen := make(map[string]bool)
+		for _, item := range fp {
+			s, ok := item.(string)
+			if !ok {
+				out.Problem = "`contracts.former-providers` in .config/qits/release.yml holds a non-string entry"
+				continue
+			}
+			if t := strings.TrimSpace(s); t != "" && !seen[t] {
+				seen[t] = true
+				out.FormerProviders = append(out.FormerProviders, t)
+			}
+		}
+		sort.Strings(out.FormerProviders)
+	default:
+		out.Problem = "`contracts.former-providers` in .config/qits/release.yml is not a list"
+	}
+	return out
+}
+
 // MaintenanceGroup is a custom group declared in .config/qits/maintenance.yml.
 type MaintenanceGroup struct {
 	Name     string

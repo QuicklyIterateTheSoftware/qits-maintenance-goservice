@@ -151,6 +151,14 @@ INSERT INTO mt_pact_edge (id, consumer_repository, provider_repository)
 VALUES ($1, $2, $3)
 ON CONFLICT (consumer_repository, provider_repository) DO NOTHING;
 
+-- name: DeleteProviderClaimsByRepository :exec
+DELETE FROM mt_provider_claim WHERE repository = $1;
+
+-- name: InsertProviderClaim :exec
+INSERT INTO mt_provider_claim (id, repository, provider_name)
+VALUES ($1, $2, $3)
+ON CONFLICT (repository, provider_name) DO NOTHING;
+
 -- name: UpsertRelease :one
 INSERT INTO mt_release (id, repository, version, sha, occurred_at, on_main)
 VALUES ($1, $2, $3, $4, $5, $6)

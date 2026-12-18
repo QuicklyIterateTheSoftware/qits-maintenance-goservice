@@ -47,6 +47,11 @@ var entityDocs = entitydocs.Options{
 			"getRepositoryArchiveBlockers", "listBumps", "listDependencies",
 			"listDependencyPins", "listImagePins", "listPendingBumps", "listRepositories",
 		),
+		"mt_provider_claim": entitydocs.Technical(
+			"A scan-derived index of the provider names each repository's release.yml serves " +
+				"(contracts.provider, defaulting to itself, and contracts.former-providers), replaced " +
+				"wholesale by each scan and read by ArchiveBlockersForRepository.",
+		),
 		"mt_published_artifact": entitydocs.Projection("qits-ci:CiReleaseAnnouncement"),
 		"mt_release":            entitydocs.Domain("listDependencyPins", "listLatestAdoption"),
 		"mt_release_pact_providers": entitydocs.Technical(

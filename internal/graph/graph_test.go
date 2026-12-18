@@ -502,3 +502,86 @@ func TestArchiveBlockersTransferredCoordinate(t *testing.T) {
 		t.Fatalf("expected replacement-goservice still blocked by 2 consumers, got %+v", replBlockers)
 	}
 }
+
+// TestArchiveBlockersIgnorePactsAProviderNameAnotherLiveRepositoryServes: a
+// pact edge whose provider name another live repository serves
+// (contracts.provider / contracts.former-providers) does not block archiving the
+// retired repository; one no live repository serves still does (qits-4195).
+func TestArchiveBlockersIgnorePactsAProviderNameAnotherLiveRepositoryServes(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 18, 18, 0, 0, 0, time.UTC)
+	svc := graph.Service{Q: store.New(pool)}
+
+	_, err := pool.Exec(ctx, `
+		INSERT INTO mt_repository (name, catalog_id, archetype, status, last_scan_at, dependency_bumps) VALUES
+			('idp-service', 'cat-idp-java', 'SERVICE', 'OK', $1, true),
+			('idp-goservice', 'cat-idp-go', 'SERVICE', 'OK', $1, true),
+			('projects-service', 'cat-proj-java', 'SERVICE', 'OK', $1, true),
+			('projects-goservice', 'cat-proj-go', 'SERVICE', 'OK', $1, true),
+			('lonely-service', 'cat-lonely', 'SERVICE', 'OK', $1, true),
+			('gone-goservice', 'cat-gone', 'SERVICE', 'ARCHIVED', $1, true),
+			('consumer-a', 'cat-a', 'SERVICE', 'OK', $1, true),
+			('consumer-b', 'cat-b', 'SERVICE', 'OK', $1, true)
+	`, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(ctx, `
+		INSERT INTO mt_pact_edge (id, consumer_repository, provider_repository) VALUES
+			($1, 'consumer-a', 'idp-service'),
+			($2, 'consumer-b', 'idp-service'),
+			($3, 'consumer-a', 'projects-service'),
+			($4, 'consumer-a', 'lonely-service'),
+			($5, 'consumer-b', 'lonely-service')
+	`, ids.New(), ids.New(), ids.New(), ids.New(), ids.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// idp-goservice keeps provider: idp-service; projects-goservice lists
+	// former-providers: [projects-service]; the retired repositories claim
+	// themselves; the only other claimant of lonely-service is archived.
+	_, err = pool.Exec(ctx, `
+		INSERT INTO mt_provider_claim (id, repository, provider_name) VALUES
+			($1, 'idp-service', 'idp-service'),
+			($2, 'idp-goservice', 'idp-service'),
+			($3, 'projects-service', 'projects-service'),
+			($4, 'projects-goservice', 'projects-goservice'),
+			($5, 'projects-goservice', 'projects-service'),
+			($6, 'lonely-service', 'lonely-service'),
+			($7, 'gone-goservice', 'lonely-service')
+	`, ids.New(), ids.New(), ids.New(), ids.New(), ids.New(), ids.New(), ids.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, target := range []string{"idp-service", "cat-idp-java", "projects-service"} {
+		got, err := svc.ArchiveBlockers(ctx, target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Blocked || len(got.Blockers) != 0 {
+			t.Errorf("%s: expected no pact blockers while a live repository serves its provider name, got %+v", target, got)
+		}
+	}
+
+	lonely, err := svc.ArchiveBlockers(ctx, "lonely-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lonely.Blocked || len(lonely.Blockers) != 2 || !lonely.Blockers[0].Pacts || !lonely.Blockers[1].Pacts {
+		t.Fatalf("lonely-service: expected 2 pact blockers (its only other claimant is archived), got %+v", lonely)
+	}
+
+	// Once idp-goservice is archived, nobody else serves idp-service: the pacts block again.
+	if _, err := pool.Exec(ctx, `UPDATE mt_repository SET status = 'ARCHIVED' WHERE name = 'idp-goservice'`); err != nil {
+		t.Fatal(err)
+	}
+	idp, err := svc.ArchiveBlockers(ctx, "idp-service")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !idp.Blocked || len(idp.Blockers) != 2 {
+		t.Fatalf("idp-service: expected 2 pact blockers once its claimant is archived, got %+v", idp)
+	}
+}

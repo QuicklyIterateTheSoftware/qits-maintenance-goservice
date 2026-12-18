@@ -314,6 +314,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 
 	var parsedPins []manifest.ParsedPin
 	var pactProviders []string
+	providerClaims := []string{entry.Name}
 	var maintCfg manifest.MaintenanceFile
 	gitlinks := make(map[string]string) // path -> sha
 
@@ -326,6 +327,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	// Read .config/qits/release.yml and .config/qits/maintenance.yml if present.
 	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, ".config/qits/release.yml"); err == nil && ok {
 		pactProviders = manifest.ParseReleasePacts(content).Providers
+		providerClaims = manifest.ParseReleaseProviders(content, entry.Name).Names()
 	}
 	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, ".config/qits/maintenance.yml"); err == nil && ok {
 		if parsed, err := manifest.ParseMaintenanceConfig(content); err == nil {
@@ -462,6 +464,17 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 			ID:                 uuid.NewString(),
 			ConsumerRepository: entry.Name,
 			ProviderRepository: prov,
+		})
+	}
+
+	// The provider names this repository serves (qits-4195): a pact edge for a
+	// name another live repository claims does not block archiving the target.
+	_ = s.Q.DeleteProviderClaimsByRepository(ctx, entry.Name)
+	for _, name := range providerClaims {
+		_ = s.Q.InsertProviderClaim(ctx, store.InsertProviderClaimParams{
+			ID:           uuid.NewString(),
+			Repository:   entry.Name,
+			ProviderName: name,
 		})
 	}
 }

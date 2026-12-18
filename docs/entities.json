@@ -670,6 +670,16 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtProviderClaim",
+      "table": "mt_provider_claim",
+      "marking": "technical",
+      "reason": "A scan-derived index of the provider names each repository's release.yml serves (contracts.provider, defaulting to itself, and contracts.former-providers), replaced wholesale by each scan and read by ArchiveBlockersForRepository.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPublishedArtifact",
       "table": "mt_published_artifact",
       "marking": "projection",

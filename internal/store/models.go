@@ -207,6 +207,12 @@ type MtPin struct {
 	Location     string
 }
 
+type MtProviderClaim struct {
+	ID           string
+	Repository   string
+	ProviderName string
+}
+
 type MtPublishedArtifact struct {
 	ID          string
 	Repository  string
