@@ -358,7 +358,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 				lockContent, _, _ := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, lockPath)
 				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
 			}
-		case base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile."):
+		case IsDockerfile(base):
 			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
 				parsedPins = append(parsedPins, manifest.ParseDockerfile(te.Path, content, s.Ownership)...)
 			}
@@ -472,6 +472,19 @@ func optStr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// IsDockerfile says that a file name is a Dockerfile the scan reads for pins:
+// Dockerfile, Dockerfile.<x> and <x>.Dockerfile, case-sensitive (qits-3999). The
+// retired Java service read <name>.Dockerfile, such as qits-build-images-oci's
+// root release-tools.Dockerfile, which the Go scan missed, so qits/qits-release
+// had no dependents and no bump.
+func IsDockerfile(base string) bool {
+	if base == "Dockerfile" {
+		return true
+	}
+	return (strings.HasPrefix(base, "Dockerfile.") && len(base) > len("Dockerfile.")) ||
+		(strings.HasSuffix(base, ".Dockerfile") && len(base) > len(".Dockerfile"))
 }
 
 // NotAManifest says that a file below a test tree or in vendored code is no

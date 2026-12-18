@@ -313,6 +313,45 @@ func TestTestTreesAndVendoredCodeHoldNoManifests(t *testing.T) {
 	}
 }
 
+func TestReadsNameDotDockerfileManifests(t *testing.T) {
+	got := dockerPins(t, testkit.OpenDB(t), map[string]string{
+		"release-tools.Dockerfile":                "ARG QITS_DOMAIN\nARG QITS_RELEASE_IMAGE=registry.qits.${QITS_DOMAIN}/qits/qits-release:2026.1217.155608\nFROM ${QITS_RELEASE_IMAGE} AS qits-release\n",
+		"docker/Dockerfile":                       argBase,
+		"docker/Dockerfile.projects":              argBase,
+		"src/test/resources/x/fixture.Dockerfile": argBase,
+	}, func(s scan.Service) error {
+		_, err := s.Request(context.Background(), "INTERNAL", "", "MANUAL")
+		return err
+	})
+	want := []pinRow{
+		{"docker/Dockerfile", "arg:WORKSPACE_BASE"},
+		{"docker/Dockerfile.projects", "arg:WORKSPACE_BASE"},
+		{"release-tools.Dockerfile", "arg:QITS_RELEASE_IMAGE"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("pins: %v, want %v", got, want)
+	}
+}
+
+func TestIsDockerfile(t *testing.T) {
+	for name, want := range map[string]bool{
+		"Dockerfile":                   true,
+		"Dockerfile.projects":          true,
+		"release-tools.Dockerfile":     true,
+		"Dockerfile.":                  false,
+		".Dockerfile":                  false,
+		"dockerfile":                   false,
+		"Dockerfile_x":                 false,
+		"SeedDockerfile.java":          false,
+		"dockerfile_test.go":           false,
+		"release-tools.Dockerfile.bak": false,
+	} {
+		if got := scan.IsDockerfile(name); got != want {
+			t.Errorf("IsDockerfile(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
 func TestNotAManifest(t *testing.T) {
 	for p, want := range map[string]bool{
 		"Dockerfile":                            false,

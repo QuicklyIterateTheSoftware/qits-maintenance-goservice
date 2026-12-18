@@ -3,7 +3,6 @@ package scan
 import (
 	"context"
 	"path"
-	"strings"
 	"sync"
 
 	"github.com/google/uuid"
@@ -65,7 +64,7 @@ func (s Service) RecordRelease(ctx context.Context, project, repo, tagVersion st
 				lockContent, _, _ := s.GitHost.ReadBlob(ctx, project, repo, sha, lockPath)
 				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
 			}
-		case base == "Dockerfile" || strings.HasPrefix(base, "Dockerfile."):
+		case IsDockerfile(base):
 			if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, te.Path); err == nil && ok {
 				parsedPins = append(parsedPins, manifest.ParseDockerfile(te.Path, content, s.Ownership)...)
 			}
