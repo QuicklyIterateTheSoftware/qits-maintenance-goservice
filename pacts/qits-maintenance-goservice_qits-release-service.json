@@ -1,0 +1,68 @@
+{
+  "consumer": {
+    "name": "qits-maintenance-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-release-service",
+            "operationId": "rerunReleaseRequestAutomation"
+          },
+          "qits-trigger": {
+            "app": "qits-maintenance-goservice",
+            "event": "DeploymentActive",
+            "kind": "event"
+          }
+        }
+      },
+      "description": "DeploymentActive: rerunReleaseRequestAutomation",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a release request not yet asked for a memory limit",
+          "params": {
+            "foldSha": "0000000000000000000000000000000000000001",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoId": "00000000-0000-4000-8000-000000000002",
+            "requestId": "00000000-0000-4000-8000-000000000011"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "path": {
+            "expression": "/release/api/repositories/${repoId}/release-requests/${requestId}/automations/memory-limit/runs",
+            "type": "ProviderState"
+          }
+        },
+        "matchingRules": {
+          "path": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        },
+        "method": "POST",
+        "path": "/release/api/repositories/00000000-0000-4000-8000-000000000002/release-requests/00000000-0000-4000-8000-000000000011/automations/memory-limit/runs"
+      },
+      "response": {
+        "status": 202
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "qits-release-service"
+  }
+}
