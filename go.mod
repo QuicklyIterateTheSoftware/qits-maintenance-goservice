@@ -17,7 +17,7 @@ require (
 	qits.wohlben.eu/qits-observability-golden-masters v0.20261220.160711
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261219.210801
 	qits.wohlben.eu/qits-release-golden-masters v0.20261220.201858
-	qits.wohlben.eu/qits-system-golden-masters v0.20261220.134647
+	qits.wohlben.eu/qits-system-golden-masters v0.20261220.202238
 )
 
 require (
