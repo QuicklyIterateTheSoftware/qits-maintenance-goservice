@@ -17,7 +17,7 @@ contracts:
   database: docs/database/
   pacts:
     qits-certificates-service: { packages: [maven] }
-    qits-deployments-service: { packages: [maven] }
+    qits-deployments-goservice: { packages: [maven] }
     qits-events-service: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
     qits-observability-goservice: { packages: [maven] }

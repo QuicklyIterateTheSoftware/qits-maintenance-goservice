@@ -12,7 +12,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/provider"
 
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
-	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-golden-masters"
+	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
@@ -87,7 +87,7 @@ const (
 )
 
 func deploymentsPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-service")
+	gm := contracts.MustReadGoldenMasters(t, deploymentsgoldenmasters.FS, "qits-deployments-goservice")
 	return gm.Pact(t, "qits-maintenance-goservice", nil,
 		contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("listDependencyPins"),
