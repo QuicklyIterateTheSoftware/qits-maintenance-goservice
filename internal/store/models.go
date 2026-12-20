@@ -203,6 +203,24 @@ type MtMainPin struct {
 	Kind         string
 }
 
+type MtMemoryLimitAsk struct {
+	Repository string
+	RequestID  string
+	Proposals  string
+	Opened     bool
+	AskedAt    *time.Time
+	Attempts   int32
+	LastError  *string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
+type MtMemoryLimitRecheck struct {
+	Repository string
+	DueAt      time.Time
+	Reason     string
+}
+
 type MtPactEdge struct {
 	ID                 string
 	ConsumerRepository string

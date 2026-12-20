@@ -3,6 +3,7 @@ package contracts_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
@@ -27,6 +28,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
 	observabilitygoldenmasters "qits.wohlben.eu/qits-observability-golden-masters"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
+	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
@@ -84,6 +86,7 @@ func TestConsumerPacts(t *testing.T) {
 const (
 	peersGetClient      = "internal/peers.Client.get"
 	peersPostJSONClient = "internal/peers.Client.postJSON"
+	peersPostClient     = "internal/peers.Client.post"
 )
 
 func deploymentsPact(t *testing.T) contracts.ConsumerPact {
@@ -157,6 +160,31 @@ func observabilityPact(t *testing.T) contracts.ConsumerPact {
 				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ObservabilityURL: base}}
 				_, err := c.MemoryReport(ctx, memlimit.ReportDays)
 				return err
+			},
+		},
+	)
+}
+
+// releasePact is the memory-limit triggers' ask (qits-3831): regenerate's
+// door for the memory-limit kind on a repository's open request, which
+// qits-release stores as the request's ask. Recorded by qits-release-service
+// in the state "a release request not yet asked for a memory limit"; the
+// trigger reads the status only (202 taken, 409 why not).
+func releasePact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
+	return gm.Pact(t, "qits-maintenance-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:     contracts.OnEvent("DeploymentActive"),
+			State:       "a release request not yet asked for a memory limit",
+			OperationID: "rerunReleaseRequestAutomation",
+			Client:      peersPostClient,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ReleaseURL: base}}
+				a := c.AskMemoryLimit(ctx, op.Params["repoId"], op.Params["requestId"])
+				if a.Status != http.StatusAccepted {
+					return fmt.Errorf("the memory-limit ask answered %d: %s", a.Status, a.Message)
+				}
+				return nil
 			},
 		},
 	)
@@ -241,12 +269,14 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: bus.ConsumerReleaseReleased, Names: []string{"ReleaseRequestStateChanged"}},
 				{ConsumerID: bus.ConsumerRepositoryLifecycle, Names: []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted"}},
 				{ConsumerID: bus.ConsumerCertificates, Names: []string{tlscert.EventIssued, tlscert.EventExpiring}},
+				{ConsumerID: bus.ConsumerMemoryLimit, Names: []string{"DeploymentActive"}},
 			},
 		}),
 		deploymentsPact(t),
 		systemPact(t),
 		projectsPact(t),
 		observabilityPact(t),
+		releasePact(t),
 	}
 }
 

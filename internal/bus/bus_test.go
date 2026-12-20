@@ -3,6 +3,7 @@ package bus
 import (
 	"context"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/db"
@@ -168,4 +169,40 @@ func TestOtherStatesRequestNoScan(t *testing.T) {
 	if n := scansRequested(t, pool, "qits-workspace-oci"); n != 0 {
 		t.Errorf("scans after other states: %d, want 0", n)
 	}
+}
+
+func TestDeploymentActiveHandsTheApplicationAndFinishToTheTrigger(t *testing.T) {
+	type deploy struct {
+		app string
+		at  time.Time
+	}
+	var got []deploy
+	d := Deps{OnDeploy: func(app string, at time.Time) { got = append(got, deploy{app, at}) }}
+	occurred := time.Date(2026, 12, 20, 18, 0, 0, 0, time.UTC)
+	handleDeploymentActive(d, eventstream.Frame{Name: "DeploymentActive", OccurredAt: occurred,
+		Payload: `{"applicationName":"qits-artifacts-goservice","version":"2026.1220.1","finishedAt":"2026-12-20T17:59:30.5Z"}`})
+	handleDeploymentActive(d, eventstream.Frame{Name: "DeploymentActive", OccurredAt: occurred,
+		Payload: `{"applicationName":" qits-containers ","version":"2026.1220.2"}`})
+	handleDeploymentActive(d, eventstream.Frame{Name: "DeploymentActive", OccurredAt: occurred, Payload: `{"version":"1"}`})
+	handleDeploymentActive(d, eventstream.Frame{Name: "DeploymentActive", OccurredAt: occurred, Payload: `not json`})
+	want := []deploy{
+		{"qits-artifacts-goservice", time.Date(2026, 12, 20, 17, 59, 30, 500_000_000, time.UTC)},
+		{"qits-containers", occurred},
+	}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	handleDeploymentActive(Deps{}, eventstream.Frame{Payload: `{"applicationName":"x"}`}) // no trigger wired: nothing
+}
+
+func TestListenersDeclareTheMemoryLimitConsumer(t *testing.T) {
+	for _, l := range Listeners(Deps{}) {
+		if l.ConsumerID == ConsumerMemoryLimit {
+			if len(l.Names) != 1 || l.Names[0] != "DeploymentActive" {
+				t.Fatalf("names = %v", l.Names)
+			}
+			return
+		}
+	}
+	t.Fatal("no memory-limit listener")
 }

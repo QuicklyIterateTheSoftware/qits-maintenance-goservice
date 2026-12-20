@@ -580,6 +580,26 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtMemoryLimitAsk",
+      "table": "mt_memory_limit_ask",
+      "marking": "technical",
+      "reason": "The memory-limit triggers' memo (qits-3831): the one release request per repository that carries its pending memory-limit change and whether qits-release took the ask, so nothing is asked again while it is open.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtMemoryLimitRecheck",
+      "table": "mt_memory_limit_recheck",
+      "marking": "technical",
+      "reason": "The memory-limit triggers' booked checks (qits-3831): one per repository, the second check 24 h after a deploy, when the new version's history gate opens.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPactEdge",
       "table": "mt_pact_edge",
       "marking": "technical",
