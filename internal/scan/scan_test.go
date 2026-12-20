@@ -558,3 +558,62 @@ func TestScanMarksReleasesOnMain(t *testing.T) {
 		t.Errorf("expected 3 Contains calls (skipping headSha match and already on_main), got %d: %v", len(gh.calls), gh.calls)
 	}
 }
+
+// TestScanRecordsDeploymentFiles records each deployment file's application
+// and memory limit, with the floor and opt-out maintenance.yml sets for it,
+// replaced wholesale on the next scan (qits-3831).
+func TestScanRecordsDeploymentFiles(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
+	scanWith := func(files map[string]string) []store.MtDeploymentFile {
+		t.Helper()
+		svc := scan.Service{
+			Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-oci")},
+			GitHost: blobRepos{files: files}, Submit: now,
+		}
+		if _, err := svc.Request(ctx, "INTERNAL", "", "MANUAL"); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := q.ListDeploymentFiles(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	str := func(p *string) string {
+		if p == nil {
+			return ""
+		}
+		return *p
+	}
+
+	rows := scanWith(map[string]string{
+		".config/qits/deployments.yml":         "memory: 256m\n",
+		".config/qits/deployments.private.yml": "application: qits-x-private\nmemory: 1g\n",
+		".config/qits/maintenance.yml":         "memory-limit:\n  floor: 192m\n  floors: { qits-x-private: 7x }\n",
+		".config/qits/release.yml":             "archetype: oci\n",
+	})
+	if len(rows) != 2 {
+		t.Fatalf("rows = %+v, want two deployment files", rows)
+	}
+	variant, main := rows[0], rows[1] // ordered by path: deployments.private.yml first
+	if main.Path != ".config/qits/deployments.yml" || main.Application != "qits-x-oci" || str(main.Memory) != "256m" ||
+		str(main.Floor) != "192m" || !main.MemoryLimitEnabled || main.Problem != nil || str(main.HeadSha) != "abc123" {
+		t.Errorf("main file row = %+v", main)
+	}
+	if variant.Application != "qits-x-private" || str(variant.Memory) != "1g" || variant.Floor != nil ||
+		variant.Problem == nil {
+		t.Errorf("variant row = %+v, want its bad floor skipped with a problem", variant)
+	}
+
+	rows = scanWith(map[string]string{
+		".config/qits/deployments.yml": "application: qits-x\n",
+		".config/qits/maintenance.yml": "memory-limit: { enabled: false, reason: sized by hand }\n",
+	})
+	if len(rows) != 1 || rows[0].Application != "qits-x" || rows[0].Memory != nil || rows[0].MemoryLimitEnabled ||
+		str(rows[0].MemoryLimitReason) != "sized by hand" {
+		t.Errorf("rows after rescan = %+v", rows)
+	}
+}

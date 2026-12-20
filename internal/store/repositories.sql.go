@@ -651,6 +651,47 @@ func (q *Queries) ListBumpsByResultShas(ctx context.Context, shas []string) ([]M
 	return items, nil
 }
 
+const listDeploymentFiles = `-- name: ListDeploymentFiles :many
+SELECT f.id, f.repository, f.path, f.application, f.memory, f.head_sha, f.floor, f.memory_limit_enabled, f.memory_limit_reason, f.problem, f.scanned_at FROM mt_deployment_file f
+JOIN mt_repository r ON r.name = f.repository
+WHERE r.status = 'OK'
+ORDER BY f.repository ASC, f.path ASC
+`
+
+// The deployment files of every repository the scan holds as OK, for the
+// memory-limit decisions (qits-3831).
+func (q *Queries) ListDeploymentFiles(ctx context.Context) ([]MtDeploymentFile, error) {
+	rows, err := q.db.Query(ctx, listDeploymentFiles)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MtDeploymentFile
+	for rows.Next() {
+		var i MtDeploymentFile
+		if err := rows.Scan(
+			&i.ID,
+			&i.Repository,
+			&i.Path,
+			&i.Application,
+			&i.Memory,
+			&i.HeadSha,
+			&i.Floor,
+			&i.MemoryLimitEnabled,
+			&i.MemoryLimitReason,
+			&i.Problem,
+			&i.ScannedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listGroupsByRepository = `-- name: ListGroupsByRepository :many
 SELECT id, repository, name, ordinal, patterns, source, kind FROM mt_group
 WHERE repository = $1

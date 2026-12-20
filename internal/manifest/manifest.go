@@ -6,6 +6,7 @@ package manifest
 import (
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
 	"regexp"
 	"sort"
 	"strings"
@@ -230,6 +231,80 @@ type MaintenanceFile struct {
 	Holds           []string
 	DependencyBumps *bool
 	BumpsReason     string
+	MemoryLimit     MemoryLimitConfig
+}
+
+// MemoryLimitConfig is the memory-limit section of .config/qits/maintenance.yml
+// (qits-3831):
+//
+//	memory-limit:
+//	  floor: 256m                          # no limit below this, for every application
+//	  floors: { qits-x-private: 512m }     # per application, over floor
+//	  enabled: false                       # opt out, with a reason
+//	  reason: sized by hand for the import job
+//
+// `memory-limit: false` is the short opt-out. Sizes are kept as written; the
+// rule parses them with qits-deployments' spelling and skips a bad one.
+type MemoryLimitConfig struct {
+	Enabled *bool
+	Reason  string
+	Floor   string
+	Floors  map[string]string
+	// Problem says why the section could not be read as written.
+	Problem string
+}
+
+// FloorFor is the floor written for application: its own, else the
+// repository's, else "".
+func (m MemoryLimitConfig) FloorFor(application string) string {
+	if f, ok := m.Floors[application]; ok && strings.TrimSpace(f) != "" {
+		return strings.TrimSpace(f)
+	}
+	return strings.TrimSpace(m.Floor)
+}
+
+func parseMemoryLimit(node *yaml.Node) MemoryLimitConfig {
+	var out MemoryLimitConfig
+	if node == nil || node.Kind == 0 || node.Tag == "!!null" {
+		return out
+	}
+	switch node.Kind {
+	case yaml.ScalarNode:
+		var b bool
+		if err := node.Decode(&b); err != nil {
+			out.Problem = "`memory-limit` in .config/qits/maintenance.yml is neither a mapping nor true/false"
+			return out
+		}
+		out.Enabled = &b
+		return out
+	case yaml.MappingNode:
+		var doc struct {
+			Enabled *bool          `yaml:"enabled"`
+			Reason  string         `yaml:"reason"`
+			Floor   any            `yaml:"floor"`
+			Floors  map[string]any `yaml:"floors"`
+		}
+		if err := node.Decode(&doc); err != nil {
+			out.Problem = "`memory-limit` in .config/qits/maintenance.yml does not parse: " + err.Error()
+			return out
+		}
+		out.Enabled = doc.Enabled
+		out.Reason = strings.TrimSpace(doc.Reason)
+		if doc.Floor != nil {
+			out.Floor = strings.TrimSpace(fmt.Sprint(doc.Floor))
+		}
+		if len(doc.Floors) > 0 {
+			out.Floors = make(map[string]string, len(doc.Floors))
+			for app, f := range doc.Floors {
+				if a := strings.TrimSpace(app); a != "" && f != nil {
+					out.Floors[a] = strings.TrimSpace(fmt.Sprint(f))
+				}
+			}
+		}
+		return out
+	}
+	out.Problem = "`memory-limit` in .config/qits/maintenance.yml is neither a mapping nor true/false"
+	return out
 }
 
 // ParseMaintenanceConfig parses .config/qits/maintenance.yml.
@@ -242,9 +317,10 @@ func ParseMaintenanceConfig(raw string) (MaintenanceFile, error) {
 			Name string   `yaml:"name"`
 			Deps []string `yaml:"deps"`
 		} `yaml:"groups"`
-		Hold                  []string `yaml:"hold"`
-		DependencyBumps       *bool    `yaml:"dependency-bumps"`
-		DependencyBumpsReason string   `yaml:"dependency-bumps-reason"`
+		Hold                  []string  `yaml:"hold"`
+		DependencyBumps       *bool     `yaml:"dependency-bumps"`
+		DependencyBumpsReason string    `yaml:"dependency-bumps-reason"`
+		MemoryLimit           yaml.Node `yaml:"memory-limit"`
 	}
 	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
 		return MaintenanceFile{}, err
@@ -270,6 +346,7 @@ func ParseMaintenanceConfig(raw string) (MaintenanceFile, error) {
 	}
 	out.DependencyBumps = doc.DependencyBumps
 	out.BumpsReason = strings.TrimSpace(doc.DependencyBumpsReason)
+	out.MemoryLimit = parseMemoryLimit(&doc.MemoryLimit)
 	return out, nil
 }
 

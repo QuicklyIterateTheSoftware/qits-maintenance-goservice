@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"testing"
 
 	"github.com/pact-foundation/pact-go/v2/matchers"
@@ -20,9 +21,11 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
+	observabilitygoldenmasters "qits.wohlben.eu/qits-observability-golden-masters"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
@@ -123,6 +126,42 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 	)
 }
 
+// observabilityPact is the memory report the memory-limit decisions read
+// (qits-3831), from the golden masters qits-observability-goservice-rr-61
+// published. It binds what the Go kit can express of that recording: the
+// recording's second service answers workingSetPeakBytes, limitBytes and
+// firstSeenAt as null where the first answers values, and the kit cannot yet
+// bind a leaf that is null in some elements of an array. Those three fields
+// are read (peers.Client.MemoryReport takes null as unknown) but not bound
+// until qits-observability records a state where every service sets them.
+func observabilityPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, observabilitygoldenmasters.FS, "qits-observability-goservice")
+	return gm.Pact(t, "qits-maintenance-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("getMemoryLimits"),
+			State:       "daily memory of two platform services",
+			OperationID: "getMemoryReport",
+			Client:      peersGetClient,
+			Query:       map[string]string{"days": strconv.Itoa(memlimit.ReportDays)},
+			Consumes: []string{
+				"days", "from", "until",
+				"services[].service", "services[].peakBytes", "services[].oomKills", "services[].limitHits",
+				"services[].versions[].version", "services[].versions[].peakBytes",
+				"services[].versions[].oomKills", "services[].versions[].limitHits",
+				"services[].versions[].firstDay", "services[].versions[].lastDay",
+				"services[].daily[].day", "services[].daily[].peakBytes",
+				"services[].daily[].oomKills", "services[].daily[].limitHits",
+			},
+			AnyLength: []string{"services[].versions", "services[].daily"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ObservabilityURL: base}}
+				_, err := c.MemoryReport(ctx, memlimit.ReportDays)
+				return err
+			},
+		},
+	)
+}
+
 func projectsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	trigger := contracts.OnOperation("runSbomCheck")
@@ -207,6 +246,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		deploymentsPact(t),
 		systemPact(t),
 		projectsPact(t),
+		observabilityPact(t),
 	}
 }
 

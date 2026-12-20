@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 )
 
 // Config holds the service's runtime settings.
@@ -27,6 +29,9 @@ type Config struct {
 	DeploymentsURL string
 	SystemURL      string
 	ArtifactsURL   string
+	// ObservabilityURL is qits-observability, whose memory report the
+	// memory-limit decisions read (qits-3831).
+	ObservabilityURL string
 
 	// Registries and mirrors.
 	MavenRegistryURL string
@@ -60,6 +65,13 @@ type Config struct {
 	BumpChangelogWait    time.Duration
 	BumpPollInterval     time.Duration
 	BumpQuietHours       string
+
+	// Memory-limit policy (qits-3831). A raise is held when the summed
+	// declared limits would pass MemoryLimitBudgetPercent of
+	// MemoryLimitNodeBytes, or one limit would pass MemoryLimitMaxBytes.
+	MemoryLimitNodeBytes     int64
+	MemoryLimitBudgetPercent int
+	MemoryLimitMaxBytes      int64
 
 	// Direct ingress (tls: wildcard).
 	Ingress IngressConfig
@@ -110,6 +122,8 @@ func Load() (Config, error) {
 		SystemURL:      peer("QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "system", ""),
 		ArtifactsURL:   peer("QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL", "registry", ""),
 
+		ObservabilityURL: peer("QITS_MAINTENANCE_TARGETS_OBSERVABILITY_URL", "observability", ""),
+
 		MavenRegistryURL: peer("QITS_MAINTENANCE_REGISTRIES_MAVEN_URL", "registry", "/artifacts/maven/maven"),
 		NPMRegistryURL:   peer("QITS_MAINTENANCE_REGISTRIES_NPM_URL", "registry", "/artifacts/npm/npm"),
 		OCIRegistryURL:   peer("QITS_MAINTENANCE_REGISTRIES_OCI_URL", "registry", "/v2"),
@@ -138,6 +152,14 @@ func Load() (Config, error) {
 		BumpChangelogWait:    envDuration("QITS_MAINTENANCE_BUMP_CHANGELOG_WAIT", time.Hour),
 		BumpPollInterval:     envDuration("QITS_MAINTENANCE_BUMP_POLL_INTERVAL", 15*time.Second),
 		BumpQuietHours:       strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_BUMP_DISPATCH_QUIET_HOURS")),
+
+		// The node default is ubuntu-16gb-fsn1-1's MemTotal as qits-system
+		// reported it on 2026-12-20. It is not read from qits-system live:
+		// qits-system's golden masters record memoryTotalBytes only as null,
+		// which the Go contract kit cannot bind in a pact.
+		MemoryLimitNodeBytes:     envSize("QITS_MAINTENANCE_MEMORY_LIMIT_NODE_MEMORY", 16379617280),
+		MemoryLimitBudgetPercent: envInt("QITS_MAINTENANCE_MEMORY_LIMIT_BUDGET_PERCENT", 60),
+		MemoryLimitMaxBytes:      envSize("QITS_MAINTENANCE_MEMORY_LIMIT_MAX", 2048<<20),
 
 		Ingress: IngressConfig{
 			TLS:  envBool("QITS_INGRESS_TLS_ENABLED", true),
@@ -177,6 +199,18 @@ func envInt(key string, def int) int {
 		return def
 	}
 	return n
+}
+
+func envSize(key string, def int64) int64 {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	b, err := memlimit.ParseSize(v)
+	if err != nil {
+		return def
+	}
+	return b
 }
 
 func envDuration(key string, def time.Duration) time.Duration {

@@ -158,6 +158,8 @@ func (s *providerStates) handlers() map[string]func() map[string]any {
 		stateNoReleasedArtifacts:                s.noReleasedArtifacts,
 		stateArtifactReleasedInSeveralVersions:  s.anArtifactReleasedInSeveralVersions,
 		stateExternalPackageOurReleasesEmbed:    s.anExternalPackageOurReleasesEmbed,
+		stateMemoryLimitDecisions:               s.memoryLimitDecisions,
+		stateMemoryLimitOfOneRepository:         s.memoryLimitOfOneRepository,
 	}
 }
 

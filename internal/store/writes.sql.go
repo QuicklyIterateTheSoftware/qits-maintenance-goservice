@@ -44,6 +44,15 @@ func (q *Queries) DeleteArtifactGraph(ctx context.Context, artifactID string) er
 	return err
 }
 
+const deleteDeploymentFilesByRepository = `-- name: DeleteDeploymentFilesByRepository :exec
+DELETE FROM mt_deployment_file WHERE repository = $1
+`
+
+func (q *Queries) DeleteDeploymentFilesByRepository(ctx context.Context, repository string) error {
+	_, err := q.db.Exec(ctx, deleteDeploymentFilesByRepository, repository)
+	return err
+}
+
 const deleteGitlinkPinsByRepository = `-- name: DeleteGitlinkPinsByRepository :exec
 DELETE FROM mt_gitlink_pin WHERE repository = $1
 `
@@ -280,6 +289,53 @@ func (q *Queries) InsertArtifactEdge(ctx context.Context, arg InsertArtifactEdge
 		arg.ArtifactID,
 		arg.ParentComponentID,
 		arg.ChildComponentID,
+	)
+	return err
+}
+
+const insertDeploymentFile = `-- name: InsertDeploymentFile :exec
+INSERT INTO mt_deployment_file (
+    id, repository, path, application, memory, head_sha, floor,
+    memory_limit_enabled, memory_limit_reason, problem, scanned_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (repository, path) DO UPDATE SET
+    application = EXCLUDED.application,
+    memory = EXCLUDED.memory,
+    head_sha = EXCLUDED.head_sha,
+    floor = EXCLUDED.floor,
+    memory_limit_enabled = EXCLUDED.memory_limit_enabled,
+    memory_limit_reason = EXCLUDED.memory_limit_reason,
+    problem = EXCLUDED.problem,
+    scanned_at = EXCLUDED.scanned_at
+`
+
+type InsertDeploymentFileParams struct {
+	ID                 string
+	Repository         string
+	Path               string
+	Application        string
+	Memory             *string
+	HeadSha            *string
+	Floor              *string
+	MemoryLimitEnabled bool
+	MemoryLimitReason  *string
+	Problem            *string
+	ScannedAt          time.Time
+}
+
+func (q *Queries) InsertDeploymentFile(ctx context.Context, arg InsertDeploymentFileParams) error {
+	_, err := q.db.Exec(ctx, insertDeploymentFile,
+		arg.ID,
+		arg.Repository,
+		arg.Path,
+		arg.Application,
+		arg.Memory,
+		arg.HeadSha,
+		arg.Floor,
+		arg.MemoryLimitEnabled,
+		arg.MemoryLimitReason,
+		arg.Problem,
+		arg.ScannedAt,
 	)
 	return err
 }

@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
@@ -741,4 +742,108 @@ func (c *Client) askRelease(ctx context.Context, repoID, branch, priority string
 	}
 	_ = json.Unmarshal(answer, &doc)
 	return bump.RequestOutcome{Outcome: "REQUESTED", RequestID: doc.Request.ID, Placement: doc.Placement.Outcome}
+}
+
+// --- memlimit.ReportReader ---------------------------------------------------
+
+// MemoryReport reads GET /observability/api/memory?days=<days> from
+// qits-observability (qits-3831): per service its memory over the window, per
+// version and per day. A field the provider answers null (no working set yet,
+// no limit, a first sighting before the column) is nil.
+func (c *Client) MemoryReport(ctx context.Context, days int) (memlimit.Report, error) {
+	if c.Cfg.ObservabilityURL == "" {
+		return memlimit.Report{}, errors.New("qits-observability URL is not configured")
+	}
+	u := fmt.Sprintf("%s/observability/api/memory?days=%d", c.Cfg.ObservabilityURL, days)
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return memlimit.Report{}, fmt.Errorf("qits-observability unreachable: %w", err)
+	}
+	if status < 200 || status >= 300 {
+		return memlimit.Report{}, fmt.Errorf("qits-observability memory report answered %d", status)
+	}
+	type totals struct {
+		PeakBytes           *int64 `json:"peakBytes"`
+		WorkingSetPeakBytes *int64 `json:"workingSetPeakBytes"`
+		LimitBytes          *int64 `json:"limitBytes"`
+		OOMKills            int64  `json:"oomKills"`
+		LimitHits           int64  `json:"limitHits"`
+	}
+	var doc struct {
+		Days     int    `json:"days"`
+		From     string `json:"from"`
+		Until    string `json:"until"`
+		Services []struct {
+			Service string `json:"service"`
+			totals
+			Versions []struct {
+				Version string `json:"version"`
+				totals
+				FirstDay    string  `json:"firstDay"`
+				LastDay     string  `json:"lastDay"`
+				FirstSeenAt *string `json:"firstSeenAt"`
+			} `json:"versions"`
+			Daily []struct {
+				Day string `json:"day"`
+				totals
+			} `json:"daily"`
+		} `json:"services"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return memlimit.Report{}, fmt.Errorf("qits-observability memory report did not parse: %w", err)
+	}
+	if doc.Services == nil {
+		return memlimit.Report{}, errors.New("qits-observability memory report carries no 'services' array")
+	}
+	day := func(s string) (time.Time, error) { return time.Parse("2006-01-02", strings.TrimSpace(s)) }
+	out := memlimit.Report{Days: doc.Days}
+	if out.From, err = day(doc.From); err != nil {
+		return memlimit.Report{}, fmt.Errorf("qits-observability memory report 'from': %w", err)
+	}
+	if out.Until, err = day(doc.Until); err != nil {
+		return memlimit.Report{}, fmt.Errorf("qits-observability memory report 'until': %w", err)
+	}
+	for _, s := range doc.Services {
+		h := memlimit.History{
+			Service:             strings.TrimSpace(s.Service),
+			PeakBytes:           s.PeakBytes,
+			WorkingSetPeakBytes: s.WorkingSetPeakBytes,
+			LimitBytes:          s.LimitBytes,
+			OOMKills:            s.OOMKills,
+			LimitHits:           s.LimitHits,
+		}
+		for _, v := range s.Versions {
+			first, err := day(v.FirstDay)
+			if err != nil {
+				return memlimit.Report{}, fmt.Errorf("%s %s firstDay: %w", h.Service, v.Version, err)
+			}
+			last, err := day(v.LastDay)
+			if err != nil {
+				return memlimit.Report{}, fmt.Errorf("%s %s lastDay: %w", h.Service, v.Version, err)
+			}
+			mv := memlimit.Version{
+				Version: v.Version, FirstDay: first, LastDay: last,
+				PeakBytes: v.PeakBytes, WorkingSetPeakBytes: v.WorkingSetPeakBytes, LimitBytes: v.LimitBytes,
+				OOMKills: v.OOMKills, LimitHits: v.LimitHits,
+			}
+			if v.FirstSeenAt != nil {
+				if at, err := time.Parse(time.RFC3339, *v.FirstSeenAt); err == nil {
+					mv.FirstSeenAt = &at
+				}
+			}
+			h.Versions = append(h.Versions, mv)
+		}
+		for _, d := range s.Daily {
+			t, err := day(d.Day)
+			if err != nil {
+				return memlimit.Report{}, fmt.Errorf("%s day: %w", h.Service, err)
+			}
+			h.Days = append(h.Days, memlimit.Day{
+				Day: t, PeakBytes: d.PeakBytes, WorkingSetPeakBytes: d.WorkingSetPeakBytes, LimitBytes: d.LimitBytes,
+				OOMKills: d.OOMKills, LimitHits: d.LimitHits,
+			})
+		}
+		out.Services = append(out.Services, h)
+	}
+	return out, nil
 }

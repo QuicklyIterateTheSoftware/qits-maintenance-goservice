@@ -303,6 +303,7 @@ func retire(ctx context.Context, d Deps, names []string, status string) {
 		_ = d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: name, Status: status})
 		_ = d.Q.DeletePinsByRepository(ctx, name)
 		_ = d.Q.DeleteGroupsByRepository(ctx, name)
+		_ = d.Q.DeleteDeploymentFilesByRepository(ctx, name)
 	}
 	_ = d.Graph.RefreshEdges(ctx)
 	_, _ = d.Q.BumpAdoptionGeneration(ctx)

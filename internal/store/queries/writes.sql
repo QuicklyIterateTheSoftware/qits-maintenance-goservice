@@ -325,3 +325,21 @@ FROM mt_bump
 WHERE trigger = 'SCHEDULED'
 GROUP BY repository;
 
+
+-- name: DeleteDeploymentFilesByRepository :exec
+DELETE FROM mt_deployment_file WHERE repository = $1;
+
+-- name: InsertDeploymentFile :exec
+INSERT INTO mt_deployment_file (
+    id, repository, path, application, memory, head_sha, floor,
+    memory_limit_enabled, memory_limit_reason, problem, scanned_at
+) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+ON CONFLICT (repository, path) DO UPDATE SET
+    application = EXCLUDED.application,
+    memory = EXCLUDED.memory,
+    head_sha = EXCLUDED.head_sha,
+    floor = EXCLUDED.floor,
+    memory_limit_enabled = EXCLUDED.memory_limit_enabled,
+    memory_limit_reason = EXCLUDED.memory_limit_reason,
+    problem = EXCLUDED.problem,
+    scanned_at = EXCLUDED.scanned_at;

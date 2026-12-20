@@ -552,6 +552,186 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EntryDto"
+    MemoryLimitBudgetDto:
+      type: object
+      description: "The bounds on a raise: the summed declared limits may not pass\
+        \ budgetBytes (percent of nodeBytes), nor one limit maxLimitBytes"
+      properties:
+        nodeBytes:
+          type: integer
+          format: int64
+        percent:
+          type: integer
+          format: int32
+        budgetBytes:
+          type: integer
+          format: int64
+        maxLimitBytes:
+          type: integer
+          format: int64
+        declaredBytes:
+          type: integer
+          format: int64
+        afterRaisesBytes:
+          type: integer
+          format: int64
+    MemoryLimitDecisionDto:
+      type: object
+      description: "What the memory-limit rule decides for one application: the\
+        \ declared limit, the step its working set asks for, and why"
+      properties:
+        repository:
+          type: string
+        file:
+          type: string
+        application:
+          type: string
+        current:
+          type:
+          - string
+          - "null"
+        currentBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        proposed:
+          type:
+          - string
+          - "null"
+        proposedBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        step:
+          type:
+          - string
+          - "null"
+        reason:
+          type: string
+          enum:
+          - RAISE_OOM
+          - RAISE_SQUEEZED
+          - RAISE_PEAK
+          - RAISE_FLOOR
+          - LOWER
+          - KEEP
+          - HELD_GATE
+          - HELD_BUDGET
+          - NO_LIMIT
+          - NO_HISTORY
+          - DISABLED
+        heldBecause:
+          type:
+          - string
+          - "null"
+        explanation:
+          type: string
+        peakBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        workingSetPeakBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        effectivePeakBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        headroomBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        oomKills:
+          type: integer
+          format: int64
+        limitHits:
+          type: integer
+          format: int64
+        squeezedDays:
+          type: integer
+          format: int32
+        window:
+          $ref: "#/components/schemas/MemoryLimitWindowDto"
+        version:
+          type:
+          - string
+          - "null"
+        versionFirstSeenAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        firstSeenEstimated:
+          type: boolean
+        gateOpensAt:
+          type:
+          - string
+          - "null"
+          format: date-time
+        floor:
+          type:
+          - string
+          - "null"
+        problem:
+          type:
+          - string
+          - "null"
+    MemoryLimitUnclaimedDto:
+      type: object
+      description: A service qits-observability measures that no deployment file
+        declares
+      properties:
+        service:
+          type: string
+        limitBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        peakBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        workingSetPeakBytes:
+          type:
+          - integer
+          - "null"
+          format: int64
+        lastDay:
+          type: string
+    MemoryLimitWindowDto:
+      type: object
+      properties:
+        from:
+          type: string
+        until:
+          type: string
+    MemoryLimitsDto:
+      type: object
+      properties:
+        evaluatedAt:
+          type: string
+          format: date-time
+        window:
+          $ref: "#/components/schemas/MemoryLimitWindowDto"
+        budget:
+          $ref: "#/components/schemas/MemoryLimitBudgetDto"
+        decisions:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryLimitDecisionDto"
+        unclaimed:
+          type: array
+          items:
+            $ref: "#/components/schemas/MemoryLimitUnclaimedDto"
     PackageDto:
       type: object
       properties:
@@ -1339,6 +1519,40 @@ paths:
         - qits:system
         - qits:agent
         - qits:ci-run
+  /maintenance/api/memory-limits:
+    get:
+      summary: "The memory limit the rule would set for each deployed application,\
+        \ and why (a dry run: nothing is proposed)"
+      operationId: getMemoryLimits
+      parameters:
+      - name: repository
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: "Each application's decision, the budget, and services no deployment\
+            \ file declares"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemoryLimitsDto"
+        "503":
+          description: The memory report could not be read from qits-observability
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+      tags:
+      - Memory Limit Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+        - qits:system
+        - qits:agent
   /maintenance/api/pins:
     get:
       summary: Every internal artifact version the platform's manifests still pin

@@ -1037,6 +1037,31 @@
       ]
     },
     {
+      "name": "memory-limit decisions for three deployed applications",
+      "slug": "memory-limit-decisions-for-three-deployed-applications",
+      "params": {},
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getMemoryLimits",
+          "method": "GET",
+          "path": "/maintenance/api/memory-limits",
+          "status": 200,
+          "file": "memory-limit-decisions-for-three-deployed-applications/getMemoryLimits.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.evaluatedAt",
+              "$.decisions[*].versionFirstSeenAt",
+              "$.decisions[*].gateOpensAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "no dependencies",
       "slug": "no-dependencies",
       "params": {},
@@ -1532,6 +1557,36 @@
               "$.repositories[*].catalogId"
             ],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the memory-limit decision of one repository",
+      "slug": "the-memory-limit-decision-of-one-repository",
+      "params": {
+        "repository": "contract-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getMemoryLimits",
+          "method": "GET",
+          "path": "/maintenance/api/memory-limits",
+          "query": {
+            "repository": "{repository}"
+          },
+          "status": 200,
+          "file": "the-memory-limit-decision-of-one-repository/getMemoryLimits.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.evaluatedAt",
+              "$.decisions[*].versionFirstSeenAt",
+              "$.decisions[*].gateOpensAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }

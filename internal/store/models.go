@@ -123,6 +123,20 @@ type MtDependencyEdge struct {
 	Source               string
 }
 
+type MtDeploymentFile struct {
+	ID                 string
+	Repository         string
+	Path               string
+	Application        string
+	Memory             *string
+	HeadSha            *string
+	Floor              *string
+	MemoryLimitEnabled bool
+	MemoryLimitReason  *string
+	Problem            *string
+	ScannedAt          time.Time
+}
+
 type MtFinalizedRelease struct {
 	ID          string
 	Repository  string

@@ -1,0 +1,116 @@
+{
+  "budget": {
+    "afterRaisesBytes": 939524096,
+    "budgetBytes": 10307921510,
+    "declaredBytes": 805306368,
+    "maxLimitBytes": 2147483648,
+    "nodeBytes": 17179869184,
+    "percent": 60
+  },
+  "decisions": [
+    {
+      "application": "contract-database-private",
+      "current": "512m",
+      "currentBytes": 536870912,
+      "effectivePeakBytes": 104857600,
+      "explanation": "the 10-day peak 100.0 MiB +10% asks for 128m; the floor 512m holds the limit",
+      "file": ".config/qits/deployments.private.yml",
+      "firstSeenEstimated": true,
+      "floor": "512m",
+      "gateOpensAt": "2026-01-01T00:00:00Z",
+      "headroomBytes": 432013312,
+      "heldBecause": null,
+      "limitHits": 0,
+      "oomKills": 0,
+      "peakBytes": 629145600,
+      "problem": null,
+      "proposed": null,
+      "proposedBytes": null,
+      "reason": "KEEP",
+      "repository": "contract-database-oci",
+      "squeezedDays": 0,
+      "step": "512m",
+      "version": "2025.1201.1",
+      "versionFirstSeenAt": "2026-01-01T00:00:00Z",
+      "window": {
+        "from": "2025-12-23",
+        "until": "2026-01-01"
+      },
+      "workingSetPeakBytes": 104857600
+    },
+    {
+      "application": "contract-database",
+      "current": null,
+      "currentBytes": null,
+      "effectivePeakBytes": null,
+      "explanation": "no memory limit is declared; a missing limit is reported, never proposed",
+      "file": ".config/qits/deployments.yml",
+      "firstSeenEstimated": false,
+      "floor": null,
+      "gateOpensAt": null,
+      "headroomBytes": null,
+      "heldBecause": null,
+      "limitHits": 0,
+      "oomKills": 0,
+      "peakBytes": null,
+      "problem": null,
+      "proposed": null,
+      "proposedBytes": null,
+      "reason": "NO_LIMIT",
+      "repository": "contract-database-oci",
+      "squeezedDays": 0,
+      "step": null,
+      "version": null,
+      "versionFirstSeenAt": null,
+      "window": {
+        "from": "2025-12-23",
+        "until": "2026-01-01"
+      },
+      "workingSetPeakBytes": null
+    },
+    {
+      "application": "contract-service",
+      "current": "256m",
+      "currentBytes": 268435456,
+      "effectivePeakBytes": 268435456,
+      "explanation": "OOM-killed at 256m within 2025-12-23..2026-01-01: a peak at the limit +10% asks for 384m",
+      "file": ".config/qits/deployments.yml",
+      "firstSeenEstimated": false,
+      "floor": null,
+      "gateOpensAt": "2026-01-01T00:00:00Z",
+      "headroomBytes": 16777216,
+      "heldBecause": null,
+      "limitHits": 7,
+      "oomKills": 1,
+      "peakBytes": 268435456,
+      "problem": null,
+      "proposed": "384m",
+      "proposedBytes": 402653184,
+      "reason": "RAISE_OOM",
+      "repository": "contract-service",
+      "squeezedDays": 1,
+      "step": "384m",
+      "version": "2026.1231.120000",
+      "versionFirstSeenAt": "2026-01-01T00:00:00Z",
+      "window": {
+        "from": "2025-12-23",
+        "until": "2026-01-01"
+      },
+      "workingSetPeakBytes": 251658240
+    }
+  ],
+  "evaluatedAt": "2026-01-01T00:00:00Z",
+  "unclaimed": [
+    {
+      "lastDay": "2025-12-29",
+      "limitBytes": 402653184,
+      "peakBytes": 314572800,
+      "service": "contract-retired",
+      "workingSetPeakBytes": null
+    }
+  ],
+  "window": {
+    "from": "2025-12-23",
+    "until": "2026-01-01"
+  }
+}

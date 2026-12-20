@@ -205,3 +205,11 @@ SET status = 'ABSENT', message = sqlc.narg(message)::text
 WHERE NOT (name = ANY(sqlc.arg(listed)::text[]))
   AND UPPER(status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 RETURNING name;
+
+-- name: ListDeploymentFiles :many
+-- The deployment files of every repository the scan holds as OK, for the
+-- memory-limit decisions (qits-3831).
+SELECT f.* FROM mt_deployment_file f
+JOIN mt_repository r ON r.name = f.repository
+WHERE r.status = 'OK'
+ORDER BY f.repository ASC, f.path ASC;

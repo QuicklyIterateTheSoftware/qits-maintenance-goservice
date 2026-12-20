@@ -31,6 +31,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/ingress"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
@@ -278,8 +279,15 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		SbomCheck:     sbomCheckSvc,
 		Scan:          scanSvc,
 		Bumps:         bumpDispatcher,
-		Probes:        &probes,
-		Log:           log,
+		MemoryLimits: memlimit.Service{
+			Files:         queries,
+			Reports:       peerClient,
+			NodeBytes:     cfg.MemoryLimitNodeBytes,
+			BudgetPercent: cfg.MemoryLimitBudgetPercent,
+			MaxLimit:      cfg.MemoryLimitMaxBytes,
+		},
+		Probes: &probes,
+		Log:    log,
 	})
 	handler := ingress.Wrap(appHandler, ingressOptions(cfg, certificate, validator, tokens, log))
 

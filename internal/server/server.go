@@ -21,6 +21,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
@@ -72,6 +73,7 @@ type Deps struct {
 	SbomCheck     *sbomcheck.Service
 	Scan          scan.Service
 	Bumps         *bump.Dispatcher
+	MemoryLimits  memlimit.Service
 	Probes        *health.Registry
 	Log           *slog.Logger
 }
@@ -469,6 +471,21 @@ func Register(mux Mux, d Deps) {
 			return
 		}
 		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
+	}))
+
+	// The memory-limit decisions (qits-3831): a dry run, read-only.
+	mux.Handle("GET /maintenance/api/memory-limits", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
+		if d.MemoryLimits.Files == nil || d.MemoryLimits.Reports == nil {
+			writeError(w, http.StatusServiceUnavailable, "memory-limit decisions are not configured")
+			return
+		}
+		resp, err := d.MemoryLimits.Decisions(r.Context(), r.URL.Query().Get("repository"))
+		if err != nil {
+			logError(d.Log, "memory-limit decisions failed", err)
+			writeError(w, http.StatusServiceUnavailable, "memory-limit decisions could not be made: "+err.Error())
+			return
+		}
+		writeJSON(w, http.StatusOK, resp)
 	}))
 
 	mux.Handle("GET /maintenance/api/bumps/standing", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {

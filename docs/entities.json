@@ -317,6 +317,25 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtDeploymentFile",
+      "table": "mt_deployment_file",
+      "marking": "domain",
+      "reason": null,
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": [
+        {
+          "operationId": "getMemoryLimits",
+          "method": "GET",
+          "path": "/maintenance/api/memory-limits",
+          "dto": "MemoryLimitsDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
+    },
+    {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtFinalizedRelease",
       "table": "mt_finalized_release",
       "marking": "projection",

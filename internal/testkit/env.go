@@ -26,6 +26,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
@@ -212,6 +213,10 @@ func (w *WorkQueue) AwaitIdle() {
 	w.wg.Wait()
 }
 
+// MemoryLimitNow is the clock of the memory-limit decisions in tests: noon on
+// the last day of the memory report the fake qits-observability answers.
+var MemoryLimitNow = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
 // Env is a fully wired qits-maintenance-goservice instance for contract & integration tests.
 type Env struct {
 	Pool          *db.Pool
@@ -228,6 +233,7 @@ type Env struct {
 	SbomCheck     *sbomcheck.Service
 	Scan          scan.Service
 	Bumps         *bump.Dispatcher
+	MemoryLimits  memlimit.Service
 	Server        *httptest.Server
 	URL           string
 }
@@ -254,6 +260,7 @@ func Start(t *testing.T) *Env {
 		DeploymentsURL:        fp.URL,
 		SystemURL:             fp.URL,
 		ArtifactsURL:          fp.URL,
+		ObservabilityURL:      fp.URL,
 		MavenRegistryURL:      fp.URL,
 		NPMRegistryURL:        fp.URL,
 		OCIRegistryURL:        fp.URL,
@@ -277,6 +284,10 @@ func Start(t *testing.T) *Env {
 		BumpRetryBackoff:      30 * time.Second,
 		BumpChangelogWait:     time.Hour,
 		BumpPollInterval:      15 * time.Second,
+
+		MemoryLimitNodeBytes:     16 << 30,
+		MemoryLimitBudgetPercent: 60,
+		MemoryLimitMaxBytes:      2048 << 20,
 	}
 
 	peerClient := &peers.Client{HTTP: &http.Client{Timeout: 10 * time.Second}, Cfg: cfg}
@@ -344,6 +355,15 @@ func Start(t *testing.T) *Env {
 		Log:      log,
 	}
 
+	memoryLimits := memlimit.Service{
+		Files:         queries,
+		Reports:       peerClient,
+		NodeBytes:     cfg.MemoryLimitNodeBytes,
+		BudgetPercent: cfg.MemoryLimitBudgetPercent,
+		MaxLimit:      cfg.MemoryLimitMaxBytes,
+		Clock:         func() time.Time { return MemoryLimitNow },
+	}
+
 	h := server.New(server.Deps{
 		Auth:          idp.Validator(),
 		Graph:         graphSvc,
@@ -355,6 +375,7 @@ func Start(t *testing.T) *Env {
 		SbomCheck:     sbomCheckSvc,
 		Scan:          scanSvc,
 		Bumps:         bumpDispatcher,
+		MemoryLimits:  memoryLimits,
 		Probes:        &health.Registry{},
 		Log:           log,
 	})
@@ -379,6 +400,7 @@ func Start(t *testing.T) *Env {
 		SbomCheck:     sbomCheckSvc,
 		Scan:          scanSvc,
 		Bumps:         bumpDispatcher,
+		MemoryLimits:  memoryLimits,
 		Server:        srv,
 		URL:           srv.URL,
 	}
@@ -402,6 +424,7 @@ func (e *Env) Reset(t testing.TB) {
 			mt_bump,
 			mt_branch,
 			mt_dependency_edge,
+			mt_deployment_file,
 			mt_finalized_release,
 			mt_gitlink_pin,
 			mt_gitlink_tree,

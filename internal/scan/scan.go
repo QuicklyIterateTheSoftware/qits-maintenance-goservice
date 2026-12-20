@@ -15,6 +15,7 @@ import (
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
@@ -227,6 +228,7 @@ func (s Service) markUnlistedAbsent(ctx context.Context, entries []CatalogEntry)
 	for _, name := range gone {
 		_ = s.Q.DeletePinsByRepository(ctx, name)
 		_ = s.Q.DeleteGroupsByRepository(ctx, name)
+		_ = s.Q.DeleteDeploymentFilesByRepository(ctx, name)
 		if s.Log != nil {
 			s.Log.Info("repository marked absent: the catalog no longer lists it", "repository", name)
 		}
@@ -260,6 +262,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		})
 		_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
 		_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
+		_ = s.Q.DeleteDeploymentFilesByRepository(ctx, entry.Name)
 		return
 	}
 	if !entry.Declared {
@@ -275,6 +278,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		})
 		_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
 		_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
+		_ = s.Q.DeleteDeploymentFilesByRepository(ctx, entry.Name)
 		return
 	}
 
@@ -479,7 +483,73 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		})
 	}
 
+	s.recordDeploymentFiles(ctx, entry, headSha, tree, maintCfg.MemoryLimit)
+
 	s.markReleasesOnMain(ctx, entry, headSha)
+}
+
+// recordDeploymentFiles replaces the repository's mt_deployment_file rows with
+// its deployment files at headSha (qits-3831): the application each deploys,
+// its declared memory limit, and the floor and opt-out maintenance.yml sets
+// for it. A file that cannot be read keeps a row naming the problem.
+func (s Service) recordDeploymentFiles(ctx context.Context, entry CatalogEntry, headSha string, tree []TreeEntry, cfg manifest.MemoryLimitConfig) {
+	_ = s.Q.DeleteDeploymentFilesByRepository(ctx, entry.Name)
+	now := s.now()
+	enabled := cfg.Enabled == nil || *cfg.Enabled
+	for _, te := range tree {
+		if te.Type != "blob" {
+			continue
+		}
+		if _, ok := memlimit.IsDeploymentFile(te.Path); !ok {
+			continue
+		}
+		content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path)
+		var f memlimit.DeploymentFile
+		switch {
+		case err != nil:
+			f = memlimit.ParseDeploymentFile(entry.Name, te.Path, "")
+			f.Problem = te.Path + " could not be read: " + err.Error()
+		case !ok:
+			continue
+		default:
+			f = memlimit.ParseDeploymentFile(entry.Name, te.Path, content)
+		}
+		problems := []string{}
+		if f.Problem != "" {
+			problems = append(problems, f.Problem)
+		}
+		if cfg.Problem != "" {
+			problems = append(problems, cfg.Problem)
+		}
+		floor := cfg.FloorFor(f.Application)
+		if floor != "" {
+			if _, err := memlimit.ParseSize(floor); err != nil {
+				problems = append(problems, "the memory-limit floor in .config/qits/maintenance.yml is skipped: "+err.Error())
+				if s.Log != nil {
+					s.Log.Warn("memory-limit floor skipped", "repository", entry.Name, "application", f.Application, "floor", floor, "error", err)
+				}
+				floor = ""
+			}
+		}
+		var problem *string
+		if len(problems) > 0 {
+			p := strings.Join(problems, "; ")
+			problem = &p
+		}
+		_ = s.Q.InsertDeploymentFile(ctx, store.InsertDeploymentFileParams{
+			ID:                 uuid.NewString(),
+			Repository:         entry.Name,
+			Path:               te.Path,
+			Application:        f.Application,
+			Memory:             optStr(f.Memory),
+			HeadSha:            optStr(headSha),
+			Floor:              optStr(floor),
+			MemoryLimitEnabled: enabled,
+			MemoryLimitReason:  optStr(cfg.Reason),
+			Problem:            problem,
+			ScannedAt:          now,
+		})
+	}
 }
 
 // markReleasesOnMain flips mt_release.on_main to TRUE for any release whose
