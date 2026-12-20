@@ -239,6 +239,37 @@ func (c *Client) ListTree(ctx context.Context, project, repo, ref string) ([]sca
 	return out, nil
 }
 
+// Contains asks GET /githost/api/repositories/{repoId}/contains?commit=&in=
+// whether commit is an ancestor of (or equal to) in. A non-2xx answer (including
+// 404 for no-such-repository/no-such-commit) is returned as an error, never false.
+func (c *Client) Contains(ctx context.Context, repoID, commit, in string) (bool, error) {
+	if c.Cfg.GithostURL == "" {
+		return false, errors.New("githost URL is not configured")
+	}
+	repoID = strings.TrimSpace(repoID)
+	commit = strings.TrimSpace(commit)
+	in = strings.TrimSpace(in)
+	if repoID == "" || commit == "" || in == "" {
+		return false, errors.New("nothing to ask githost contains about")
+	}
+	u := fmt.Sprintf("%s/githost/api/repositories/%s/contains?commit=%s&in=%s",
+		c.Cfg.GithostURL, url.PathEscape(repoID), url.QueryEscape(commit), url.QueryEscape(in))
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return false, err
+	}
+	if status < 200 || status >= 300 {
+		return false, fmt.Errorf("githost contains answered %d", status)
+	}
+	var doc struct {
+		Contains *bool `json:"contains"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Contains == nil {
+		return false, errors.New("githost contains answer carried no boolean 'contains' field")
+	}
+	return *doc.Contains, nil
+}
+
 // ReadBlobString implements scan.RepoReader.ReadBlob.
 type ScanRepoAdapter struct{ C *Client }
 
@@ -250,6 +281,9 @@ func (a ScanRepoAdapter) ListTree(ctx context.Context, project, repo, ref string
 }
 func (a ScanRepoAdapter) ReadBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error) {
 	return a.C.readGithostBlob(ctx, project, repo, ref, filePath)
+}
+func (a ScanRepoAdapter) Contains(ctx context.Context, repoID, commit, in string) (bool, error) {
+	return a.C.Contains(ctx, repoID, commit, in)
 }
 
 // --- scan.CatalogReader ------------------------------------------------------

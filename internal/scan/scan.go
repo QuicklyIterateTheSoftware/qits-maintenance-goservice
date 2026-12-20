@@ -43,11 +43,12 @@ type TreeEntry struct {
 	Sha  string
 }
 
-// RepoReader reads refs, trees, and blobs from githost.
+// RepoReader reads refs, trees, blobs, and commit containment from githost.
 type RepoReader interface {
 	HeadSha(ctx context.Context, project, repo, branch string) (string, error)
 	ListTree(ctx context.Context, project, repo, ref string) ([]TreeEntry, error)
 	ReadBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error)
+	Contains(ctx context.Context, repoID, commit, in string) (bool, error)
 }
 
 // RegistryLatest resolves the newest version of one coordinate from registries/mirrors.
@@ -476,6 +477,55 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 			Repository:   entry.Name,
 			ProviderName: name,
 		})
+	}
+
+	s.markReleasesOnMain(ctx, entry, headSha)
+}
+
+// markReleasesOnMain flips mt_release.on_main to TRUE for any release whose
+// commit is already at or reachable from main's headSha (matching Java
+// ScanService.java). Must run after mt_main_pin is replaced for headSha so
+// main's pins are already stored before retiring release ledger rows.
+func (s Service) markReleasesOnMain(ctx context.Context, entry CatalogEntry, headSha string) {
+	rels, err := s.Q.ListReleasesByRepository(ctx, entry.Name)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("failed to list releases for on_main check", "repository", entry.Name, "error", err)
+		}
+		return
+	}
+	repoID := strings.TrimSpace(entry.CatalogID)
+	for _, rel := range rels {
+		if rel.OnMain {
+			continue
+		}
+		if pending.SameGitlinkSha(rel.Sha, headSha) {
+			if err := s.Q.MarkReleaseOnMain(ctx, store.MarkReleaseOnMainParams{
+				Repository: entry.Name,
+				Version:    rel.Version,
+			}); err != nil && s.Log != nil {
+				s.Log.Warn("failed to mark release on_main", "repository", entry.Name, "version", rel.Version, "error", err)
+			}
+			continue
+		}
+		if repoID == "" {
+			continue
+		}
+		contained, err := s.GitHost.Contains(ctx, repoID, rel.Sha, headSha)
+		if err != nil {
+			if s.Log != nil {
+				s.Log.Debug("release kept off main: githost contains failed", "repository", entry.Name, "version", rel.Version, "error", err)
+			}
+			continue
+		}
+		if contained {
+			if err := s.Q.MarkReleaseOnMain(ctx, store.MarkReleaseOnMainParams{
+				Repository: entry.Name,
+				Version:    rel.Version,
+			}); err != nil && s.Log != nil {
+				s.Log.Warn("failed to mark release on_main", "repository", entry.Name, "version", rel.Version, "error", err)
+			}
+		}
 	}
 }
 

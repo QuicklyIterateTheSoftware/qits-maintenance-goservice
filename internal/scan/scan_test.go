@@ -5,6 +5,7 @@ import (
 	"errors"
 	"reflect"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/ids"
@@ -38,6 +39,9 @@ func (emptyRepos) ListTree(context.Context, string, string, string) ([]scan.Tree
 func (emptyRepos) ReadBlob(context.Context, string, string, string, string) (string, bool, error) {
 	return "", false, nil
 }
+func (emptyRepos) Contains(context.Context, string, string, string) (bool, error) {
+	return false, nil
+}
 
 // blobRepos answers every repository with one commit and the given files.
 type blobRepos struct{ files map[string]string }
@@ -55,6 +59,9 @@ func (b blobRepos) ListTree(context.Context, string, string, string) ([]scan.Tre
 func (b blobRepos) ReadBlob(_ context.Context, _, _, _, p string) (string, bool, error) {
 	c, ok := b.files[p]
 	return c, ok, nil
+}
+func (blobRepos) Contains(context.Context, string, string, string) (bool, error) {
+	return false, nil
 }
 
 // seeded is a row before the scan: its status and whether it has a pin and a group.
@@ -445,5 +452,109 @@ func TestScanStoresProviderClaims(t *testing.T) {
 	got = scanWith(map[string]string{})
 	if want := []string{"qits-x-goservice"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("claims without release.yml = %v, want %v", got, want)
+	}
+}
+
+type containsRepos struct {
+	headSha string
+	answers map[string]struct {
+		ok  bool
+		err error
+	}
+	calls []string
+}
+
+func (c *containsRepos) HeadSha(context.Context, string, string, string) (string, error) {
+	return c.headSha, nil
+}
+func (c *containsRepos) ListTree(context.Context, string, string, string) ([]scan.TreeEntry, error) {
+	return nil, nil
+}
+func (c *containsRepos) ReadBlob(context.Context, string, string, string, string) (string, bool, error) {
+	return "", false, nil
+}
+func (c *containsRepos) Contains(_ context.Context, repoID, commit, in string) (bool, error) {
+	key := repoID + ":" + commit + ":" + in
+	c.calls = append(c.calls, key)
+	ans, ok := c.answers[key]
+	if !ok {
+		return false, errors.New("unexpected contains call: " + key)
+	}
+	return ans.ok, ans.err
+}
+
+func TestScanMarksReleasesOnMain(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	q := store.New(pool)
+
+	const (
+		repo      = "qits-x-goservice"
+		catalogID = "cat-x"
+		headSha   = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+		ancestor  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+		sideSha   = "cccccccccccccccccccccccccccccccccccccccc"
+		errSha    = "dddddddddddddddddddddddddddddddddddddddd"
+		doneSha   = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	)
+
+	nowTime := time.Now().UTC()
+	for _, r := range []struct {
+		ver, sha string
+		onMain   bool
+	}{
+		{"2026.1220.1", "  " + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" + " ", false}, // matches headSha via SameGitlinkSha
+		{"2026.1220.2", ancestor, false},                                              // contained in headSha
+		{"2026.1220.3", sideSha, false},                                               // not contained
+		{"2026.1220.4", errSha, false},                                                // githost error -> fail closed
+		{"2026.1220.5", doneSha, true},                                                // already on_main -> skipped
+	} {
+		if _, err := q.UpsertRelease(ctx, store.UpsertReleaseParams{
+			ID: ids.New().String(), Repository: repo, Version: r.ver, Sha: r.sha, OccurredAt: nowTime, OnMain: r.onMain,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	gh := &containsRepos{
+		headSha: headSha,
+		answers: map[string]struct {
+			ok  bool
+			err error
+		}{
+			catalogID + ":" + ancestor + ":" + headSha: {ok: true},
+			catalogID + ":" + sideSha + ":" + headSha:  {ok: false},
+			catalogID + ":" + errSha + ":" + headSha:   {err: errors.New("githost contains answered 404")},
+		},
+	}
+	entry := scan.CatalogEntry{
+		Name: repo, Project: "qits", CatalogID: catalogID, Archetype: "SERVICE", MainBranch: "main", Declared: true,
+	}
+	syncSubmit := func(_ string, fn func(context.Context)) { fn(ctx) }
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: []scan.CatalogEntry{entry}}, GitHost: gh, Submit: syncSubmit}
+	if _, err := svc.Request(ctx, "INTERNAL", repo, "MANUAL"); err != nil {
+		t.Fatal(err)
+	}
+
+	rels, err := q.ListReleasesByRepository(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make(map[string]bool, len(rels))
+	for _, r := range rels {
+		got[r.Version] = r.OnMain
+	}
+	want := map[string]bool{
+		"2026.1220.1": true,
+		"2026.1220.2": true,
+		"2026.1220.3": false,
+		"2026.1220.4": false,
+		"2026.1220.5": true,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("on_main after scan = %v, want %v", got, want)
+	}
+	if len(gh.calls) != 3 {
+		t.Errorf("expected 3 Contains calls (skipping headSha match and already on_main), got %d: %v", len(gh.calls), gh.calls)
 	}
 }
