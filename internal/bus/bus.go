@@ -31,6 +31,9 @@ const (
 	ConsumerReleaseReleased     = "maintenance-release-released"
 	ConsumerRepositoryLifecycle = "maintenance-repository-lifecycle"
 	ConsumerCertificates        = "maintenance-certificates"
+	// ConsumerMemoryLimit hears every deploy, so the memory-limit check
+	// runs after it (qits-3831).
+	ConsumerMemoryLimit = "maintenance-memory-limit"
 )
 
 // Deps are the services the eventstream listeners write through.
@@ -41,7 +44,10 @@ type Deps struct {
 	Scan           scan.Service
 	Certificate    *tlscert.Holder
 	GoModulePrefix string
-	Log            *slog.Logger
+	// OnDeploy hands a DeploymentActive to the memory-limit trigger
+	// (qits-3831). It must not block: the check calls other services.
+	OnDeploy func(application string, finishedAt time.Time)
+	Log      *slog.Logger
 }
 
 // Listeners returns all durable eventstream listeners for qits-maintenance-goservice.
@@ -83,6 +89,14 @@ func Listeners(d Deps) []eventstream.Listener {
 				return handleRepositoryLifecycle(ctx, d, f)
 			},
 		},
+		{
+			ConsumerID: ConsumerMemoryLimit,
+			Names:      []string{"DeploymentActive"},
+			Handle: func(_ context.Context, _ pgx.Tx, f eventstream.Frame) error {
+				handleDeploymentActive(d, f)
+				return nil
+			},
+		},
 	}
 	if d.Certificate != nil {
 		list = append(list, eventstream.Listener{
@@ -94,6 +108,34 @@ func Listeners(d Deps) []eventstream.Listener {
 		})
 	}
 	return list
+}
+
+// handleDeploymentActive reads qits-deployments' DeploymentActive: the
+// application deployed and, when the payload carries it, when the deploy
+// finished (else when the event occurred).
+func handleDeploymentActive(d Deps, f eventstream.Frame) {
+	if d.OnDeploy == nil {
+		return
+	}
+	var p struct {
+		ApplicationName string `json:"applicationName"`
+		FinishedAt      string `json:"finishedAt"`
+	}
+	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
+		return
+	}
+	app := strings.TrimSpace(p.ApplicationName)
+	if app == "" {
+		return
+	}
+	at := f.OccurredAt
+	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(p.FinishedAt)); err == nil {
+		at = t
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	d.OnDeploy(app, at.UTC())
 }
 
 func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) error {
@@ -304,6 +346,7 @@ func retire(ctx context.Context, d Deps, names []string, status string) {
 		_ = d.Q.DeletePinsByRepository(ctx, name)
 		_ = d.Q.DeleteGroupsByRepository(ctx, name)
 		_ = d.Q.DeleteDeploymentFilesByRepository(ctx, name)
+		_ = d.Q.DeleteMemoryLimitStateByRepository(ctx, name)
 	}
 	_ = d.Graph.RefreshEdges(ctx)
 	_, _ = d.Q.BumpAdoptionGeneration(ctx)

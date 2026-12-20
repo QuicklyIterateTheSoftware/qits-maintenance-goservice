@@ -22,6 +22,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memtrigger"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
@@ -75,6 +76,22 @@ func (c *Client) postJSON(ctx context.Context, rawURL string, payload any) (int,
 		return 0, nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	return resp.StatusCode, body, err
+}
+
+// post sends a POST with no body: a door that reads none (qits-release's
+// automation run).
+func (c *Client) post(ctx context.Context, rawURL string) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, nil)
+	if err != nil {
+		return 0, nil, err
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -710,6 +727,39 @@ func (c *Client) AskBump(ctx context.Context, repoID, branch string, changes []p
 	return c.askRelease(ctx, repoID, branch, "", changes)
 }
 
+// OpenMainOnly asks qits-release for a LOWEST-priority main-only release
+// request with no changes (qits-3831): the request the memory-limit ask then
+// goes on. A repository with an open request answers that one (PRESENT).
+func (c *Client) OpenMainOnly(ctx context.Context, repoID, branch string) bump.RequestOutcome {
+	return c.askRelease(ctx, repoID, branch, "LOWEST", nil)
+}
+
+// AskMemoryLimit asks qits-release for the memory-limit automation on a
+// request (qits-3831): POST …/release-requests/{requestId}/automations/
+// memory-limit/runs, regenerate's door, which qits-release stores as the
+// request's ask so every later fold runs the kind too. 202 is taken; 409
+// says why not (the fold is not decided yet, the kind already runs, or it
+// does not apply).
+func (c *Client) AskMemoryLimit(ctx context.Context, repoID, requestID string) memtrigger.AskAnswer {
+	if c.Cfg.ReleaseURL == "" {
+		return memtrigger.AskAnswer{Message: "qits-release URL is not configured"}
+	}
+	u := fmt.Sprintf("%s/release/api/repositories/%s/release-requests/%s/automations/%s/runs",
+		c.Cfg.ReleaseURL, url.PathEscape(repoID), url.PathEscape(requestID), memtrigger.Kind)
+	status, answer, err := c.post(ctx, u)
+	if err != nil {
+		return memtrigger.AskAnswer{Message: err.Error()}
+	}
+	msg := strings.TrimSpace(string(answer))
+	var problem struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(answer, &problem) == nil && problem.Message != "" {
+		msg = problem.Message
+	}
+	return memtrigger.AskAnswer{Status: status, Message: msg}
+}
+
 // askRelease posts an open with changes to
 // /release/api/repositories/{repoId}/release-requests. qits-release answers
 // {"request": {...}, "placement": {"outcome": ...}}.
@@ -718,7 +768,10 @@ func (c *Client) askRelease(ctx context.Context, repoID, branch, priority string
 		return bump.RequestOutcome{Outcome: "RETRY", Message: "qits-release URL is not configured"}
 	}
 	u := fmt.Sprintf("%s/release/api/repositories/%s/release-requests", c.Cfg.ReleaseURL, url.PathEscape(repoID))
-	body := map[string]any{"branch": branch, "changes": changes}
+	body := map[string]any{"branch": branch}
+	if len(changes) > 0 {
+		body["changes"] = changes
+	}
 	if priority != "" {
 		body["priority"] = priority
 	}

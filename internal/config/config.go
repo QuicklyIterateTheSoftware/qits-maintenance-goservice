@@ -72,6 +72,16 @@ type Config struct {
 	MemoryLimitNodeBytes     int64
 	MemoryLimitBudgetPercent int
 	MemoryLimitMaxBytes      int64
+	// The memory-limit triggers (qits-3831, slice 4). MemoryLimitEnabled is
+	// the kill switch: false and no check asks qits-release for anything
+	// (GET /maintenance/api/memory-limits still answers). A full check runs
+	// every MemoryLimitEvery and after each deploy, a second one
+	// MemoryLimitRecheckAfter a deploy (when the history gate opens); asks
+	// not yet taken and booked checks are retried every MemoryLimitFollowEvery.
+	MemoryLimitEnabled      bool
+	MemoryLimitEvery        time.Duration
+	MemoryLimitRecheckAfter time.Duration
+	MemoryLimitFollowEvery  time.Duration
 
 	// Direct ingress (tls: wildcard).
 	Ingress IngressConfig
@@ -160,6 +170,10 @@ func Load() (Config, error) {
 		MemoryLimitNodeBytes:     envSize("QITS_MAINTENANCE_MEMORY_LIMIT_NODE_MEMORY", 16379617280),
 		MemoryLimitBudgetPercent: envInt("QITS_MAINTENANCE_MEMORY_LIMIT_BUDGET_PERCENT", 60),
 		MemoryLimitMaxBytes:      envSize("QITS_MAINTENANCE_MEMORY_LIMIT_MAX", 2048<<20),
+		MemoryLimitEnabled:       envBool("QITS_MAINTENANCE_MEMORY_LIMIT_ENABLED", true),
+		MemoryLimitEvery:         envDuration("QITS_MAINTENANCE_MEMORY_LIMIT_EVERY", 6*time.Hour),
+		MemoryLimitRecheckAfter:  envDuration("QITS_MAINTENANCE_MEMORY_LIMIT_RECHECK_AFTER", 24*time.Hour),
+		MemoryLimitFollowEvery:   envDuration("QITS_MAINTENANCE_MEMORY_LIMIT_FOLLOW_EVERY", time.Minute),
 
 		Ingress: IngressConfig{
 			TLS:  envBool("QITS_INGRESS_TLS_ENABLED", true),

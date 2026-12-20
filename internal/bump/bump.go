@@ -721,6 +721,44 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 	}
 }
 
+// Room answers whether another automation may open a release request now
+// under the rules the bump dispatch applies to its own (qits-3831): not in
+// the quiet hours, qits-system readable, and a release slot free beyond the
+// per-node reserve kept for normal development and the bump requests already
+// waiting for one. When there is no room it says why.
+func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
+	now := d.now()
+	if CoversQuietHours(d.Cfg.BumpQuietHours, d.Cfg.TimeZone, now) {
+		return false, fmt.Sprintf("this hour is quiet (qits.maintenance.bump.dispatch.quiet-hours=%s)", d.Cfg.BumpQuietHours)
+	}
+	if d.CIRoom == nil {
+		return false, "qits-system is not configured, which counts as busy"
+	}
+	room := d.CIRoom.ReadCIRoom(ctx)
+	if !room.Readable {
+		return false, room.Error + ", which counts as busy"
+	}
+	reserve := d.Cfg.BumpReservePerNode
+	free := 0
+	for _, t := range room.Targets {
+		if t.Connected && !t.Quarantined && t.RequestsAtOnce > 0 {
+			if adj := t.RequestsFree - reserve; adj > 0 {
+				free += adj
+			}
+		}
+	}
+	active, _ := d.Q.ListActiveBumps(ctx)
+	for _, b := range active {
+		if strings.EqualFold(b.Status, "REQUESTED") {
+			free--
+		}
+	}
+	if free <= 0 {
+		return false, fmt.Sprintf("no release room is free: %d per node are kept for normal development, and the bump requests opened take the rest", reserve)
+	}
+	return true, ""
+}
+
 func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps bool) ([]Candidate, []string, map[string]*time.Time, error) {
 	repos, err := d.Q.ListRepositories(ctx)
 	if err != nil {

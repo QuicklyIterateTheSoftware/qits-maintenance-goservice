@@ -3,6 +3,7 @@ package peers
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -55,5 +56,43 @@ func TestRequestMainOnlySendsLowestAndReadsTheNestedRequest(t *testing.T) {
 	}
 	if bodies[0]["priority"] != "LOWEST" {
 		t.Fatalf("body = %v", bodies[0])
+	}
+}
+
+func TestOpenMainOnlySendsLowestAndNoChanges(t *testing.T) {
+	var bodies []map[string]any
+	c := releaseServer(t, &bodies)
+	got := c.OpenMainOnly(context.Background(), "repo-1", "main")
+	if got.Outcome != "REQUESTED" || got.RequestID != "00000000-0000-4000-8000-000000000003" {
+		t.Fatalf("outcome = %+v", got)
+	}
+	if _, has := bodies[0]["changes"]; has || bodies[0]["priority"] != "LOWEST" || bodies[0]["branch"] != "main" {
+		t.Fatalf("body = %v", bodies[0])
+	}
+}
+
+func TestAskMemoryLimitPostsNoBodyToTheKindsRuns(t *testing.T) {
+	var gotPath string
+	var gotBody []byte
+	status, answer := http.StatusAccepted, `{"id":"00000000-0000-4000-8000-000000000012"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.Method + " " + r.URL.Path
+		gotBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(answer))
+	}))
+	t.Cleanup(srv.Close)
+	c := &Client{HTTP: srv.Client(), Cfg: config.Config{ReleaseURL: srv.URL}}
+
+	got := c.AskMemoryLimit(context.Background(), "repo-1", "req-1")
+	if got.Status != http.StatusAccepted || len(gotBody) != 0 ||
+		gotPath != "POST /release/api/repositories/repo-1/release-requests/req-1/automations/memory-limit/runs" {
+		t.Fatalf("answer %+v, request %s %q", got, gotPath, gotBody)
+	}
+
+	status, answer = http.StatusConflict, `{"message":"The automations of csa-rr-1's fold are not decided yet; ask again shortly.","code":"CONFLICT"}`
+	got = c.AskMemoryLimit(context.Background(), "repo-1", "req-1")
+	if got.Status != http.StatusConflict || got.Message != "The automations of csa-rr-1's fold are not decided yet; ask again shortly." {
+		t.Fatalf("answer %+v", got)
 	}
 }

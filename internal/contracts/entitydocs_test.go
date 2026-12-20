@@ -38,6 +38,12 @@ var entityDocs = entitydocs.Options{
 		),
 		"mt_latest_adoption": entitydocs.Domain("listLatestAdoption"),
 		"mt_main_pin":        entitydocs.Domain("listDependencyPins", "listImagePins"),
+		"mt_memory_limit_ask": entitydocs.Technical(
+			"The memory-limit triggers' memo (qits-3831): the one release request per repository that carries its pending memory-limit change and whether qits-release took the ask, so nothing is asked again while it is open.",
+		),
+		"mt_memory_limit_recheck": entitydocs.Technical(
+			"The memory-limit triggers' booked checks (qits-3831): one per repository, the second check 24 h after a deploy, when the new version's history gate opens.",
+		),
 		"mt_pact_edge": entitydocs.Technical(
 			"A scan-derived index of the contracts.pacts keys consumers' release.yml declare, " +
 				"replaced wholesale by each consumer scan and read by PactAdoptions and UserflowTraces.",

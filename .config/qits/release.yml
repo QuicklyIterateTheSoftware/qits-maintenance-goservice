@@ -22,4 +22,5 @@ contracts:
     qits-idp-service: { packages: [maven] }
     qits-observability-goservice: { packages: [maven] }
     qits-projects-goservice: { packages: [maven] }
+    qits-release-service: { packages: [maven] }
     qits-system-goservice: { packages: [maven] }

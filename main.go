@@ -32,6 +32,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/memtrigger"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
@@ -231,6 +232,28 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Log:      log,
 	}
 
+	memoryLimits := memlimit.Service{
+		Files:         queries,
+		Reports:       peerClient,
+		NodeBytes:     cfg.MemoryLimitNodeBytes,
+		BudgetPercent: cfg.MemoryLimitBudgetPercent,
+		MaxLimit:      cfg.MemoryLimitMaxBytes,
+	}
+	// The memory-limit triggers (qits-3831): every MemoryLimitEvery, after
+	// each deploy, and when a deployed version's history gate opens.
+	memTrigger := &memtrigger.Trigger{
+		Q:            queries,
+		Decide:       memoryLimits,
+		Releases:     peerClient,
+		Room:         bumpDispatcher,
+		Enabled:      cfg.MemoryLimitEnabled,
+		RecheckAfter: cfg.MemoryLimitRecheckAfter,
+		Log:          log,
+	}
+	if !cfg.MemoryLimitEnabled {
+		log.Warn("the memory-limit triggers are off (QITS_MAINTENANCE_MEMORY_LIMIT_ENABLED=false): nothing asks for a memory limit")
+	}
+
 	listeners := bus.Listeners(bus.Deps{
 		Q:              queries,
 		Graph:          graphSvc,
@@ -238,7 +261,14 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Scan:           scanSvc,
 		Certificate:    certificate,
 		GoModulePrefix: goPrefix,
-		Log:            log,
+		OnDeploy: func(application string, finishedAt time.Time) {
+			wq.Submit("memory-limit check after a deploy of "+application, func(ctx context.Context) {
+				if err := memTrigger.Deployed(ctx, application, finishedAt); err != nil {
+					log.Warn("the memory-limit check after a deploy failed", "application", application, "error", err)
+				}
+			})
+		},
+		Log: log,
 	})
 	esBus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
@@ -263,6 +293,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 
 	// Background schedules: refresh mt_latest_adoption, sweep pending SBOMs, bump dispatch tick.
 	go runSchedules(ctx, cfg, adoptionSvc, sbomSvc, bumpDispatcher, log)
+	go runMemoryLimitSchedules(ctx, cfg, memTrigger, wq, log)
 
 	var probes health.Registry
 	probes.AddReadiness("database", pool.Ping)
@@ -279,15 +310,9 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		SbomCheck:     sbomCheckSvc,
 		Scan:          scanSvc,
 		Bumps:         bumpDispatcher,
-		MemoryLimits: memlimit.Service{
-			Files:         queries,
-			Reports:       peerClient,
-			NodeBytes:     cfg.MemoryLimitNodeBytes,
-			BudgetPercent: cfg.MemoryLimitBudgetPercent,
-			MaxLimit:      cfg.MemoryLimitMaxBytes,
-		},
-		Probes: &probes,
-		Log:    log,
+		MemoryLimits:  memoryLimits,
+		Probes:        &probes,
+		Log:           log,
 	})
 	handler := ingress.Wrap(appHandler, ingressOptions(cfg, certificate, validator, tokens, log))
 
@@ -355,6 +380,54 @@ func runSchedules(ctx context.Context, cfg config.Config, adopt adoption.Service
 					log.Warn("bump dispatch tick failed", "error", err)
 				}
 			}
+		}
+	}
+}
+
+// runMemoryLimitSchedules runs the full memory-limit check every
+// MemoryLimitEvery (the first one a few minutes after boot, once the boot scan
+// has recorded the deployment files) and the follow-up (booked checks, asks
+// not taken yet) every MemoryLimitFollowEvery. Both go through the work queue,
+// as the check calls other services.
+func runMemoryLimitSchedules(ctx context.Context, cfg config.Config, t *memtrigger.Trigger, wq *workQueue, log *slog.Logger) {
+	if !cfg.MemoryLimitEnabled {
+		return
+	}
+	every := cfg.MemoryLimitEvery
+	if every <= 0 {
+		every = 6 * time.Hour
+	}
+	follow := cfg.MemoryLimitFollowEvery
+	if follow <= 0 {
+		follow = time.Minute
+	}
+	full := func(why string) {
+		wq.Submit("memory-limit check", func(ctx context.Context) {
+			if _, err := t.Check(ctx, "", why); err != nil {
+				log.Warn("the memory-limit check failed", "why", why, "error", err)
+			}
+		})
+	}
+	first := time.NewTimer(5 * time.Minute)
+	fullTicker := time.NewTicker(every)
+	followTicker := time.NewTicker(follow)
+	defer first.Stop()
+	defer fullTicker.Stop()
+	defer followTicker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-first.C:
+			full("the first check after boot")
+		case <-fullTicker.C:
+			full("the schedule")
+		case <-followTicker.C:
+			wq.Submit("memory-limit follow-up", func(ctx context.Context) {
+				if err := t.Follow(ctx); err != nil {
+					log.Warn("the memory-limit follow-up failed", "error", err)
+				}
+			})
 		}
 	}
 }
