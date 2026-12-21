@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -367,5 +368,39 @@ func TestListAllProducers(t *testing.T) {
 	ok(t, err)
 	if len(got) != 2 || got[0].Name != "g:a" || got[0].Repository != "lib" || got[1].Repository != "web" {
 		t.Fatalf("producers = %+v", got)
+	}
+}
+
+// A Docker name is floating only when every pin of it, in any repository, is
+// UNRESOLVED; the repository filter only decides whether it is in scope
+// (qits-4345).
+func TestListFloatingDockerNamesForLatestRefresh(t *testing.T) {
+	ctx, _, q := open(t)
+	for _, p := range []store.InsertPinParams{
+		{ID: uid(), Repository: "r1", ManifestPath: "Dockerfile", Ecosystem: "docker", Name: "debian", Version: "bookworm-slim", Kind: "UNRESOLVED", Location: "FROM:debian"},
+		{ID: uid(), Repository: "r2", ManifestPath: "Dockerfile", Ecosystem: "docker", Name: "debian", Version: "trixie", Kind: "UNRESOLVED", Location: "FROM:debian"},
+		{ID: uid(), Repository: "r1", ManifestPath: "Dockerfile", Ecosystem: "docker", Name: "docker", Version: "cli", Kind: "UNRESOLVED", Location: "FROM:docker"},
+		{ID: uid(), Repository: "r2", ManifestPath: "Dockerfile", Ecosystem: "docker", Name: "docker", Version: "29.8.1-cli", Kind: "EXTERNAL", Location: "FROM:docker"},
+		{ID: uid(), Repository: "r2", ManifestPath: "Dockerfile", Ecosystem: "docker", Name: "alpine", Version: "edge", Kind: "UNRESOLVED", Location: "FROM:alpine"},
+		{ID: uid(), Repository: "r1", ManifestPath: "package.json", Ecosystem: "npm", Name: "left", Version: "latest", Kind: "UNRESOLVED", Location: "l"},
+	} {
+		ok(t, q.InsertPin(ctx, p))
+	}
+	names := func(rows []store.ListFloatingDockerNamesForLatestRefreshRow) []string {
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.Name+"="+strings.Join(r.PinnedVersions, ","))
+		}
+		return out
+	}
+	all, err := q.ListFloatingDockerNamesForLatestRefresh(ctx, "")
+	ok(t, err)
+	if got, want := names(all), []string{"alpine=edge", "debian=bookworm-slim,trixie"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("floating = %v, want %v", got, want)
+	}
+	r1, err := q.ListFloatingDockerNamesForLatestRefresh(ctx, "r1")
+	ok(t, err)
+	if got, want := names(r1), []string{"debian=bookworm-slim,trixie"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("floating in r1 = %v, want %v", got, want)
 	}
 }

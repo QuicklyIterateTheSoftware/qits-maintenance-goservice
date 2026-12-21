@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -348,6 +349,9 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 				Error:     errPtr,
 			})
 		}
+		if err := s.noteFloatingDockerNames(ctx, kinds, onlyRepo); err != nil {
+			return err
+		}
 	}
 
 	// Refresh PostgreSQL-backed graph & derived tables after every scan (qits-4039 AC #5).
@@ -359,6 +363,51 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 	}
 	_, _ = s.Q.BumpAdoptionGeneration(ctx)
 	return nil
+}
+
+// FloatingTagNote is the mt_latest error the latest refresh records for a
+// Docker image every pin of which names a floating tag (debian:bookworm-slim,
+// builder-image:jdk-25): such tags carry no version, so there is nothing to
+// rank and no registry is asked. The row says the image was visited and why it
+// has no latest, where its absence read as "never checked" (qits-4345).
+const FloatingTagNote = "floating tag: the pinned tags carry no version to rank, so no latest is looked up"
+
+// noteFloatingDockerNames writes the FloatingTagNote row for each Docker name
+// in scope whose every pin, in any repository, is UNRESOLVED because its tag is
+// not readable. Its pins stay UNRESOLVED, so the note never makes one pending.
+// A floating pin carries no kind, so the scope is decided by what its name
+// would be classified as: an image of the platform's own under INTERNAL, a
+// third-party one under EXTERNAL, both under ALL. A name with any readable pin
+// is not listed and keeps the ranked lookup (qits-4344).
+func (s Service) noteFloatingDockerNames(ctx context.Context, kinds []string, onlyRepo string) error {
+	rows, err := s.Q.ListFloatingDockerNamesForLatestRefresh(ctx, onlyRepo)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if !slices.Contains(kinds, s.Ownership.Classify(version.EcosystemDocker, r.Name)) || !allFloating(r.PinnedVersions) {
+			continue
+		}
+		note := FloatingTagNote
+		_ = s.Q.UpsertLatest(ctx, store.UpsertLatestParams{
+			ID:        uuid.NewString(),
+			Ecosystem: r.Ecosystem,
+			Name:      r.Name,
+			CheckedAt: s.now(),
+			Error:     &note,
+		})
+	}
+	return nil
+}
+
+// allFloating says that no tag in tags is a readable Docker version.
+func allFloating(tags []string) bool {
+	for _, t := range tags {
+		if version.Readable(version.EcosystemDocker, t) {
+			return false
+		}
+	}
+	return len(tags) > 0
 }
 
 // unfinalized says that latest is an INTERNAL version a release published
