@@ -440,12 +440,12 @@ func (s *Service) Traces(ctx context.Context, consumer, interactionFilter string
 	}
 	only := strings.TrimSpace(interactionFilter)
 	w := &traceWalk{
-		svc:                 s,
-		ctx:                 ctx,
-		deployedByProvider:  make(map[string]DeployedPactsDTO),
-		pactsByConsumer:     make(map[string]consumerEntries),
-		indexByProvider:     make(map[string]gmIndex),
-		unreadableSet:       make(map[string]bool),
+		svc:                s,
+		ctx:                ctx,
+		deployedByProvider: make(map[string]DeployedPactsDTO),
+		pactsByConsumer:    make(map[string]consumerEntries),
+		indexByProvider:    make(map[string]gmIndex),
+		unreadableSet:      make(map[string]bool),
 	}
 	entries, err := w.pactsOf(name)
 	if err != nil {
@@ -1275,7 +1275,13 @@ func parsePactJar(jarBytes []byte, provider string) ([]InteractionDTO, []tracedI
 				}
 			}
 			via := optStr(mapAt(refs, "qits-via")["repository"])
-			tKey := string(dtoKey) + "|" + fmt.Sprintf("%+v|%v", trig, via)
+			// Key on the via repository's value, not its pointer: identical
+			// interactions reached through the same repository are one entry.
+			viaKey := ""
+			if via != nil {
+				viaKey = *via
+			}
+			tKey := string(dtoKey) + "|" + fmt.Sprintf("%+v|%s", trig, viaKey)
 			if !seenTraced[tKey] {
 				seenTraced[tKey] = true
 				traced = append(traced, tracedInteraction{interaction: dto, trigger: trig, via: via})
