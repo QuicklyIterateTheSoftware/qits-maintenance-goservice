@@ -40,7 +40,9 @@ func TestJavaArtifactPresence_ReadsEachEcosystemsListing(t *testing.T) {
 }
 
 // aFourOhFourIsNothingLeftAndAnythingElseFailsTheRun, and the go form
-// aGoModuleThatIsGoneIsEmptyAndABadPathFailsTheRun.
+// aGoModuleThatIsGoneIsEmptyAndABadPathFailsTheRun. An invalid module path (Bad.Path's
+// first element is upper case, ../escape leaves the base) fails the run before any
+// request (qits-4321); a valid one the registry refuses fails it after.
 func TestJavaArtifactPresence_AFourOhFourIsNothingLeftAndAnythingElseFails(t *testing.T) {
 	p := newPeer(t, map[string]reply{
 		"GET /maven/g/gone/maven-metadata.xml": {status: 404},
@@ -50,7 +52,7 @@ func TestJavaArtifactPresence_AFourOhFourIsNothingLeftAndAnythingElseFails(t *te
 		"GET /maven/g/down/maven-metadata.xml": {status: 500},
 		"GET /npm/down":                        {status: 502},
 		"GET /v2/down/tags/list":               {status: 401},
-		"GET /go/Bad.Path/@v/list":             {status: 400, body: "bad module path"},
+		"GET /go/qits.wohlben.eu/bad/@v/list":  {status: 400, body: "bad module path"},
 	})
 	c := p.client()
 	for _, q := range [][2]string{{"maven", "g:gone"}, {"npm", "gone"}, {"docker", "gone"}, {"go", "qits.wohlben.eu/gone"}} {
@@ -59,7 +61,7 @@ func TestJavaArtifactPresence_AFourOhFourIsNothingLeftAndAnythingElseFails(t *te
 			t.Errorf("PresentVersions(%v) = %v, %v; want nothing left", q, got, err)
 		}
 	}
-	for _, q := range [][2]string{{"maven", "g:down"}, {"npm", "down"}, {"docker", "down"}, {"go", "Bad.Path"}} {
+	for _, q := range [][2]string{{"maven", "g:down"}, {"npm", "down"}, {"docker", "down"}, {"go", "qits.wohlben.eu/bad"}, {"go", "Bad.Path"}, {"go", "qits.wohlben.eu/../escape"}} {
 		if got, err := c.PresentVersions(ctx, q[0], q[1]); err == nil {
 			t.Errorf("PresentVersions(%v) = %v; want the run to fail", q, got)
 		}

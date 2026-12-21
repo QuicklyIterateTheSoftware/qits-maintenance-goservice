@@ -524,7 +524,16 @@ func (c *Client) listRegistryVersions(ctx context.Context, eco, kind, name strin
 		return doc.Tags, u, nil
 
 	case version.EcosystemGo:
-		u := fmt.Sprintf("%s/%s/@v/list", c.Cfg.GoRegistryURL, name)
+		// The name comes from a go.mod, so it is checked here whatever the caller
+		// checked, and nothing is asked for a name that fails (qits-4321).
+		if p := ModulePathProblem(name); p != "" {
+			return nil, "", fmt.Errorf("'%s' is not a valid Go module path (%s); nothing was asked", Printable(name), p)
+		}
+		rel := "/" + EscapeModulePath(name) + "/@v/list"
+		if !StaysUnderBase(rel) {
+			return nil, "", fmt.Errorf("'%s' would leave the Go registry's base path; nothing was asked", Printable(name))
+		}
+		u := c.Cfg.GoRegistryURL + rel
 		status, body, err := c.get(ctx, u)
 		if err != nil {
 			return nil, u, err
