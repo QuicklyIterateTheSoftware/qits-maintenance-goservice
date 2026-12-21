@@ -367,6 +367,17 @@ func TestNewerVersion(t *testing.T) {
 	if _, ok := NewerVersionFromRow(Pin{Kind: KindUnresolved}, Latest{Latest: "1"}); ok {
 		t.Error("NewerVersionFromRow must refuse non-actionable kinds")
 	}
+	// The latest refresh's floating-tag note is a row with an error and no
+	// latest: it makes no pin behind, floating or readable (qits-4345).
+	floating := Latest{Ecosystem: "docker", Name: "debian", Error: "floating tag"}
+	for _, pin := range []Pin{
+		{Ecosystem: "docker", Name: "debian", Version: "bookworm-slim", Kind: KindUnresolved},
+		{Ecosystem: "docker", Name: "debian", Version: "12.1-slim", Kind: KindExternal},
+	} {
+		if v, ok := NewerVersionFromRow(pin, floating); ok {
+			t.Errorf("NewerVersionFromRow(%s) = %q behind a floating note", pin.Version, v)
+		}
+	}
 }
 
 func TestGroupOf(t *testing.T) {

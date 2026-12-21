@@ -651,6 +651,47 @@ func (q *Queries) ListFinalizedVersions(ctx context.Context, repository string) 
 	return items, nil
 }
 
+const listFloatingDockerNamesForLatestRefresh = `-- name: ListFloatingDockerNamesForLatestRefresh :many
+SELECT ecosystem, name, array_agg(version ORDER BY version)::text[] AS pinned_versions
+FROM mt_pin
+WHERE LOWER(ecosystem) = 'docker'
+GROUP BY ecosystem, name
+HAVING bool_and(UPPER(kind) = 'UNRESOLVED')
+  AND ($1::text = '' OR bool_or(repository = $1::text))
+ORDER BY ecosystem ASC, name ASC
+`
+
+type ListFloatingDockerNamesForLatestRefreshRow struct {
+	Ecosystem      string
+	Name           string
+	PinnedVersions []string
+}
+
+// Docker names every pin of which, in any repository, is UNRESOLVED, with the version of
+// every such pin: the caller keeps those whose tags all float (no version to rank), and the
+// latest refresh notes them as checked rather than leaving them looking never visited
+// (qits-4345). The repository filter decides only whether the name is in scope; whether it
+// floats is judged over the whole table, so a name readable in another repository is not one.
+func (q *Queries) ListFloatingDockerNamesForLatestRefresh(ctx context.Context, repository string) ([]ListFloatingDockerNamesForLatestRefreshRow, error) {
+	rows, err := q.db.Query(ctx, listFloatingDockerNamesForLatestRefresh, repository)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListFloatingDockerNamesForLatestRefreshRow
+	for rows.Next() {
+		var i ListFloatingDockerNamesForLatestRefreshRow
+		if err := rows.Scan(&i.Ecosystem, &i.Name, &i.PinnedVersions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLastDispatchedByRepository = `-- name: ListLastDispatchedByRepository :many
 SELECT repository, MAX(opened_at)::timestamptz AS last_started_at
 FROM mt_release_request

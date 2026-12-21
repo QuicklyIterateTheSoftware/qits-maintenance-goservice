@@ -14,13 +14,13 @@ func TestJavaLatestResolver_AnUpperCaseModulePathIsEscaped(t *testing.T) {
 		t.Fatalf("EscapeModulePath = %q", got)
 	}
 	p := newPeer(t, map[string]reply{
-		"GET /go/github.com/!burnt!sushi/toml/@v/list": {body: "v1.2.0\nv1.3.2\n"},
+		"GET /golang/github.com/!burnt!sushi/toml/@v/list": {body: "v1.2.0\nv1.3.2\n"},
 	})
 	got, src, err := p.client().LookupLatest(ctx, "go", "EXTERNAL", "github.com/BurntSushi/toml", "")
-	if err != nil || got != "v1.3.2" || src != p.srv.URL+"/go/github.com/!burnt!sushi/toml/@v/list" {
+	if err != nil || got != "v1.3.2" || src != p.srv.URL+"/golang/github.com/!burnt!sushi/toml/@v/list" {
 		t.Fatalf("LookupLatest = %q %q %v", got, src, err)
 	}
-	if uri := p.last(t).uri; uri != "/go/github.com/!burnt!sushi/toml/@v/list" {
+	if uri := p.last(t).uri; uri != "/golang/github.com/!burnt!sushi/toml/@v/list" {
 		t.Errorf("asked %s", uri)
 	}
 }

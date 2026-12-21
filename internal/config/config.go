@@ -44,6 +44,7 @@ type Config struct {
 	GoRegistryURL    string
 	MavenMirrorURL   string
 	NPMMirrorURL     string
+	GoMirrorURL      string
 
 	// Internal coordinate ownership rules.
 	InternalMavenGroups   []string
@@ -146,6 +147,7 @@ func Load() (Config, error) {
 		GoRegistryURL:    peer("QITS_MAINTENANCE_REGISTRIES_GO_URL", "registry", "/artifacts/go/go"),
 		MavenMirrorURL:   peer("QITS_MAINTENANCE_MIRROR_MAVEN_URL", "registry", "/artifacts/maven/central"),
 		NPMMirrorURL:     peer("QITS_MAINTENANCE_MIRROR_NPM_URL", "registry", "/artifacts/npm/npmjs"),
+		GoMirrorURL:      peer("QITS_MAINTENANCE_MIRROR_GO_URL", "registry", "/artifacts/go/golang"),
 
 		InternalMavenGroups:   splitCSV(envOr("QITS_MAINTENANCE_INTERNAL_MAVEN_GROUPS", "eu.wohlben.qits")),
 		InternalNPMScopes:     splitCSV(envOr("QITS_MAINTENANCE_INTERNAL_NPM_SCOPES", "@qits")),

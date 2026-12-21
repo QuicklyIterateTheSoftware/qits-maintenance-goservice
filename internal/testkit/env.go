@@ -265,6 +265,7 @@ func Start(t *testing.T) *Env {
 		NPMRegistryURL:        fp.URL,
 		OCIRegistryURL:        fp.URL,
 		GoRegistryURL:         fp.URL,
+		GoMirrorURL:           fp.URL,
 		MavenMirrorURL:        fp.URL,
 		NPMMirrorURL:          fp.URL,
 		InternalMavenGroups:   []string{"eu.wohlben.qits"},

@@ -16,7 +16,7 @@ var keys = []string{
 	"QITS_MAINTENANCE_TARGETS_OBSERVABILITY_URL", "QITS_MAINTENANCE_ARTIFACTS_DAEMON_REPOSITORY",
 	"QITS_MAINTENANCE_REGISTRIES_MAVEN_URL", "QITS_MAINTENANCE_REGISTRIES_NPM_URL",
 	"QITS_MAINTENANCE_REGISTRIES_OCI_URL", "QITS_MAINTENANCE_REGISTRIES_GO_URL",
-	"QITS_MAINTENANCE_MIRROR_MAVEN_URL", "QITS_MAINTENANCE_MIRROR_NPM_URL",
+	"QITS_MAINTENANCE_MIRROR_MAVEN_URL", "QITS_MAINTENANCE_MIRROR_NPM_URL", "QITS_MAINTENANCE_MIRROR_GO_URL",
 	"QITS_MAINTENANCE_INTERNAL_MAVEN_GROUPS", "QITS_MAINTENANCE_INTERNAL_NPM_SCOPES",
 	"QITS_MAINTENANCE_INTERNAL_IMAGE_PREFIXES", "QITS_MAINTENANCE_INTERNAL_GO_PREFIXES",
 	"QITS_MAINTENANCE_ADOPTION_LATEST_CACHE", "QITS_MAINTENANCE_ADOPTION_REFRESH_EVERY",
@@ -138,6 +138,7 @@ func TestLoadDomainDerivesPeers(t *testing.T) {
 		"go":     {c.GoRegistryURL, "https://registry.qits.example.test/artifacts/go/go"},
 		"mmaven": {c.MavenMirrorURL, "https://registry.qits.example.test/artifacts/maven/central"},
 		"mnpm":   {c.NPMMirrorURL, "https://registry.qits.example.test/artifacts/npm/npmjs"},
+		"mgo":    {c.GoMirrorURL, "https://registry.qits.example.test/artifacts/go/golang"},
 	} {
 		if p[0] != p[1] {
 			t.Errorf("%s = %q, want %q", name, p[0], p[1])

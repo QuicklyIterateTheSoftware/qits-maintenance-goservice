@@ -11,6 +11,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
@@ -412,5 +413,94 @@ func TestScanAsksForTheDockerLatestInThePinsVariant(t *testing.T) {
 	got := strings1(t, pool, `SELECT name || '|' || COALESCE(latest,'<nil>') FROM mt_latest ORDER BY name`)
 	if wantRows := []string{"github.com/google/uuid|<nil>", "maven|3.9.12-eclipse-temurin-25", "moby/buildkit|<nil>"}; !reflect.DeepEqual(got, wantRows) {
 		t.Errorf("mt_latest = %v, want %v", got, wantRows)
+	}
+}
+
+// A Docker image pinned only by floating tags has no version to rank, so the
+// latest refresh asks no registry for it but notes it as checked; an image
+// with one readable pin keeps its ranked latest, and unresolved pins of other
+// ecosystems get no row. No floating pin is ever pending (qits-4345).
+func TestScanNotesFloatingDockerTagsWithoutAskingTheRegistry(t *testing.T) {
+	files := map[string]string{
+		"a/Dockerfile":     "ARG BUILDER=quay.io/quarkus/ubi10-quarkus-graalvmce-builder-image:jdk-25\nFROM debian:bookworm-slim\nFROM docker:29.8.1-cli\n",
+		"b/Dockerfile":     "FROM docker:cli\n",
+		"pom.xml":          pom("", `<dependency><groupId>org.x</groupId><artifactId>y</artifactId><version>${missing.version}</version></dependency>`),
+		"web/package.json": `{"dependencies":{"left-pad":"latest"}}`,
+	}
+	pool := testkit.OpenDB(t)
+	reg := &fakeRegistry{answers: map[string][2]string{"docker": {"29.9.0-cli", "d"}}}
+	svc := svcFor(pool, &fakeRepo{shas: map[string]string{"main": "s"}, files: files}, listed("qits-x")...)
+	svc.Registries = reg
+	if _, err := svc.Request(context.Background(), "ALL", "", "MANUAL"); err != nil {
+		t.Fatal(err)
+	}
+	unresolved := strings1(t, pool, `SELECT ecosystem || ' ' || name || ':' || version FROM mt_pin WHERE kind = 'UNRESOLVED' ORDER BY 1`)
+	if want := []string{
+		"docker debian:bookworm-slim", "docker docker:cli", "docker quarkus/ubi10-quarkus-graalvmce-builder-image:jdk-25",
+		"maven org.x:y:${missing.version}", "npm left-pad:latest",
+	}; !reflect.DeepEqual(unresolved, want) {
+		t.Fatalf("unresolved pins = %v, want %v", unresolved, want)
+	}
+	if want := []string{"EXTERNAL docker docker"}; !reflect.DeepEqual(reg.asked, want) {
+		t.Errorf("asked = %v, want %v", reg.asked, want)
+	}
+	if reg.variants["docker"] != "-cli" {
+		t.Errorf("docker variant = %q, want -cli", reg.variants["docker"])
+	}
+	got := strings1(t, pool, `SELECT name || '|' || COALESCE(latest,'<nil>') || '|' || COALESCE(error,'<nil>') || '|' || (checked_at IS NOT NULL)::text FROM mt_latest ORDER BY name`)
+	if want := []string{
+		"debian|<nil>|" + scan.FloatingTagNote + "|true",
+		"docker|29.9.0-cli|<nil>|true",
+		"quarkus/ubi10-quarkus-graalvmce-builder-image|<nil>|" + scan.FloatingTagNote + "|true",
+	}; !reflect.DeepEqual(got, want) {
+		t.Errorf("mt_latest = %v, want %v", got, want)
+	}
+
+	deps, err := inventory.Service{Q: store.New(pool)}.Dependencies(context.Background(), "*", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pendingPins []string
+	for _, d := range deps {
+		for _, p := range d.Pins {
+			if p.Pending {
+				pendingPins = append(pendingPins, d.Name+":"+p.Version)
+			}
+		}
+		if d.Name == "debian" && (d.CheckedAt == nil || d.Latest != nil || d.Error == nil || *d.Error != scan.FloatingTagNote) {
+			t.Errorf("debian dependency = %+v, want checked with the floating note", d)
+		}
+	}
+	if want := []string{"docker:29.8.1-cli"}; !reflect.DeepEqual(pendingPins, want) {
+		t.Errorf("pending pins = %v, want %v", pendingPins, want)
+	}
+}
+
+// A floating pin carries no kind, so its scope is the one its name classifies
+// into: the platform's own image under INTERNAL, a third-party one under
+// EXTERNAL (qits-4345).
+func TestScanNotesFloatingDockerTagsByTheScopeTheirNameClassifiesInto(t *testing.T) {
+	files := map[string]string{"Dockerfile": "FROM qits/base:latest\nFROM debian:bookworm-slim\n"}
+	for scope, want := range map[string][]string{
+		"INTERNAL": {"qits/base"},
+		"EXTERNAL": {"debian"},
+		"ALL":      {"debian", "qits/base"},
+	} {
+		t.Run(scope, func(t *testing.T) {
+			pool := testkit.OpenDB(t)
+			reg := &fakeRegistry{}
+			svc := svcFor(pool, &fakeRepo{shas: map[string]string{"main": "s"}, files: files}, listed("qits-x")...)
+			svc.Registries = reg
+			if _, err := svc.Request(context.Background(), scope, "", "MANUAL"); err != nil {
+				t.Fatal(err)
+			}
+			if len(reg.asked) != 0 {
+				t.Errorf("asked = %v, want none", reg.asked)
+			}
+			got := strings1(t, pool, `SELECT name FROM mt_latest WHERE error = $1 AND latest IS NULL ORDER BY name`, scan.FloatingTagNote)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("noted = %v, want %v", got, want)
+			}
+		})
 	}
 }

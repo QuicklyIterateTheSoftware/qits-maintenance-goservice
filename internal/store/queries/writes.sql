@@ -284,6 +284,20 @@ WHERE UPPER(kind) = ANY(sqlc.arg(kinds)::text[])
 GROUP BY ecosystem, name, kind
 ORDER BY ecosystem ASC, name ASC;
 
+-- name: ListFloatingDockerNamesForLatestRefresh :many
+-- Docker names every pin of which, in any repository, is UNRESOLVED, with the version of
+-- every such pin: the caller keeps those whose tags all float (no version to rank), and the
+-- latest refresh notes them as checked rather than leaving them looking never visited
+-- (qits-4345). The repository filter decides only whether the name is in scope; whether it
+-- floats is judged over the whole table, so a name readable in another repository is not one.
+SELECT ecosystem, name, array_agg(version ORDER BY version)::text[] AS pinned_versions
+FROM mt_pin
+WHERE LOWER(ecosystem) = 'docker'
+GROUP BY ecosystem, name
+HAVING bool_and(UPPER(kind) = 'UNRESOLVED')
+  AND (sqlc.arg(repository)::text = '' OR bool_or(repository = sqlc.arg(repository)::text))
+ORDER BY ecosystem ASC, name ASC;
+
 -- name: ListAllProducers :many
 -- Newest mt_artifact per (ecosystem, name) -> canonical producing repository (including contracts, for BumpOrder).
 WITH repo_ranked AS (
