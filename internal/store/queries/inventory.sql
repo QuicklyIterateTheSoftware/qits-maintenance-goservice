@@ -156,6 +156,11 @@ SELECT id, repository, gitlink_path, sha, ecosystem, name, version, manifest_pat
 FROM mt_gitlink_pin
 ORDER BY repository ASC, name ASC;
 
+-- name: ListGitlinkPinsByRepository :many
+SELECT * FROM mt_gitlink_pin
+WHERE repository = $1
+ORDER BY gitlink_path ASC, name ASC;
+
 -- name: ListMainPinsByKind :many
 SELECT id, repository, ecosystem, name, version, manifest_path, via, sha, kind
 FROM mt_main_pin
