@@ -5,6 +5,7 @@ package peers
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
@@ -40,7 +41,9 @@ func TestJavaArtifactPresence_ReadsEachEcosystemsListing(t *testing.T) {
 }
 
 // aFourOhFourIsNothingLeftAndAnythingElseFailsTheRun, and the go form
-// aGoModuleThatIsGoneIsEmptyAndABadPathFailsTheRun.
+// aGoModuleThatIsGoneIsEmptyAndABadPathFailsTheRun. An invalid module path (Bad.Path's
+// first element is upper case, ../escape leaves the base) fails the run before any
+// request (qits-4321); a valid one the registry refuses fails it after.
 func TestJavaArtifactPresence_AFourOhFourIsNothingLeftAndAnythingElseFails(t *testing.T) {
 	p := newPeer(t, map[string]reply{
 		"GET /maven/g/gone/maven-metadata.xml": {status: 404},
@@ -50,7 +53,7 @@ func TestJavaArtifactPresence_AFourOhFourIsNothingLeftAndAnythingElseFails(t *te
 		"GET /maven/g/down/maven-metadata.xml": {status: 500},
 		"GET /npm/down":                        {status: 502},
 		"GET /v2/down/tags/list":               {status: 401},
-		"GET /go/Bad.Path/@v/list":             {status: 400, body: "bad module path"},
+		"GET /go/qits.wohlben.eu/bad/@v/list":  {status: 400, body: "bad module path"},
 	})
 	c := p.client()
 	for _, q := range [][2]string{{"maven", "g:gone"}, {"npm", "gone"}, {"docker", "gone"}, {"go", "qits.wohlben.eu/gone"}} {
@@ -59,10 +62,83 @@ func TestJavaArtifactPresence_AFourOhFourIsNothingLeftAndAnythingElseFails(t *te
 			t.Errorf("PresentVersions(%v) = %v, %v; want nothing left", q, got, err)
 		}
 	}
-	for _, q := range [][2]string{{"maven", "g:down"}, {"npm", "down"}, {"docker", "down"}, {"go", "Bad.Path"}} {
+	for _, q := range [][2]string{{"maven", "g:down"}, {"npm", "down"}, {"docker", "down"}, {"go", "qits.wohlben.eu/bad"}, {"go", "Bad.Path"}, {"go", "qits.wohlben.eu/../escape"}} {
 		if got, err := c.PresentVersions(ctx, q[0], q[1]); err == nil {
 			t.Errorf("PresentVersions(%v) = %v; want the run to fail", q, got)
 		}
+	}
+}
+
+// aDaemonReadsTheBrowseListingNotTheBinary (qits-4321): one GET of the qits-artifacts
+// browse listing, never the per-version binary, whose read would keep it alive.
+func TestJavaArtifactPresence_ADaemonReadsTheBrowseListingNotTheBinary(t *testing.T) {
+	p := newPeer(t, map[string]reply{
+		"GET /artifacts/api/repositories/daemons/daemons/qits-platform-access-cli/versions": {body: `{"versions":[{"version":"2026.1001.1","digest":"abc"}]}`},
+	})
+	c := p.client()
+	c.Cfg.DaemonRepository = "daemons"
+	got, err := c.PresentVersions(ctx, "daemon", "qits-platform-access-cli")
+	if err != nil || len(got) != 1 || !got["2026.1001.1"] {
+		t.Fatalf("PresentVersions = %v, %v", got, err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.got) != 1 || p.got[0].method != "GET" || p.got[0].uri != "/artifacts/api/repositories/daemons/daemons/qits-platform-access-cli/versions" {
+		t.Fatalf("asked %v; want exactly one GET of the listing", p.got)
+	}
+	if strings.HasPrefix(p.got[0].uri, "/artifacts/daemons/") {
+		t.Error("the binary was fetched")
+	}
+}
+
+// A daemon listing that answers 404 is nothing left; anything else that is not a
+// versions array fails the run; an empty array is empty; a name that cannot be
+// addressed is refused without a request (qits-4321).
+func TestJavaArtifactPresence_ADaemonListingFourOhFourIsNothingLeftAndAnythingElseFails(t *testing.T) {
+	const base = "GET /artifacts/api/repositories/bins/daemons/"
+	p := newPeer(t, map[string]reply{
+		base + "gone/versions":  {status: 404},
+		base + "empty/versions": {body: `{"versions":[]}`},
+		base + "down/versions":  {status: 500},
+		base + "bare/versions":  {body: `{}`},
+		base + "null/versions":  {body: `{"versions":null}`},
+		base + "html/versions":  {body: `<html/>`},
+	})
+	c := p.client()
+	c.Cfg.DaemonRepository = "bins"
+	for _, name := range []string{"gone", "empty"} {
+		if got, err := c.PresentVersions(ctx, "daemon", name); err != nil || len(got) != 0 {
+			t.Errorf("PresentVersions(%s) = %v, %v; want nothing left", name, got, err)
+		}
+	}
+	for _, name := range []string{"down", "bare", "null", "html"} {
+		if got, err := c.PresentVersions(ctx, "daemon", name); err == nil {
+			t.Errorf("PresentVersions(%s) = %v; want the run to fail", name, got)
+		}
+	}
+	p.mu.Lock()
+	asked := len(p.got)
+	p.mu.Unlock()
+	for _, name := range []string{"", "a/../b", `a\b`, "a?b", "a#b", "a%2f", "a\nb"} {
+		_, err := c.PresentVersions(ctx, "daemon", name)
+		if err == nil {
+			t.Errorf("PresentVersions(%q): want refused", name)
+			continue
+		}
+		for _, r := range err.Error() {
+			if r < 0x20 || r > 0x7e {
+				t.Errorf("error holds %q: %q", r, err.Error())
+			}
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.got) != asked {
+		t.Errorf("a refused name was asked: %v", p.got[asked:])
+	}
+	unconfigured := &Client{HTTP: p.srv.Client()}
+	if _, err := unconfigured.PresentVersions(ctx, "daemon", "x"); err == nil {
+		t.Error("no qits-artifacts URL: want an error")
 	}
 }
 

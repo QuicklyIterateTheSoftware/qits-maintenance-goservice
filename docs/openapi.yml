@@ -1831,6 +1831,8 @@ paths:
           description: Queued
         "400":
           description: Unknown scope
+        "503":
+          description: The work queue is full; the scan was recorded and closed FAILED
         "401":
           description: Not Authorized
         "403":

@@ -12,6 +12,7 @@ import (
 	"github.com/pact-foundation/pact-go/v2/models"
 	"github.com/pact-foundation/pact-go/v2/provider"
 
+	artifactsgoldenmasters "qits.wohlben.eu/qits-artifacts-goservice-golden-masters"
 	certificatesgoldenmasters "qits.wohlben.eu/qits-certificates-golden-masters"
 	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
@@ -190,6 +191,27 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 	)
 }
 
+// artifactsPact is the SBOM check's daemon presence probe (qits-4321): the
+// qits-artifacts browse listing of a daemon's stored versions, never the binary.
+func artifactsPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, artifactsgoldenmasters.FS, "qits-artifacts-goservice")
+	return gm.Pact(t, "qits-maintenance-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("runSbomCheck"),
+			State:       "a daemon with two versions",
+			OperationID: "listDaemonVersions",
+			Client:      peersGetClient,
+			Consumes:    []string{"versions[*].version"},
+			AnyLength:   []string{"versions"}, // GC keeps a few per daemon; none is a valid answer
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ArtifactsURL: base, DaemonRepository: op.Params["repository"]}}
+				_, err := c.PresentVersions(ctx, "daemon", op.Params["daemon"])
+				return err
+			},
+		},
+	)
+}
+
 func projectsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, projectsgoldenmasters.FS, "qits-projects-goservice")
 	trigger := contracts.OnOperation("runSbomCheck")
@@ -278,6 +300,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		projectsPact(t),
 		observabilityPact(t),
 		releasePact(t),
+		artifactsPact(t),
 	}
 }
 

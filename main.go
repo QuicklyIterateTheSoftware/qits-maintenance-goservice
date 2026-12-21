@@ -114,17 +114,23 @@ func newWorkQueue(ctx context.Context, log *slog.Logger) *workQueue {
 	return wq
 }
 
-func (wq *workQueue) Submit(label string, fn func(context.Context)) {
+func (wq *workQueue) Submit(label string, fn func(context.Context)) { wq.TrySubmit(label, fn) }
+
+// TrySubmit is Submit, telling the caller whether the job was queued.
+func (wq *workQueue) TrySubmit(label string, fn func(context.Context)) bool {
 	select {
 	case wq.ch <- workItem{label: label, fn: fn}:
+		return true
 	default:
 		if wq.log != nil {
 			wq.log.Warn("work queue full; dropping background job", "label", label)
 		}
+		return false
 	}
 }
 
 func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
+	bootTime := time.Now()
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -218,8 +224,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 			ImagePrefixes: cfg.InternalImagePrefixes,
 			GoPrefixes:    cfg.InternalGoPrefixes,
 		},
-		Submit: wq.Submit,
-		Log:    log,
+		Submit:    wq.Submit,
+		TrySubmit: wq.TrySubmit,
+		Open:      scan.NewOpenScans(),
+		Log:       log,
 	}
 	deployedPactsSvc := &deployedpacts.Service{
 		Q:        queries,
@@ -300,7 +308,9 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	}
 	go esBus.Run(ctx)
 
-	// Rewrite every stored pin with this process's parser (qits-4066).
+	// Close the scans a gone process left open (qits-4321), then rewrite every
+	// stored pin with this process's parser (qits-4066).
+	scanSvc.FailInterruptedAtBoot(ctx, bootTime)
 	if _, err := scanSvc.RequestAtBoot(ctx); err != nil {
 		log.Warn("the boot scan could not be requested", "error", err)
 	}
@@ -357,7 +367,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	if listening != nil {
 		listening(plain.Addr(), secure)
 	}
-	return tlsserve.Serve(ctx, handler, opts)
+	err = tlsserve.Serve(ctx, handler, opts)
+	// Scans still queued or whose ending was lost end FAILED (qits-4321).
+	scanSvc.FailOwnOpen(context.WithoutCancel(ctx))
+	return err
 }
 
 func runSchedules(ctx context.Context, cfg config.Config, adopt adoption.Service, sboms sbom.Service, disp *bump.Dispatcher, log *slog.Logger) {

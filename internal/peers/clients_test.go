@@ -243,14 +243,17 @@ func TestTransportFailuresSurface(t *testing.T) {
 	}
 	for _, eco := range []string{"maven", "npm", "docker", "go"} {
 		name := "x"
-		if eco == "maven" {
+		switch eco {
+		case "maven":
 			name = "g:a"
+		case "go":
+			name = "example.com/x"
 		}
 		if _, src, err := c.LookupLatest(ctx, eco, "EXTERNAL", name); err == nil || src == "" {
 			t.Errorf("LookupLatest(%s): src %q err %v", eco, src, err)
 		}
 	}
-	if _, err := c.PresentVersions(ctx, "go", "x"); err == nil {
+	if _, err := c.PresentVersions(ctx, "go", "example.com/x"); err == nil {
 		t.Error("PresentVersions: no error")
 	}
 	if _, err := c.Get(ctx, "t"); err == nil {
@@ -584,11 +587,11 @@ func TestLookupLatestNothingKnown(t *testing.T) {
 		"GET /central/a/b/maven-metadata.xml": {status: 404},
 		"GET /npmjs/x":                        {status: 404},
 		"GET /v2/x/tags/list":                 {status: 404},
-		"GET /go/x/@v/list":                   {status: 404},
+		"GET /go/example.com/x/@v/list":       {status: 404},
 		"GET /central/a/c/maven-metadata.xml": {body: `<metadata/>`},
 	})
 	c := p.client()
-	for _, q := range [][2]string{{"maven", "a:b"}, {"npm", "x"}, {"docker", "x"}, {"go", "x"}, {"maven", "a:c"}, {"gitlink", "x"}} {
+	for _, q := range [][2]string{{"maven", "a:b"}, {"npm", "x"}, {"docker", "x"}, {"go", "example.com/x"}, {"maven", "a:c"}, {"gitlink", "x"}} {
 		got, _, err := c.LookupLatest(ctx, q[0], "EXTERNAL", q[1])
 		if err != nil || got != "" {
 			t.Errorf("LookupLatest(%v) = %q, %v; want nothing", q, got, err)
@@ -601,14 +604,14 @@ func TestLookupLatestRegistryFailures(t *testing.T) {
 		"GET /central/a/b/maven-metadata.xml": {status: 500},
 		"GET /npmjs/x":                        {status: 500},
 		"GET /v2/x/tags/list":                 {status: 500},
-		"GET /go/x/@v/list":                   {status: 500},
+		"GET /go/example.com/x/@v/list":       {status: 500},
 		"GET /central/a/m/maven-metadata.xml": {body: `<metadata><versioning>`},
 		"GET /npmjs/m":                        {body: `{`},
 		"GET /v2/m/tags/list":                 {body: `{`},
 	}
 	c := newPeer(t, routes).client()
 	for _, q := range [][2]string{
-		{"maven", "a:b"}, {"npm", "x"}, {"docker", "x"}, {"go", "x"},
+		{"maven", "a:b"}, {"npm", "x"}, {"docker", "x"}, {"go", "example.com/x"},
 		{"maven", "a:m"}, {"npm", "m"}, {"docker", "m"},
 		{"maven", "no-colon"},
 	} {
