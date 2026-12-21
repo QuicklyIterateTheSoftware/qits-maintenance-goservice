@@ -60,6 +60,9 @@ var entityDocs = entitydocs.Options{
 		),
 		"mt_published_artifact": entitydocs.Projection("qits-ci:CiReleaseAnnouncement"),
 		"mt_release":            entitydocs.Domain("listDependencyPins", "listLatestAdoption"),
+		"mt_release_ledger_owed": entitydocs.Technical(
+			"The releases the one-off ledger backfill still owes a tree read (qits-4316); dropped with the backfill (qits-4326).",
+		),
 		"mt_release_pact_providers": entitydocs.Technical(
 			"A cache of the contracts.pacts keys each released tag's release.yml declares, " +
 				"written once per (repository, version) and read only by DeployedPacts.",
