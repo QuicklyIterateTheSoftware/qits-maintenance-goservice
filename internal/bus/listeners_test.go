@@ -35,18 +35,17 @@ func holder(t *testing.T) *tlscert.Holder {
 
 func TestListenersDeclareEveryConsumerWithTheJavaIDs(t *testing.T) {
 	want := map[string]string{
-		ConsumerInternalLatest:        "SoftwareRelease",
-		ConsumerBranchTracking:        "SCMBranchCreated,SCMBranchDeleted,SCMPush,SCMRelease",
-		ConsumerReleaseFinalized:      "ReleaseRequestStateChanged",
-		ConsumerReleaseReleased:       "ReleaseRequestStateChanged",
-		ConsumerRepositoryLifecycle:   "RepositoryArchived,RepositoryDeleted,RepositoryRenamed,RepositoryUnarchived",
-		ConsumerMemoryLimit:           "DeploymentActive",
-		ConsumerCertificates:          "CertificateExpiring,CertificateIssued",
-		ConsumerReleaseLedger:         "SCMRelease",
-		ConsumerReleaseLedgerBackfill: "SCMRelease",
+		ConsumerInternalLatest:      "SoftwareRelease",
+		ConsumerBranchTracking:      "SCMBranchCreated,SCMBranchDeleted,SCMPush,SCMRelease",
+		ConsumerReleaseFinalized:    "ReleaseRequestStateChanged",
+		ConsumerReleaseReleased:     "ReleaseRequestStateChanged",
+		ConsumerRepositoryLifecycle: "RepositoryArchived,RepositoryDeleted,RepositoryRenamed,RepositoryUnarchived",
+		ConsumerMemoryLimit:         "DeploymentActive",
+		ConsumerCertificates:        "CertificateExpiring,CertificateIssued",
+		ConsumerReleaseLedger:       "SCMRelease",
 	}
 	got := map[string]string{}
-	for _, l := range Listeners(Deps{Certificate: holder(t), Backfill: &LedgerBackfill{}}) {
+	for _, l := range Listeners(Deps{Certificate: holder(t)}) {
 		names := append([]string(nil), l.Names...)
 		sort.Strings(names)
 		got[l.ConsumerID] = strings.Join(names, ",")
@@ -62,14 +61,10 @@ func TestListenersDeclareEveryConsumerWithTheJavaIDs(t *testing.T) {
 			t.Errorf("%s names = %q, want %q (the pacts' listEvents names)", id, got[id], names)
 		}
 	}
-	// Without a certificate holder there is no certificates consumer, and
-	// without a backfill no backfill consumer.
+	// Without a certificate holder there is no certificates consumer.
 	for _, l := range Listeners(Deps{}) {
 		if l.ConsumerID == ConsumerCertificates {
 			t.Fatal("certificates consumer without a holder")
-		}
-		if l.ConsumerID == ConsumerReleaseLedgerBackfill {
-			t.Fatal("backfill consumer without a backfill")
 		}
 	}
 }
