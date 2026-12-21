@@ -160,6 +160,21 @@ UPDATE mt_scan
 SET status = $2, finished_at = $3, message = $4
 WHERE id = $1;
 
+-- name: FailInterruptedScans :execrows
+-- Closes every scan a process that is gone left open: REQUESTED or RUNNING and
+-- started before this process booted (qits-4321).
+UPDATE mt_scan
+SET status = 'FAILED', finished_at = sqlc.arg(finished_at), message = sqlc.arg(message)
+WHERE status IN ('REQUESTED', 'RUNNING')
+  AND started_at < sqlc.arg(started_before);
+
+-- name: FailScanIfOpen :execrows
+-- Closes one scan FAILED unless it has already ended (qits-4321).
+UPDATE mt_scan
+SET status = 'FAILED', finished_at = sqlc.arg(finished_at), message = sqlc.arg(message)
+WHERE id = sqlc.arg(id)
+  AND status IN ('REQUESTED', 'RUNNING');
+
 -- name: GetBump :one
 SELECT * FROM mt_bump WHERE id = $1;
 

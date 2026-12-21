@@ -51,6 +51,51 @@ func (q *Queries) DeletePinsByRepository(ctx context.Context, repository string)
 	return err
 }
 
+const failInterruptedScans = `-- name: FailInterruptedScans :execrows
+UPDATE mt_scan
+SET status = 'FAILED', finished_at = $1, message = $2
+WHERE status IN ('REQUESTED', 'RUNNING')
+  AND started_at < $3
+`
+
+type FailInterruptedScansParams struct {
+	FinishedAt    *time.Time
+	Message       *string
+	StartedBefore time.Time
+}
+
+// Closes every scan a process that is gone left open: REQUESTED or RUNNING and
+// started before this process booted (qits-4321).
+func (q *Queries) FailInterruptedScans(ctx context.Context, arg FailInterruptedScansParams) (int64, error) {
+	result, err := q.db.Exec(ctx, failInterruptedScans, arg.FinishedAt, arg.Message, arg.StartedBefore)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failScanIfOpen = `-- name: FailScanIfOpen :execrows
+UPDATE mt_scan
+SET status = 'FAILED', finished_at = $1, message = $2
+WHERE id = $3
+  AND status IN ('REQUESTED', 'RUNNING')
+`
+
+type FailScanIfOpenParams struct {
+	FinishedAt *time.Time
+	Message    *string
+	ID         string
+}
+
+// Closes one scan FAILED unless it has already ended (qits-4321).
+func (q *Queries) FailScanIfOpen(ctx context.Context, arg FailScanIfOpenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, failScanIfOpen, arg.FinishedAt, arg.Message, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAdoptionGeneration = `-- name: GetAdoptionGeneration :one
 SELECT generation FROM mt_adoption_generation WHERE id = 1
 `

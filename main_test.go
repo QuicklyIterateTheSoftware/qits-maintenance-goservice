@@ -30,6 +30,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
+	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/pgtest"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
@@ -108,6 +109,8 @@ func emptyDatabase(t *testing.T) string {
 type harness struct {
 	idp   *testkit.Idp
 	peers *testkit.FakePeers
+	q     *store.Queries
+	db    *db.Pool
 }
 
 // serviceEnv sets the environment config.Load, auth.FromEnv and the db
@@ -158,7 +161,7 @@ func serviceEnv(t *testing.T) harness {
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
-	return harness{idp: idp, peers: fp}
+	return harness{idp: idp, peers: fp, q: store.New(mainDB), db: mainDB}
 }
 
 // writeCertificate writes a self-signed certificate valid for an hour and
@@ -281,6 +284,44 @@ func TestRunServesPlainHTTPAndStopsCleanly(t *testing.T) {
 	}
 	if err := stop(); err != nil {
 		t.Fatalf("run returned %v", err)
+	}
+}
+
+// A scan a gone process left RUNNING is closed at boot, before the boot scan; a
+// finished one keeps its ending; and no scan this process opened is left
+// RUNNING once it has stopped (qits-4321).
+func TestRunClosesTheScansAGoneProcessLeftOpen(t *testing.T) {
+	h := serviceEnv(t)
+	ctx := context.Background()
+	past := time.Now().Add(-time.Hour).UTC()
+	left, done := uuid.NewString(), uuid.NewString()
+	msg := "all good"
+	for _, p := range []store.InsertScanParams{
+		{ID: left, Scope: "INTERNAL", Trigger: "BOOT", Status: "RUNNING", StartedAt: past},
+		{ID: done, Scope: "INTERNAL", Trigger: "BOOT", Status: "SUCCEEDED", StartedAt: past, FinishedAt: &past, Message: &msg},
+	} {
+		if err := h.q.InsertScan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, stop := startRun(t)
+	got, err := h.q.GetScan(ctx, left)
+	if err != nil || got.Status != "FAILED" || got.Message == nil || *got.Message != "interrupted by restart" || got.FinishedAt == nil {
+		t.Fatalf("the left-open scan = %+v, %v", got, err)
+	}
+	if got, err := h.q.GetScan(ctx, done); err != nil || got.Status != "SUCCEEDED" || *got.Message != "all good" {
+		t.Fatalf("the finished scan = %+v, %v", got, err)
+	}
+	if err := stop(); err != nil {
+		t.Fatalf("run returned %v", err)
+	}
+	var open int
+	if err := h.db.QueryRow(ctx, "SELECT count(*) FROM mt_scan WHERE status IN ('REQUESTED','RUNNING')").Scan(&open); err != nil || open != 0 {
+		t.Fatalf("%d scans left open after the stop (%v)", open, err)
+	}
+	var boot int
+	if err := h.db.QueryRow(ctx, "SELECT count(*) FROM mt_scan WHERE trigger = 'BOOT' AND started_at > $1", past).Scan(&boot); err != nil || boot != 1 {
+		t.Fatalf("boot scans = %d (%v); want this process's one", boot, err)
 	}
 }
 
@@ -435,6 +476,9 @@ func TestWorkQueue(t *testing.T) {
 		wq.Submit("fill", func(context.Context) {})
 	}
 	wq.Submit("overflow", func(context.Context) { t.Error("an overflowing job ran") })
+	if wq.TrySubmit("overflow", func(context.Context) { t.Error("an overflowing job ran") }) {
+		t.Error("TrySubmit on a full queue answered true")
+	}
 	if !strings.Contains(buf.String(), "work queue full; dropping background job") || !strings.Contains(buf.String(), "label=overflow") {
 		t.Fatalf("no drop warning: %s", buf.String())
 	}

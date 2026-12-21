@@ -6,10 +6,12 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,8 +69,70 @@ type Service struct {
 	Registries RegistryLatest
 	Ownership  manifest.OwnershipRules
 	Submit     func(label string, fn func(context.Context))
-	Clock      func() time.Time
-	Log        *slog.Logger
+	// TrySubmit, when set, is how Request queues a scan: false means the work
+	// queue refused it, and the scan is closed FAILED rather than left RUNNING
+	// (qits-4321). Without it Request uses Submit.
+	TrySubmit func(label string, fn func(context.Context)) bool
+	// Open, when set, tracks the scans this process requested and has not
+	// ended, so FailOwnOpen can close them at shutdown (qits-4321).
+	Open  *OpenScans
+	Clock func() time.Time
+	Log   *slog.Logger
+}
+
+// Scan endings written for a scan its process did not finish (qits-4321).
+const (
+	MessageInterruptedByRestart  = "interrupted by restart"
+	MessageInterruptedByShutdown = "interrupted by shutdown"
+	MessageWorkQueueFull         = "the work queue was full"
+)
+
+// endingTimeout bounds a scan ending written after the process context is gone.
+const endingTimeout = 5 * time.Second
+
+// ErrQueueFull is Request's error when the work queue refused the scan.
+var ErrQueueFull = errors.New("the work queue is full; the scan was closed FAILED")
+
+// OpenScans is the set of scans this process requested and has not ended. It
+// is shared by pointer, since Service is passed by value.
+type OpenScans struct {
+	mu  sync.Mutex
+	ids map[string]struct{}
+}
+
+// NewOpenScans makes an empty set.
+func NewOpenScans() *OpenScans { return &OpenScans{ids: map[string]struct{}{}} }
+
+func (o *OpenScans) add(id string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	o.ids[id] = struct{}{}
+	o.mu.Unlock()
+}
+
+func (o *OpenScans) remove(id string) {
+	if o == nil {
+		return
+	}
+	o.mu.Lock()
+	delete(o.ids, id)
+	o.mu.Unlock()
+}
+
+func (o *OpenScans) drain() []string {
+	if o == nil {
+		return nil
+	}
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := make([]string, 0, len(o.ids))
+	for id := range o.ids {
+		out = append(out, id)
+	}
+	o.ids = map[string]struct{}{}
+	return out
 }
 
 func (s Service) now() time.Time {
@@ -96,21 +160,36 @@ func (s Service) Request(ctx context.Context, scope, repository, trigger string)
 	}); err != nil {
 		return "", err
 	}
-	if s.Submit != nil {
-		s.Submit("scan "+scope, func(bgCtx context.Context) {
-			s.executeScan(bgCtx, id, scope, strings.TrimSpace(repository))
-		})
+	job := func(bgCtx context.Context) {
+		s.executeScan(bgCtx, id, scope, strings.TrimSpace(repository))
+	}
+	switch {
+	case s.TrySubmit != nil:
+		s.Open.add(id)
+		if !s.TrySubmit("scan "+scope, job) {
+			s.Open.remove(id)
+			s.failIfOpen(ctx, id, MessageWorkQueueFull)
+			return id, ErrQueueFull
+		}
+	case s.Submit != nil:
+		s.Open.add(id)
+		s.Submit("scan "+scope, job)
 	}
 	return id, nil
 }
 
 func (s Service) executeScan(ctx context.Context, scanID, scope, onlyRepo string) {
+	defer s.Open.remove(scanID)
 	var errMsg string
 	status := "SUCCEEDED"
 
 	if err := s.run(ctx, scope, onlyRepo); err != nil {
 		status = "FAILED"
 		errMsg = err.Error()
+		if ctx.Err() != nil {
+			// The process is stopping: say so, not the raw "context canceled".
+			errMsg = MessageInterruptedByShutdown
+		}
 		if s.Log != nil {
 			s.Log.Warn("scan failed", "scanId", scanID, "scope", scope, "repository", onlyRepo, "error", err)
 		}
@@ -120,12 +199,78 @@ func (s Service) executeScan(ctx context.Context, scanID, scope, onlyRepo string
 	if errMsg != "" {
 		msgPtr = &errMsg
 	}
-	_ = s.Q.UpdateScan(ctx, store.UpdateScanParams{
+	// The ending is written even when the process context is cancelled, which
+	// is every deploy's SIGTERM; otherwise the row stays RUNNING for good.
+	endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endingTimeout)
+	defer cancel()
+	if err := s.Q.UpdateScan(endCtx, store.UpdateScanParams{
 		ID:         scanID,
 		Status:     status,
 		FinishedAt: &fin,
 		Message:    msgPtr,
+	}); err != nil && s.Log != nil {
+		s.Log.Error("the scan's ending could not be written", "scanId", scanID, "status", status, "error", err)
+	}
+}
+
+func (s Service) failIfOpen(ctx context.Context, id, message string) bool {
+	endCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), endingTimeout)
+	defer cancel()
+	fin := s.now()
+	n, err := s.Q.FailScanIfOpen(endCtx, store.FailScanIfOpenParams{ID: id, FinishedAt: &fin, Message: &message})
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Error("an open scan could not be closed", "scanId", id, "message", message, "error", err)
+		}
+		return false
+	}
+	return n > 0
+}
+
+// FailInterrupted closes FAILED "interrupted by restart" every REQUESTED or
+// RUNNING scan started before bootTime: a process that is gone left it open,
+// and nothing else would ever end it (qits-4321, Java RestartRecovery). The
+// cut-off keeps it off any scan this process opened. A start-first deploy's
+// predecessor may still be running one of them; its own ending, written
+// unconditionally, overwrites this one a few seconds later.
+func (s Service) FailInterrupted(ctx context.Context, bootTime time.Time) (int64, error) {
+	fin := s.now()
+	msg := MessageInterruptedByRestart
+	return s.Q.FailInterruptedScans(ctx, store.FailInterruptedScansParams{
+		FinishedAt: &fin, Message: &msg, StartedBefore: bootTime.UTC(),
 	})
+}
+
+// FailInterruptedAtBoot is FailInterrupted, logged; it never stops the boot.
+func (s Service) FailInterruptedAtBoot(ctx context.Context, bootTime time.Time) {
+	n, err := s.FailInterrupted(ctx, bootTime)
+	switch {
+	case err != nil:
+		if s.Log != nil {
+			s.Log.Error("the scans a previous process left open could not be closed", "error", err)
+		}
+	case n > 0:
+		if s.Log != nil {
+			s.Log.Warn("closed the scans a previous process left open", "count", n, "message", MessageInterruptedByRestart)
+		}
+	}
+}
+
+// FailOwnOpen closes FAILED "interrupted by shutdown" every scan this process
+// requested and has not ended: one still queued when the work queue stopped, or
+// one whose own ending could not be written. A scan that has ended keeps its
+// ending. Call it at shutdown with a context the shutdown does not cancel.
+func (s Service) FailOwnOpen(ctx context.Context) int {
+	closed := 0
+	for _, id := range s.Open.drain() {
+		if s.failIfOpen(ctx, id, MessageInterruptedByShutdown) {
+			closed++
+		}
+	}
+	if closed > 0 && s.Log != nil {
+		s.Log.Warn("closed the scans this process left open at shutdown", "count", closed, "message", MessageInterruptedByShutdown)
+	}
+	return closed
 }
 
 func (s Service) run(ctx context.Context, scope, onlyRepo string) error {

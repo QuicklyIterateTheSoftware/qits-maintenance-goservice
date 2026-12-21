@@ -116,3 +116,45 @@ func TestJavaMaintenanceStore_TheChangesAreStoredAsSentAndReadBackWhole(t *testi
 	ok(t, err)
 	eqp(t, "changes", got.Changes, changes)
 }
+
+// aRestartClosesEveryScanADeadProcessLeftOpen (qits-4321): RUNNING and REQUESTED
+// scans started before the boot become FAILED "interrupted by restart" with a
+// finish time; a finished one keeps its status and message; one this process
+// started after the boot stays open.
+func TestJavaMaintenanceStore_ARestartClosesEveryScanADeadProcessLeftOpen(t *testing.T) {
+	ctx, _, q := open(t)
+	boot := t0.Add(time.Hour)
+	running, requested, succeeded, mine := uid(), uid(), uid(), uid()
+	ok(t, q.InsertScan(ctx, store.InsertScanParams{ID: running, Scope: "ALL", Trigger: "MANUAL", Status: "RUNNING", StartedAt: t0}))
+	ok(t, q.InsertScan(ctx, store.InsertScanParams{ID: requested, Scope: "ALL", Trigger: "MANUAL", Status: "REQUESTED", StartedAt: t0}))
+	ok(t, q.InsertScan(ctx, store.InsertScanParams{ID: succeeded, Scope: "ALL", Trigger: "MANUAL", Status: "SUCCEEDED", StartedAt: t0, FinishedAt: tp(t0.Add(time.Minute)), Message: sp("done")}))
+	ok(t, q.InsertScan(ctx, store.InsertScanParams{ID: mine, Scope: "INTERNAL", Trigger: "BOOT", Status: "RUNNING", StartedAt: boot.Add(time.Second)}))
+
+	n, err := q.FailInterruptedScans(ctx, store.FailInterruptedScansParams{FinishedAt: tp(boot), Message: sp("interrupted by restart"), StartedBefore: boot})
+	ok(t, err)
+	eq(t, "closed", n, int64(2))
+	for _, id := range []string{running, requested} {
+		s, err := q.GetScan(ctx, id)
+		ok(t, err)
+		eq(t, "status", s.Status, "FAILED")
+		eqp(t, "message", s.Message, "interrupted by restart")
+		if s.FinishedAt == nil {
+			t.Fatal("finished_at is not set")
+		}
+	}
+	s, _ := q.GetScan(ctx, succeeded)
+	eq(t, "status", s.Status, "SUCCEEDED")
+	eqp(t, "message", s.Message, "done")
+	s, _ = q.GetScan(ctx, mine)
+	eq(t, "status", s.Status, "RUNNING")
+
+	// FailScanIfOpen closes an open scan once and never an ended one.
+	n, err = q.FailScanIfOpen(ctx, store.FailScanIfOpenParams{ID: mine, FinishedAt: tp(boot), Message: sp("interrupted by shutdown")})
+	ok(t, err)
+	eq(t, "closed own", n, int64(1))
+	n, err = q.FailScanIfOpen(ctx, store.FailScanIfOpenParams{ID: succeeded, FinishedAt: tp(boot), Message: sp("interrupted by shutdown")})
+	ok(t, err)
+	eq(t, "closed ended", n, int64(0))
+	s, _ = q.GetScan(ctx, mine)
+	eqp(t, "message", s.Message, "interrupted by shutdown")
+}

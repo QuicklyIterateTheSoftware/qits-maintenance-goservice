@@ -476,6 +476,10 @@ func Register(mux Mux, d Deps) {
 			return
 		}
 		id, err := d.Scan.Request(r.Context(), scope, strings.TrimSpace(req.Repository), "MANUAL")
+		if errors.Is(err, scan.ErrQueueFull) {
+			writeError(w, http.StatusServiceUnavailable, "the work queue is full; scan "+id+" was closed FAILED")
+			return
+		}
 		if err != nil {
 			logError(d.Log, "request scan failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to queue scan")
