@@ -219,16 +219,13 @@ func ParseReleaseProviders(raw, self string) ReleaseProviders {
 	return out
 }
 
-// MaintenanceGroup is a custom group declared in .config/qits/maintenance.yml.
-type MaintenanceGroup struct {
-	Name     string
-	Patterns []string
-}
-
 // MaintenanceFile is the parsed .config/qits/maintenance.yml.
 type MaintenanceFile struct {
-	Groups          []MaintenanceGroup
-	Holds           []string
+	// Holds are dependency-name globs no bump may move; matched later, not
+	// validated here.
+	Holds []string
+	// Ignore lists the ecosystems (version.Ecosystem*) the scan takes no pins from.
+	Ignore          []string
 	DependencyBumps *bool
 	BumpsReason     string
 	MemoryLimit     MemoryLimitConfig
@@ -307,47 +304,113 @@ func parseMemoryLimit(node *yaml.Node) MemoryLimitConfig {
 	return out
 }
 
-// ParseMaintenanceConfig parses .config/qits/maintenance.yml.
+// maintenanceKeys names the accepted keys in the sentences below.
+const maintenanceKeys = "hold, ignore, dependency-bumps, dependency-bumps-reason and memory-limit"
+
+// ParseMaintenanceConfig parses .config/qits/maintenance.yml. The root is read
+// as a mapping and only the accepted keys are decoded, so the retired `groups:`
+// key is ignored whatever its shape. A file that cannot be read as written is an
+// error whose message is one sentence naming the file.
 func ParseMaintenanceConfig(raw string) (MaintenanceFile, error) {
 	if strings.TrimSpace(raw) == "" {
 		return MaintenanceFile{}, nil
 	}
-	var doc struct {
-		Groups []struct {
-			Name string   `yaml:"name"`
-			Deps []string `yaml:"deps"`
-		} `yaml:"groups"`
-		Hold                  []string  `yaml:"hold"`
-		DependencyBumps       *bool     `yaml:"dependency-bumps"`
-		DependencyBumpsReason string    `yaml:"dependency-bumps-reason"`
-		MemoryLimit           yaml.Node `yaml:"memory-limit"`
+	var root yaml.Node
+	if err := yaml.Unmarshal([]byte(raw), &root); err != nil {
+		return MaintenanceFile{}, fmt.Errorf(".config/qits/maintenance.yml does not parse: %w", err)
 	}
-	if err := yaml.Unmarshal([]byte(raw), &doc); err != nil {
-		return MaintenanceFile{}, err
+	if root.Kind == 0 { // only comments
+		return MaintenanceFile{}, nil
+	}
+	top := &root
+	if top.Kind == yaml.DocumentNode && len(top.Content) > 0 {
+		top = top.Content[0]
+	}
+	if top.Kind == yaml.ScalarNode && top.Tag == "!!null" {
+		return MaintenanceFile{}, nil
+	}
+	if top.Kind != yaml.MappingNode {
+		return MaintenanceFile{}, fmt.Errorf(".config/qits/maintenance.yml is not a mapping of %s", maintenanceKeys)
 	}
 	var out MaintenanceFile
-	for _, g := range doc.Groups {
-		name := strings.TrimSpace(g.Name)
-		if name == "" {
-			continue
-		}
-		var pats []string
-		for _, p := range g.Deps {
-			if t := strings.TrimSpace(p); t != "" {
-				pats = append(pats, t)
+	for i := 0; i+1 < len(top.Content); i += 2 {
+		key, val := top.Content[i].Value, top.Content[i+1]
+		switch key {
+		case "hold":
+			var hold []string
+			if err := val.Decode(&hold); err != nil {
+				return MaintenanceFile{}, fmt.Errorf("`hold` in .config/qits/maintenance.yml must be a list of dependency names: %w", err)
 			}
+			for _, h := range hold {
+				if t := strings.TrimSpace(h); t != "" {
+					out.Holds = append(out.Holds, t)
+				}
+			}
+		case "ignore":
+			ig, err := parseIgnore(val)
+			if err != nil {
+				return MaintenanceFile{}, err
+			}
+			out.Ignore = ig
+		case "dependency-bumps":
+			var b *bool
+			if err := val.Decode(&b); err != nil {
+				return MaintenanceFile{}, fmt.Errorf("`dependency-bumps` in .config/qits/maintenance.yml must be true or false: %w", err)
+			}
+			out.DependencyBumps = b
+		case "dependency-bumps-reason":
+			var r string
+			if err := val.Decode(&r); err != nil {
+				return MaintenanceFile{}, fmt.Errorf("`dependency-bumps-reason` in .config/qits/maintenance.yml must be a string: %w", err)
+			}
+			out.BumpsReason = strings.TrimSpace(r)
+		case "memory-limit":
+			out.MemoryLimit = parseMemoryLimit(val)
 		}
-		out.Groups = append(out.Groups, MaintenanceGroup{Name: name, Patterns: pats})
 	}
-	for _, h := range doc.Hold {
-		if t := strings.TrimSpace(h); t != "" {
-			out.Holds = append(out.Holds, t)
-		}
-	}
-	out.DependencyBumps = doc.DependencyBumps
-	out.BumpsReason = strings.TrimSpace(doc.DependencyBumpsReason)
-	out.MemoryLimit = parseMemoryLimit(&doc.MemoryLimit)
 	return out, nil
+}
+
+// parseIgnore reads the `ignore` list: ecosystem names, any case, normalised to
+// the version.Ecosystem* constants and deduplicated.
+func parseIgnore(node *yaml.Node) ([]string, error) {
+	if node.Kind == yaml.ScalarNode && node.Tag == "!!null" {
+		return nil, nil
+	}
+	if node.Kind != yaml.SequenceNode {
+		return nil, fmt.Errorf("`ignore` in .config/qits/maintenance.yml must be a list of ecosystem names")
+	}
+	known := map[string]bool{}
+	for _, e := range ignorableEcosystems {
+		known[e] = true
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, item := range node.Content {
+		var name string
+		if item.Kind != yaml.ScalarNode || item.Tag != "!!str" {
+			return nil, fmt.Errorf("`ignore` in .config/qits/maintenance.yml must be a list of non-empty ecosystem names")
+		}
+		name = strings.ToLower(strings.TrimSpace(item.Value))
+		if name == "" {
+			return nil, fmt.Errorf("`ignore` in .config/qits/maintenance.yml must be a list of non-empty ecosystem names")
+		}
+		if !known[name] {
+			return nil, fmt.Errorf("`ignore` in .config/qits/maintenance.yml names an unknown ecosystem '%s' (%s)", strings.TrimSpace(item.Value), strings.Join(ignorableEcosystems, ", "))
+		}
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out, nil
+}
+
+// ignorableEcosystems are the spellings `ignore` accepts, in the order the
+// error sentence lists them.
+var ignorableEcosystems = []string{
+	version.EcosystemMaven, version.EcosystemNPM, version.EcosystemGo,
+	version.EcosystemDocker, version.EcosystemGitlink,
 }
 
 // --- pom.xml parser ----------------------------------------------------------

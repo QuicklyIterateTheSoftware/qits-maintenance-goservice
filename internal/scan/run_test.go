@@ -182,10 +182,8 @@ func TestScanStoresEveryManifestKindGroupsAndPactEdges(t *testing.T) {
 	}
 	groups := strings1(t, pool, `SELECT ordinal || ' ' || name || ' ' || source || ' ' || patterns FROM mt_group WHERE repository = 'qits-x' ORDER BY ordinal`)
 	wantGroups := []string{
-		`0 qits CONFIGURED ["eu.wohlben.qits:*"]`,
-		`1 tools CONFIGURED ["left-pad"]`,
-		`2 dependencies DEFAULT []`,
-		`3 external DEFAULT []`,
+		`0 dependencies DEFAULT []`,
+		`1 external DEFAULT []`,
 	}
 	if !reflect.DeepEqual(groups, wantGroups) {
 		t.Errorf("groups = %v, want %v", groups, wantGroups)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -115,8 +116,13 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 8 {
-		t.Fatalf("Apply applied %d migrations, want 8", applied)
+	if applied != 9 {
+		t.Fatalf("Apply applied %d migrations, want 9", applied)
+	}
+	// V0009 (qits-4318) adds mt_repository.holds, '[]' by default.
+	var holdsDefault string
+	if err := pool.QueryRow(ctx, "SELECT column_default FROM information_schema.columns WHERE table_name = 'mt_repository' AND column_name = 'holds'").Scan(&holdsDefault); err != nil || !strings.Contains(holdsDefault, "[]") {
+		t.Fatalf("mt_repository.holds default = %q, %v", holdsDefault, err)
 	}
 	// V0008 (qits-4326) drops the one-off backfill's table V0007 made.
 	var owed *string

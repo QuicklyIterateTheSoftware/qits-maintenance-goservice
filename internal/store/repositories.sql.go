@@ -216,7 +216,7 @@ func (q *Queries) GetLatestSbomCheckRun(ctx context.Context) (MtSbomCheckRun, er
 }
 
 const getRepository = `-- name: GetRepository :one
-SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since FROM mt_repository
+SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since, holds FROM mt_repository
 WHERE name = $1
 `
 
@@ -237,6 +237,7 @@ func (q *Queries) GetRepository(ctx context.Context, name string) (MtRepository,
 		&i.DependencyBumps,
 		&i.DependencyBumpsReason,
 		&i.OwedSince,
+		&i.Holds,
 	)
 	return i, err
 }
@@ -838,7 +839,7 @@ func (q *Queries) ListPinsByRepository(ctx context.Context, repository string) (
 
 const listRepositories = `-- name: ListRepositories :many
 
-SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since FROM mt_repository
+SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since, holds FROM mt_repository
 ORDER BY name ASC
 `
 
@@ -866,6 +867,7 @@ func (q *Queries) ListRepositories(ctx context.Context) ([]MtRepository, error) 
 			&i.DependencyBumps,
 			&i.DependencyBumpsReason,
 			&i.OwedSince,
+			&i.Holds,
 		); err != nil {
 			return nil, err
 		}
@@ -902,6 +904,52 @@ func (q *Queries) ListRepositoryNamesByCatalogID(ctx context.Context, catalogID 
 		return nil, err
 	}
 	return items, nil
+}
+
+const markRepositoryConfigError = `-- name: MarkRepositoryConfigError :exec
+INSERT INTO mt_repository (
+    name, project, catalog_id, archetype, main_branch,
+    last_scan_at, head_sha, status, message
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, 'CONFIG_ERROR', $8
+)
+ON CONFLICT (name) DO UPDATE SET
+    project = EXCLUDED.project,
+    catalog_id = COALESCE(NULLIF(EXCLUDED.catalog_id, ''), mt_repository.catalog_id),
+    archetype = EXCLUDED.archetype,
+    main_branch = EXCLUDED.main_branch,
+    last_scan_at = EXCLUDED.last_scan_at,
+    head_sha = EXCLUDED.head_sha,
+    status = EXCLUDED.status,
+    message = EXCLUDED.message
+`
+
+type MarkRepositoryConfigErrorParams struct {
+	Name       string
+	Project    *string
+	CatalogID  *string
+	Archetype  *string
+	MainBranch *string
+	LastScanAt *time.Time
+	HeadSha    *string
+	Message    *string
+}
+
+// A scan whose maintenance.yml cannot be read: the row says so, and what the
+// file last said (dependency_bumps, its reason, holds) stays as it was.
+func (q *Queries) MarkRepositoryConfigError(ctx context.Context, arg MarkRepositoryConfigErrorParams) error {
+	_, err := q.db.Exec(ctx, markRepositoryConfigError,
+		arg.Name,
+		arg.Project,
+		arg.CatalogID,
+		arg.Archetype,
+		arg.MainBranch,
+		arg.LastScanAt,
+		arg.HeadSha,
+		arg.Message,
+	)
+	return err
 }
 
 const markUnlistedRepositoriesAbsent = `-- name: MarkUnlistedRepositoriesAbsent :many
@@ -1027,11 +1075,13 @@ const upsertRepository = `-- name: UpsertRepository :exec
 INSERT INTO mt_repository (
     name, project, catalog_id, archetype, main_branch,
     last_scan_at, head_sha, status, message,
-    reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since
+    reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since,
+    holds
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    $10, $11, $12, $13
+    $10, $11, $12, $13,
+    COALESCE($14::text, '[]')
 )
 ON CONFLICT (name) DO UPDATE SET
     project = EXCLUDED.project,
@@ -1043,7 +1093,9 @@ ON CONFLICT (name) DO UPDATE SET
     status = EXCLUDED.status,
     message = EXCLUDED.message,
     dependency_bumps = EXCLUDED.dependency_bumps,
-    dependency_bumps_reason = EXCLUDED.dependency_bumps_reason
+    dependency_bumps_reason = EXCLUDED.dependency_bumps_reason,
+    -- nil keeps the holds of the last scan that read them (UNREACHABLE writes).
+    holds = COALESCE($14::text, mt_repository.holds)
 `
 
 type UpsertRepositoryParams struct {
@@ -1060,6 +1112,7 @@ type UpsertRepositoryParams struct {
 	DependencyBumps       bool
 	DependencyBumpsReason *string
 	OwedSince             *time.Time
+	Holds                 *string
 }
 
 func (q *Queries) UpsertRepository(ctx context.Context, arg UpsertRepositoryParams) error {
@@ -1077,6 +1130,7 @@ func (q *Queries) UpsertRepository(ctx context.Context, arg UpsertRepositoryPara
 		arg.DependencyBumps,
 		arg.DependencyBumpsReason,
 		arg.OwedSince,
+		arg.Holds,
 	)
 	return err
 }

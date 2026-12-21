@@ -1,9 +1,12 @@
 package manifest
 
 import (
+	"reflect"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
 )
 
 // Ported from the retired Java PendingChangesTest and GroupConfigTest (qits-4301).
@@ -64,4 +67,74 @@ func TestJavaGroupConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestJavaGroupConfig_RetiredGroupsAndIgnore ports GroupConfigTest's retired
+// groups key and covers the ignore list (qits-4318).
+func TestJavaGroupConfig_RetiredGroupsAndIgnore(t *testing.T) {
+	t.Run("aRetiredGroupsKeyIsIgnoredAndTheSplitStands", func(t *testing.T) {
+		got, err := ParseMaintenanceConfig("groups:\n  - name: qits\n    mode: grouped\n    deps: ['eu.wohlben.qits:*']\n")
+		if err != nil || len(got.Holds) != 0 || len(got.Ignore) != 0 {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("aGroupsKeyThatUsedToBeInvalidIsIgnoredToo", func(t *testing.T) {
+		for _, raw := range []string{"groups: nope\n", "groups: [1, [2], x]\n", "groups: {a: b}\n", "groups:\n  - name: [a]\n    deps: 7\n"} {
+			if _, err := ParseMaintenanceConfig(raw); err != nil {
+				t.Errorf("%q: %v", raw, err)
+			}
+		}
+	})
+	t.Run("aHoldSitsBesideIgnoreAndARetiredGroupsKey", func(t *testing.T) {
+		no := false
+		got, err := ParseMaintenanceConfig("groups: nope\nhold: [' left-pad ', '']\nignore: [npm]\ndependency-bumps: false\n")
+		if err != nil || !reflect.DeepEqual(got.Holds, []string{"left-pad"}) || !reflect.DeepEqual(got.Ignore, []string{version.EcosystemNPM}) ||
+			got.DependencyBumps == nil || *got.DependencyBumps != no {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("ignoreStillAppliesBesideARetiredGroupsKey", func(t *testing.T) {
+		got, err := ParseMaintenanceConfig("ignore: [docker]\ngroups:\n  - name: x\n")
+		if err != nil || !reflect.DeepEqual(got.Ignore, []string{version.EcosystemDocker}) {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("several ecosystems, any case, deduplicated", func(t *testing.T) {
+		got, err := ParseMaintenanceConfig("ignore: [Maven, ' NPM ', go, maven, Docker, GITLINK]\n")
+		want := []string{version.EcosystemMaven, version.EcosystemNPM, version.EcosystemGo, version.EcosystemDocker, version.EcosystemGitlink}
+		if err != nil || !reflect.DeepEqual(got.Ignore, want) {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
+	t.Run("nothing said ignores nothing", func(t *testing.T) {
+		for _, raw := range []string{"hold: [x]\n", "ignore:\n", "ignore: []\n", "ignore: ~\n"} {
+			got, err := ParseMaintenanceConfig(raw)
+			if err != nil || len(got.Ignore) != 0 {
+				t.Errorf("%q: %+v, %v", raw, got, err)
+			}
+		}
+	})
+	for name, tc := range map[string]struct{ raw, want string }{
+		"an unknown ecosystem refuses":        {"ignore: [cobol]\n", "names an unknown ecosystem 'cobol' (maven, npm, go, docker, gitlink)"},
+		"a blank entry refuses":               {"ignore: ['  ']\n", "must be a list of non-empty ecosystem names"},
+		"a non-string entry refuses":          {"ignore: [{a: b}]\n", "must be a list of non-empty ecosystem names"},
+		"a numeric entry refuses":             {"ignore: [7]\n", "must be a list of non-empty ecosystem names"},
+		"ignore that is not a list refuses":   {"ignore: npm\n", "`ignore` in .config/qits/maintenance.yml must be a list"},
+		"a root that is not a mapping":        {"- hold\n- ignore\n", ".config/qits/maintenance.yml is not a mapping of hold, ignore, dependency-bumps, dependency-bumps-reason and memory-limit"},
+		"a scalar root is not a mapping":      {"hello\n", "is not a mapping of hold, ignore"},
+		"broken yaml is a sentence naming it": {"hold: [a\n", ".config/qits/maintenance.yml does not parse: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := ParseMaintenanceConfig(tc.raw)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+	t.Run("only comments is the zero value", func(t *testing.T) {
+		got, err := ParseMaintenanceConfig("# nothing here\n")
+		if err != nil || !reflect.DeepEqual(got, MaintenanceFile{}) {
+			t.Fatalf("got %+v, %v", got, err)
+		}
+	})
 }

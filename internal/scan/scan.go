@@ -508,16 +508,38 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		providerClaims = manifest.ParseReleaseProviders(content, entry.Name).Names()
 	}
 	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, ".config/qits/maintenance.yml"); err == nil && ok {
-		if parsed, err := manifest.ParseMaintenanceConfig(content); err == nil {
-			maintCfg = parsed
+		parsed, perr := manifest.ParseMaintenanceConfig(content)
+		if perr != nil {
+			// A file that cannot be read says nothing about holds or ignore, so
+			// no bump may trust the row: CONFIG_ERROR, with pins, groups, pact
+			// edges, claims and deployment files as the last good scan left
+			// them. dependency_bumps, its reason and holds are kept too (the
+			// query does not write them), so fixing the file restores the row.
+			msg := perr.Error()
+			_ = s.Q.MarkRepositoryConfigError(ctx, store.MarkRepositoryConfigErrorParams{
+				Name:       entry.Name,
+				Project:    optStr(entry.Project),
+				CatalogID:  optStr(entry.CatalogID),
+				Archetype:  optStr(entry.Archetype),
+				MainBranch: optStr(branch),
+				LastScanAt: &now,
+				HeadSha:    optStr(headSha),
+				Message:    &msg,
+			})
+			return
 		}
+		maintCfg = parsed
+	}
+	ignored := make(map[string]bool, len(maintCfg.Ignore))
+	for _, e := range maintCfg.Ignore {
+		ignored[e] = true
 	}
 
 	// Parse manifests from tree. A manifest the tree lists but githost does
 	// not serve leaves the repository UNREACHABLE with its pins as they were:
 	// replacing them with what could be read would drop pins (and the GC keeps
 	// read from them) for a blip on one blob.
-	parsedPins, err := s.readManifests(ctx, entry.Project, entry.Name, headSha, tree, gitlinks)
+	parsedPins, err := s.readManifests(ctx, entry.Project, entry.Name, headSha, tree, gitlinks, ignored)
 	if err != nil {
 		msg := err.Error()
 		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
@@ -539,6 +561,12 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	if maintCfg.DependencyBumps != nil {
 		depBumps = *maintCfg.DependencyBumps
 	}
+	holds := maintCfg.Holds
+	if holds == nil {
+		holds = []string{}
+	}
+	rawHolds, _ := json.Marshal(holds)
+	holdsJSON := string(rawHolds)
 	_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
 		Name:                  entry.Name,
 		Project:               optStr(entry.Project),
@@ -550,6 +578,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		Status:                "OK",
 		DependencyBumps:       depBumps,
 		DependencyBumpsReason: optStr(maintCfg.BumpsReason),
+		Holds:                 &holdsJSON,
 	})
 
 	// Replace pins, main pins, groups, and pact edges for this repository.
@@ -583,28 +612,15 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	}
 
 	_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
-	ordinal := int32(0)
-	for _, g := range maintCfg.Groups {
-		rawPats, _ := json.Marshal(g.Patterns)
-		_ = s.Q.InsertGroup(ctx, store.InsertGroupParams{
-			ID:         uuid.NewString(),
-			Repository: entry.Name,
-			Name:       g.Name,
-			Ordinal:    ordinal,
-			Patterns:   string(rawPats),
-			Source:     "CONFIGURED",
-		})
-		ordinal++
-	}
 	intKind := pending.KindInternal
 	extKind := pending.KindExternal
 	_ = s.Q.InsertGroup(ctx, store.InsertGroupParams{
 		ID: uuid.NewString(), Repository: entry.Name, Name: "dependencies",
-		Ordinal: ordinal, Patterns: "[]", Source: "DEFAULT", Kind: &intKind,
+		Ordinal: 0, Patterns: "[]", Source: "DEFAULT", Kind: &intKind,
 	})
 	_ = s.Q.InsertGroup(ctx, store.InsertGroupParams{
 		ID: uuid.NewString(), Repository: entry.Name, Name: "external",
-		Ordinal: ordinal + 1, Patterns: "[]", Source: "DEFAULT", Kind: &extKind,
+		Ordinal: 1, Patterns: "[]", Source: "DEFAULT", Kind: &extKind,
 	})
 
 	_ = s.Q.DeletePactEdgesByConsumer(ctx, entry.Name)
@@ -745,9 +761,10 @@ func (s Service) markReleasesOnMain(ctx context.Context, entry CatalogEntry, hea
 
 // readManifests reads every manifest the tree lists at ref and parses its pins.
 // A listed manifest that githost fails to serve, or answers absent, is an
-// error naming every such path; a root pom.xml or package-lock.json the tree
+// error naming every such path; a manifest of an ignored ecosystem (maintenance.yml
+// `ignore:`) is not read at all, so it cannot fail the scan; a root pom.xml or package-lock.json the tree
 // does not list is simply absent.
-func (s Service) readManifests(ctx context.Context, project, repo, ref string, tree []TreeEntry, gitlinks map[string]string) ([]manifest.ParsedPin, error) {
+func (s Service) readManifests(ctx context.Context, project, repo, ref string, tree []TreeEntry, gitlinks map[string]string, ignored map[string]bool) ([]manifest.ParsedPin, error) {
 	listed := make(map[string]bool, len(tree))
 	for _, te := range tree {
 		if te.Type == "blob" {
@@ -772,7 +789,9 @@ func (s Service) readManifests(ctx context.Context, project, repo, ref string, t
 
 	var parsedPins []manifest.ParsedPin
 	var rootProps map[string]manifest.PomProp
-	if content, ok := read("pom.xml"); ok {
+	if ignored[version.EcosystemMaven] {
+		// not read: neither the root pom nor its properties are needed
+	} else if content, ok := read("pom.xml"); ok {
 		var p []manifest.ParsedPin
 		p, rootProps = manifest.ParsePom("pom.xml", content, s.Ownership, nil)
 		parsedPins = append(parsedPins, p...)
@@ -784,11 +803,17 @@ func (s Service) readManifests(ctx context.Context, project, repo, ref string, t
 		base := path.Base(te.Path)
 		switch {
 		case base == "pom.xml" && te.Path != "pom.xml":
+			if ignored[version.EcosystemMaven] {
+				continue
+			}
 			if content, ok := read(te.Path); ok {
 				p, _ := manifest.ParsePom(te.Path, content, s.Ownership, rootProps)
 				parsedPins = append(parsedPins, p...)
 			}
 		case base == "package.json":
+			if ignored[version.EcosystemNPM] {
+				continue
+			}
 			if content, ok := read(te.Path); ok {
 				lockContent := ""
 				if lockPath := path.Join(path.Dir(te.Path), "package-lock.json"); listed[lockPath] {
@@ -797,14 +822,23 @@ func (s Service) readManifests(ctx context.Context, project, repo, ref string, t
 				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
 			}
 		case IsDockerfile(base):
+			if ignored[version.EcosystemDocker] {
+				continue
+			}
 			if content, ok := read(te.Path); ok {
 				parsedPins = append(parsedPins, manifest.ParseDockerfile(te.Path, content, s.Ownership)...)
 			}
 		case base == "go.mod":
+			if ignored[version.EcosystemGo] {
+				continue
+			}
 			if content, ok := read(te.Path); ok {
 				parsedPins = append(parsedPins, manifest.ParseGoMod(te.Path, content, s.Ownership)...)
 			}
 		case te.Path == ".gitmodules":
+			if ignored[version.EcosystemGitlink] {
+				continue
+			}
 			if content, ok := read(te.Path); ok {
 				for _, gm := range manifest.ParseGitmodules(content) {
 					if sha, exists := gitlinks[gm.Path]; exists {

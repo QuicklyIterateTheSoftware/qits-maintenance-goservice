@@ -71,7 +71,8 @@ func TestJavaMaintenanceStore_ARetiredRepositoryIsScannedBackToOk(t *testing.T) 
 	}
 }
 
-// aRescanReplacesTheGroupingAsWellAsThePins
+// aRescanReplacesTheGroupingAsWellAsThePins (a retired groups key writes no
+// configured group, so only the two default groups remain)
 func TestJavaMaintenanceStore_ARescanReplacesTheGroupingAsWellAsThePins(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	gh := &fakeRepo{shas: map[string]string{"main": "s1"}, files: map[string]string{
@@ -92,7 +93,7 @@ func TestJavaMaintenanceStore_ARescanReplacesTheGroupingAsWellAsThePins(t *testi
 		t.Errorf("pins = %v", pins)
 	}
 	groups := strings1(t, pool, `SELECT ordinal || ' ' || name FROM mt_group WHERE repository = 'qits-x' ORDER BY ordinal`)
-	if want := []string{"0 only", "1 dependencies", "2 external"}; !reflect.DeepEqual(groups, want) {
+	if want := []string{"0 dependencies", "1 external"}; !reflect.DeepEqual(groups, want) {
 		t.Errorf("groups = %v, want %v", groups, want)
 	}
 }

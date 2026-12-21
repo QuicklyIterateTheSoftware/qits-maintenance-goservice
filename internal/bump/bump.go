@@ -938,7 +938,9 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 
 	for _, repo := range repos {
 		st := strings.ToUpper(strings.TrimSpace(repo.Status))
-		if st == "ABSENT" || st == "UNDECLARED" || st == "ARCHIVED" || !repo.DependencyBumps {
+		// CONFIG_ERROR: maintenance.yml could not be read, so its holds and
+		// ignore list cannot be trusted and no bump is dispatched.
+		if st == "ABSENT" || st == "UNDECLARED" || st == "ARCHIVED" || st == "CONFIG_ERROR" || !repo.DependencyBumps {
 			continue
 		}
 		pins := behindByRepo[repo.Name]

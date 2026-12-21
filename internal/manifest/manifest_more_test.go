@@ -165,10 +165,6 @@ memory-limit:
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantGroups := []MaintenanceGroup{{Name: "spring", Patterns: []string{"org.springframework:*", "x:y"}}, {Name: "empty"}}
-		if !reflect.DeepEqual(got.Groups, wantGroups) {
-			t.Errorf("groups = %+v", got.Groups)
-		}
 		if !reflect.DeepEqual(got.Holds, []string{"foo"}) {
 			t.Errorf("holds = %v", got.Holds)
 		}

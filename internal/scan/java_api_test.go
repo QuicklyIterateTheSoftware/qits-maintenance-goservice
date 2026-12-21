@@ -28,7 +28,7 @@ func eJScan(t *testing.T, files map[string]string, scope string) (*fakeRegistry,
 // TestJavaMaintenanceApi_AScanFillsTheInventoryAndARetiredGroupsKeyIsIgnored:
 // keys maintenance.yml no longer reads (a group's retired mode and schedule, a
 // retired top-level branches block) are ignored, and the scan still fills the
-// repository row, its pins and its configured groups.
+// repository row and its pins; the retired groups key writes no group.
 func TestJavaMaintenanceApi_AScanFillsTheInventoryAndARetiredGroupsKeyIsIgnored(t *testing.T) {
 	files := estateFiles()
 	files[".config/qits/maintenance.yml"] = "branches:\n  prefix: maintenance/\ngroups:\n  - name: qits\n    mode: grouped\n    schedule: weekly\n    deps: ['eu.wohlben.qits:*']\n"
@@ -40,21 +40,20 @@ func TestJavaMaintenanceApi_AScanFillsTheInventoryAndARetiredGroupsKeyIsIgnored(
 		t.Errorf("pins = %v", got)
 	}
 	groups := q(`SELECT name || ' ' || source || ' ' || patterns FROM mt_group WHERE repository = 'qits-x' ORDER BY ordinal`)
-	want := []string{`qits CONFIGURED ["eu.wohlben.qits:*"]`, `dependencies DEFAULT []`, `external DEFAULT []`}
+	want := []string{`dependencies DEFAULT []`, `external DEFAULT []`}
 	if !reflect.DeepEqual(groups, want) {
 		t.Errorf("groups = %v, want %v", groups, want)
 	}
 }
 
 // TestJavaMaintenanceApi_AGroupSaysWhichKindItClaims: the two default groups
-// claim a pin kind (INTERNAL, EXTERNAL); a configured group claims by its
-// patterns and names no kind.
+// claim a pin kind (INTERNAL, EXTERNAL); a retired groups key adds none.
 func TestJavaMaintenanceApi_AGroupSaysWhichKindItClaims(t *testing.T) {
 	files := estateFiles()
 	files[".config/qits/maintenance.yml"] = "groups:\n  - name: tools\n    deps: [left-pad]\n"
 	_, q := eJScan(t, files, "INTERNAL")
 	got := q(`SELECT name || ' ' || COALESCE(kind, '-') FROM mt_group WHERE repository = 'qits-x' ORDER BY ordinal`)
-	if want := []string{"tools -", "dependencies INTERNAL", "external EXTERNAL"}; !reflect.DeepEqual(got, want) {
+	if want := []string{"dependencies INTERNAL", "external EXTERNAL"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("groups = %v, want %v", got, want)
 	}
 }

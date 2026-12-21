@@ -97,7 +97,7 @@ func (s Service) recordReleaseAt(ctx context.Context, project, repo, ver, sha st
 	}
 	// A manifest the tree lists but githost does not serve fails the record
 	// rather than storing a release with fewer pins than it carries.
-	parsedPins, err := s.readManifests(ctx, project, repo, sha, tree, gitlinks)
+	parsedPins, err := s.readManifests(ctx, project, repo, sha, tree, gitlinks, nil)
 	if err != nil {
 		return err
 	}

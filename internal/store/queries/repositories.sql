@@ -12,11 +12,13 @@ WHERE name = $1;
 INSERT INTO mt_repository (
     name, project, catalog_id, archetype, main_branch,
     last_scan_at, head_sha, status, message,
-    reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since
+    reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since,
+    holds
 ) VALUES (
     $1, $2, $3, $4, $5,
     $6, $7, $8, $9,
-    $10, $11, $12, $13
+    $10, $11, $12, $13,
+    COALESCE(sqlc.narg('holds')::text, '[]')
 )
 ON CONFLICT (name) DO UPDATE SET
     project = EXCLUDED.project,
@@ -28,7 +30,29 @@ ON CONFLICT (name) DO UPDATE SET
     status = EXCLUDED.status,
     message = EXCLUDED.message,
     dependency_bumps = EXCLUDED.dependency_bumps,
-    dependency_bumps_reason = EXCLUDED.dependency_bumps_reason;
+    dependency_bumps_reason = EXCLUDED.dependency_bumps_reason,
+    -- nil keeps the holds of the last scan that read them (UNREACHABLE writes).
+    holds = COALESCE(sqlc.narg('holds')::text, mt_repository.holds);
+
+-- name: MarkRepositoryConfigError :exec
+-- A scan whose maintenance.yml cannot be read: the row says so, and what the
+-- file last said (dependency_bumps, its reason, holds) stays as it was.
+INSERT INTO mt_repository (
+    name, project, catalog_id, archetype, main_branch,
+    last_scan_at, head_sha, status, message
+) VALUES (
+    $1, $2, $3, $4, $5,
+    $6, $7, 'CONFIG_ERROR', $8
+)
+ON CONFLICT (name) DO UPDATE SET
+    project = EXCLUDED.project,
+    catalog_id = COALESCE(NULLIF(EXCLUDED.catalog_id, ''), mt_repository.catalog_id),
+    archetype = EXCLUDED.archetype,
+    main_branch = EXCLUDED.main_branch,
+    last_scan_at = EXCLUDED.last_scan_at,
+    head_sha = EXCLUDED.head_sha,
+    status = EXCLUDED.status,
+    message = EXCLUDED.message;
 
 -- name: DeletePinsByRepository :exec
 DELETE FROM mt_pin WHERE repository = $1;

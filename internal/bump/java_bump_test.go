@@ -252,7 +252,8 @@ func TestJavaBumpDispatch_AnEndedRequestLeavesTheBumpToAMainOnlyRequest(t *testi
 
 // TestJavaBumpDispatch_RepositoryStatus: an undeclared repository is never
 // dispatched and does not block its consumer; an unreachable one stands on
-// its kept pins and is dispatched.
+// its kept pins and is dispatched; one whose maintenance.yml is broken
+// (CONFIG_ERROR) is not assessed at all.
 func TestJavaBumpDispatch_RepositoryStatus(t *testing.T) {
 	e := newEstate(t)
 	e.owes("retired", status("UNDECLARED"))
@@ -260,6 +261,7 @@ func TestJavaBumpDispatch_RepositoryStatus(t *testing.T) {
 	e.owes("app")
 	e.behind("app", "retired-out")
 	e.owes("gone", status("UNREACHABLE"))
+	e.owes("broken", status("CONFIG_ERROR"))
 	now := noon
 	s := standing(t, newDispatcher(e, nil, slots(5), &now))
 	if got, want := reasons(s), map[string]string{"app": "READY", "gone": "READY"}; !reflect.DeepEqual(got, want) {
@@ -269,7 +271,7 @@ func TestJavaBumpDispatch_RepositoryStatus(t *testing.T) {
 	for _, p := range s.Picks {
 		picks[p.Repository] = true
 	}
-	if !picks["app"] || !picks["gone"] || picks["retired"] {
+	if !picks["app"] || !picks["gone"] || picks["retired"] || picks["broken"] {
 		t.Fatalf("picks = %+v", s.Picks)
 	}
 }
