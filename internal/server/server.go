@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"regexp"
 	"strconv"
 	"strings"
 
@@ -29,10 +28,6 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
 )
-
-var reFullSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
-
-const maxDependencyChangeSHAs = 50
 
 // Roles matching qits-maintenance-service's @RolesAllowed sets.
 var (
@@ -198,31 +193,6 @@ func Register(mux Mux, d Deps) {
 		if err != nil {
 			logError(d.Log, "archive blockers failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to compute archive blockers")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/dependency-changes", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		shas := r.URL.Query()["sha"]
-		if len(shas) == 0 {
-			writeError(w, http.StatusBadRequest, "name at least one commit: ?sha=<40-hex sha>")
-			return
-		}
-		if len(shas) > maxDependencyChangeSHAs {
-			writeError(w, http.StatusBadRequest, "at most 50 commits per call")
-			return
-		}
-		for _, sha := range shas {
-			if !reFullSHA.MatchString(sha) {
-				writeError(w, http.StatusBadRequest, "not a full 40-hex commit sha: "+sha)
-				return
-			}
-		}
-		resp, err := d.Reads.DependencyChanges(r.Context(), shas)
-		if err != nil {
-			logError(d.Log, "dependency changes failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to read dependency changes")
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)

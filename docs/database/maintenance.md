@@ -101,19 +101,6 @@ erDiagram
     varchar trigger "not null, length 32"
     varchar work_item "length 64"
   }
-  %% mt_bump_dependency: qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtBumpDependency (service)
-  mt_bump_dependency {
-    uuid id PK "not null"
-    uuid bump_id FK "not null"
-    varchar ecosystem "not null, length 32"
-    varchar from_version "length 255"
-    varchar manifest_path "not null, length 512"
-    varchar name "not null, length 512"
-    integer position "not null"
-    varchar to_version "not null, length 255"
-    varchar upstream_repository "length 255"
-    text versions "not null"
-  }
   %% mt_dependency_edge: qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtDependencyEdge (service)
   mt_dependency_edge {
     varchar upstream_repository PK "not null, length 255"
@@ -347,6 +334,5 @@ erDiagram
   }
   mt_artifact_component }o--|| mt_artifact : "artifact_id"
   mt_artifact_edge }o--|| mt_artifact : "artifact_id"
-  mt_bump_dependency }o--|| mt_bump : "bump_id"
   mt_sbom_ticket_version }o--|| mt_sbom_ticket : "ticket_row"
 ```

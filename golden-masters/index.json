@@ -36,36 +36,6 @@
       ]
     },
     {
-      "name": "a bump that recorded its dependency changes",
-      "slug": "a-bump-that-recorded-its-dependency-changes",
-      "params": {
-        "sha": "d1e2b3a4c5d6e7f8091a2b3c4d5e6f708192a3b4"
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "listDependencyChanges",
-          "method": "GET",
-          "path": "/maintenance/api/dependency-changes",
-          "query": {
-            "sha": "{sha}"
-          },
-          "status": 200,
-          "file": "a-bump-that-recorded-its-dependency-changes/listDependencyChanges.json",
-          "frozen": {
-            "ids": [
-              "$.commits[*].bumpId"
-            ],
-            "instants": [],
-            "strings": [
-              "$.commits[*].branch"
-            ],
-            "listFilteredTo": null
-          }
-        }
-      ]
-    },
-    {
       "name": "a catalogue-wide scan",
       "slug": "a-catalogue-wide-scan",
       "params": {

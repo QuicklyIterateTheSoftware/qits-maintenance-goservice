@@ -31,7 +31,6 @@ func eJReadPaths(bumpID, scanID string) []string {
 		"/maintenance/api/dependencies/dependents?ecosystem=maven&name=" + url.QueryEscape(artifactNm),
 		"/maintenance/api/artifacts",
 		"/maintenance/api/artifacts/versions?type=maven&name=" + url.QueryEscape(artifactNm),
-		"/maintenance/api/dependency-changes?sha=" + bumpSHA,
 		"/maintenance/api/scans/" + scanID,
 		"/maintenance/api/adoption/by-release?repository=" + repoName + "&version=2026.901.1",
 		"/maintenance/api/adoption/latest?project=qits",

@@ -43,7 +43,6 @@ const (
 	stateNoExternalDepsMatchingGlob          = "no external dependencies matching a glob"
 	stateBumpThatChangedNothing              = "a bump that changed nothing"
 	stateFailedBump                          = "a failed bump"
-	stateBumpRecordedDependencyChanges       = "a bump that recorded its dependency changes"
 	stateNoSuchBump                          = "no such bump"
 	stateRepoWithPinsAndBumps                = "a repository with pins and bumps"
 	stateRepoWithNothingPinned               = "a repository with nothing pinned"
@@ -57,7 +56,6 @@ const (
 
 const (
 	constAdoptionVersion      = "2026.905.1"
-	constDependencyBumpSHA    = "d1e2b3a4c5d6e7f8091a2b3c4d5e6f708192a3b4"
 	constUnknownBumpID        = "0b0b0b0b-0000-4000-8000-00000000dead"
 	constBumpFoldSHA          = "0123456789abcdef0123456789abcdef01234567"
 	constPinnedRepository     = "contract-javalib"
@@ -148,7 +146,6 @@ func (s *providerStates) handlers() map[string]func() map[string]any {
 		stateNoExternalDepsMatchingGlob:         s.depsMatchingAGlob,
 		stateBumpThatChangedNothing:             s.bumpThatChangedNothing,
 		stateFailedBump:                         s.failedBump,
-		stateBumpRecordedDependencyChanges:      s.bumpThatRecordedItsDependencyChanges,
 		stateNoSuchBump:                         s.noSuchBump,
 		stateRepoWithPinsAndBumps:               s.repoWithPinsAndBumps,
 		stateRepoWithNothingPinned:              s.repoWithNothingPinned,
@@ -541,24 +538,6 @@ func (s *providerStates) failedBump() map[string]any {
 		timeFuture, nil, true,
 	)
 	return map[string]any{"bumpId": id}
-}
-
-func (s *providerStates) bumpThatRecordedItsDependencyChanges() map[string]any {
-	kind := "dependency-bump"
-	id := s.automationBump(
-		constRepository, kind, constAutomationBranchPref+kind+"/"+constRequestID, "SUCCEEDED",
-		"run-contract-1", "SUCCESS",
-		"pushed "+constDependencyBumpSHA[:12],
-		timeFuture, strPtr(constDependencyBumpSHA), false,
-	)
-	versJSON := `[{"version":"2026.1128.82456","releaseRequestQualifiedId":"qits-platform-access-monorepo-rr-269","tickets":["qits-2743"],"ticketsRead":true},{"version":"2026.1130.173024","releaseRequestQualifiedId":"qits-platform-access-monorepo-rr-275","tickets":[],"ticketsRead":false}]`
-	s.exec(`
-		INSERT INTO mt_bump_dependency (id, bump_id, position, ecosystem, manifest_path, name, from_version, to_version, upstream_repository, versions)
-		VALUES
-			($1, $2, 0, 'maven', 'service/pom.xml', 'eu.wohlben.qits:qits-platform-access-monorepo-pacts-qits-projects-service', '2026.1127.205740', '2026.1130.173024', 'qits-platform-access-monorepo', $3),
-			($4, $2, 1, 'maven', 'pom.xml', 'io.quarkus.platform:quarkus-bom', '3.40.0', '3.40.1', NULL, '[]')
-	`, uuid.NewString(), id, versJSON, uuid.NewString())
-	return map[string]any{"sha": constDependencyBumpSHA}
 }
 
 func (s *providerStates) noSuchBump() map[string]any {
