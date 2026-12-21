@@ -266,6 +266,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		log.Warn("the memory-limit triggers are off (QITS_MAINTENANCE_MEMORY_LIMIT_ENABLED=false): nothing asks for a memory limit")
 	}
 
+	// TODO(qits-4326): remove the one-off release-ledger backfill (qits-4316).
+	ledgerBackfill := &bus.LedgerBackfill{Q: queries, Scan: scanSvc, Since: bus.BackfillSince, Log: log}
 	listeners := bus.Listeners(bus.Deps{
 		Q:              queries,
 		Graph:          graphSvc,
@@ -280,7 +282,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 				}
 			})
 		},
-		Log: log,
+		Backfill: ledgerBackfill,
+		Log:      log,
 	})
 	esBus, err := eventstream.New(eventstream.Options{
 		Tokens:        tokens,
@@ -297,6 +300,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		return err
 	}
 	go esBus.Run(ctx)
+	// Resume the releases a previous process left owed.
+	ledgerBackfill.Kick()
 
 	// Rewrite every stored pin with this process's parser (qits-4066).
 	if _, err := scanSvc.RequestAtBoot(ctx); err != nil {

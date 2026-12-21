@@ -69,13 +69,16 @@ func TestJavaForeignEventContract_TheConsumerIdsAreStorageKeysAndAreSpelledOut(t
 		ConsumerRepositoryLifecycle: "maintenance-repository-lifecycle",
 		ConsumerCertificates:        "maintenance-certificates",
 		ConsumerMemoryLimit:         "maintenance-memory-limit",
+		// qits-4316: Go's own, with no Java ancestor.
+		ConsumerReleaseLedger:         "maintenance-release-ledger",
+		ConsumerReleaseLedgerBackfill: "maintenance-release-ledger-backfill",
 	} {
 		if got != want {
 			t.Errorf("consumer id %q, want %q", got, want)
 		}
 	}
 	seen := map[string]bool{}
-	for _, l := range Listeners(Deps{Certificate: holder(t)}) {
+	for _, l := range Listeners(Deps{Certificate: holder(t), Backfill: &LedgerBackfill{}}) {
 		if seen[l.ConsumerID] {
 			t.Errorf("two listeners claim %s", l.ConsumerID)
 		}
@@ -376,27 +379,5 @@ func TestJavaRepositoryLifecycleListener_ArchivedWhenTheNewNameRowAlreadyExists(
 	}
 	if n := scansRequested(t, pool, "archived_qits-a"); n != 1 {
 		t.Errorf("scans of the new name = %d, want 1", n)
-	}
-}
-
-// ScmEventListenerTest.aReleaseRecordsTheLedgerAtItsTagsCommitAndMovesNoGitlinkLatest
-// and anOlderReleaseArrivingLateStillGetsItsLedgerRow.
-func TestJavaScmEventListener_AReleaseRecordsTheLedgerAndMovesNoGitlinkLatest(t *testing.T) {
-	d, pool := releaseDeps(t)
-	h := handlerOf(t, d, ConsumerBranchTracking)
-	h(eventstream.Frame{Name: "SCMRelease", Payload: `{"repositoryName":"qits-a","version":"2026.1220.1","sha":"bbbbbbb"}`})
-	h(eventstream.Frame{Name: "SCMRelease", Payload: `{"repositoryName":"qits-a","version":"2026.1101.1","sha":"aaaaaaa"}`}) // late
-	for ver, sha := range map[string]string{"2026.1220.1": "bbbbbbb", "2026.1101.1": "aaaaaaa"} {
-		var got string
-		if err := pool.QueryRow(context.Background(),
-			`SELECT sha FROM mt_release WHERE repository = 'qits-a' AND version = $1`, ver).Scan(&got); err != nil || got != sha {
-			t.Errorf("release %s: sha %q (%v), want %s", ver, got, err, sha)
-		}
-	}
-	if n := cJCount(t, pool, `SELECT count(*) FROM mt_latest`); n != 0 {
-		t.Errorf("mt_latest rows = %d, want no gitlink latest", n)
-	}
-	if n := cJCount(t, pool, `SELECT count(*) FROM mt_branch`); n != 0 {
-		t.Errorf("mt_branch rows = %d, want none", n)
 	}
 }

@@ -1,6 +1,6 @@
-// Package bus wires the 5 durable eventstream consumers of qits-maintenance
-// (preserving the exact consumer IDs of qits-maintenance-service) plus the
-// certificate-reload listener.
+// Package bus wires the durable eventstream consumers of qits-maintenance
+// (preserving the exact consumer IDs of qits-maintenance-service), the release
+// ledger's own consumers (qits-4316) and the certificate-reload listener.
 package bus
 
 import (
@@ -47,6 +47,9 @@ type Deps struct {
 	// OnDeploy hands a DeploymentActive to the memory-limit trigger
 	// (qits-3831). It must not block: the check calls other services.
 	OnDeploy func(application string, finishedAt time.Time)
+	// Backfill, when set, adds the one-off release-ledger backfill consumer
+	// (qits-4316). TODO(qits-4326): remove with it.
+	Backfill *LedgerBackfill
 	Log      *slog.Logger
 }
 
@@ -65,6 +68,13 @@ func Listeners(d Deps) []eventstream.Listener {
 			Names:      []string{"SCMPush", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 				return handleScmEvent(ctx, d, f)
+			},
+		},
+		{
+			ConsumerID: ConsumerReleaseLedger,
+			Names:      []string{"SCMRelease"},
+			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
+				return handleReleaseLedger(ctx, d, f)
 			},
 		},
 		{
@@ -97,6 +107,16 @@ func Listeners(d Deps) []eventstream.Listener {
 				return nil
 			},
 		},
+	}
+	if d.Backfill != nil {
+		list = append(list, eventstream.Listener{
+			ConsumerID:      ConsumerReleaseLedgerBackfill,
+			Names:           []string{"SCMRelease"},
+			ReplayFromEpoch: true,
+			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
+				return d.Backfill.handle(ctx, f)
+			},
+		})
 	}
 	if d.Certificate != nil {
 		list = append(list, eventstream.Listener{
@@ -254,12 +274,14 @@ func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) er
 	return nil
 }
 
+// handleScmEvent rescans a repository a release or a push to main changed. The
+// release's ledger row and pins are maintenance-release-ledger's to record
+// (handleReleaseLedger), never a bare row here: a row without its pins is
+// what blinds the heal (qits-4316).
 func handleScmEvent(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
 		RepositoryName string `json:"repositoryName"`
 		Branch         string `json:"branch"`
-		Version        string `json:"version"`
-		Sha            string `json:"sha"`
 	}
 	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
 		return nil
@@ -270,23 +292,6 @@ func handleScmEvent(ctx context.Context, d Deps, f eventstream.Frame) error {
 	}
 	switch f.Name {
 	case "SCMRelease":
-		ver := strings.TrimSpace(p.Version)
-		sha := strings.TrimSpace(p.Sha)
-		if ver != "" && sha != "" {
-			occ := f.OccurredAt
-			if occ.IsZero() {
-				occ = time.Now().UTC()
-			}
-			_, _ = d.Q.UpsertRelease(ctx, store.UpsertReleaseParams{
-				ID:         uuid.NewString(),
-				Repository: repo,
-				Version:    ver,
-				Sha:        sha,
-				OccurredAt: occ,
-				OnMain:     false,
-			})
-			_, _ = d.Q.BumpAdoptionGeneration(ctx)
-		}
 		_, _ = d.Scan.Request(ctx, "INTERNAL", repo, "EVENT")
 	case "SCMPush":
 		if strings.TrimSpace(p.Branch) == "main" {

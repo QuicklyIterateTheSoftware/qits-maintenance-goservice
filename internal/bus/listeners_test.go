@@ -35,16 +35,18 @@ func holder(t *testing.T) *tlscert.Holder {
 
 func TestListenersDeclareEveryConsumerWithTheJavaIDs(t *testing.T) {
 	want := map[string]string{
-		ConsumerInternalLatest:      "SoftwareRelease",
-		ConsumerBranchTracking:      "SCMBranchCreated,SCMBranchDeleted,SCMPush,SCMRelease",
-		ConsumerReleaseFinalized:    "ReleaseRequestStateChanged",
-		ConsumerReleaseReleased:     "ReleaseRequestStateChanged",
-		ConsumerRepositoryLifecycle: "RepositoryArchived,RepositoryDeleted,RepositoryRenamed",
-		ConsumerMemoryLimit:         "DeploymentActive",
-		ConsumerCertificates:        "CertificateExpiring,CertificateIssued",
+		ConsumerInternalLatest:        "SoftwareRelease",
+		ConsumerBranchTracking:        "SCMBranchCreated,SCMBranchDeleted,SCMPush,SCMRelease",
+		ConsumerReleaseFinalized:      "ReleaseRequestStateChanged",
+		ConsumerReleaseReleased:       "ReleaseRequestStateChanged",
+		ConsumerRepositoryLifecycle:   "RepositoryArchived,RepositoryDeleted,RepositoryRenamed",
+		ConsumerMemoryLimit:           "DeploymentActive",
+		ConsumerCertificates:          "CertificateExpiring,CertificateIssued",
+		ConsumerReleaseLedger:         "SCMRelease",
+		ConsumerReleaseLedgerBackfill: "SCMRelease",
 	}
 	got := map[string]string{}
-	for _, l := range Listeners(Deps{Certificate: holder(t)}) {
+	for _, l := range Listeners(Deps{Certificate: holder(t), Backfill: &LedgerBackfill{}}) {
 		names := append([]string(nil), l.Names...)
 		sort.Strings(names)
 		got[l.ConsumerID] = strings.Join(names, ",")
@@ -60,10 +62,14 @@ func TestListenersDeclareEveryConsumerWithTheJavaIDs(t *testing.T) {
 			t.Errorf("%s names = %q, want %q (the pacts' listEvents names)", id, got[id], names)
 		}
 	}
-	// Without a certificate holder there is no certificates consumer.
+	// Without a certificate holder there is no certificates consumer, and
+	// without a backfill no backfill consumer.
 	for _, l := range Listeners(Deps{}) {
 		if l.ConsumerID == ConsumerCertificates {
 			t.Fatal("certificates consumer without a holder")
+		}
+		if l.ConsumerID == ConsumerReleaseLedgerBackfill {
+			t.Fatal("backfill consumer without a backfill")
 		}
 	}
 }
@@ -343,45 +349,27 @@ func TestReleaseReleasedListenerOnlyKeepsItsWatermark(t *testing.T) {
 	}
 }
 
+// maintenance-branch-tracking only rescans: a release's ledger row is
+// maintenance-release-ledger's (qits-4316), so this consumer writes none.
 func TestScmEvents(t *testing.T) {
 	d, pool := releaseDeps(t)
-	ctx := context.Background()
 	h := handlerOf(t, d, ConsumerBranchTracking)
-	occurred := time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)
 	before := generation(t, pool)
 
-	h(eventstream.Frame{Name: "SCMRelease", OccurredAt: occurred, Payload: `{"repositoryName":" qits-a ","version":"2026.1219.1","sha":"abc"}`})
-	h(eventstream.Frame{Name: "SCMRelease", Payload: `{"repositoryName":"qits-b","version":"2026.1219.2","sha":"def"}`}) // no occurredAt: now
-	h(eventstream.Frame{Name: "SCMRelease", Payload: `{"repositoryName":"qits-c","version":"2026.1219.3"}`})             // no sha: scan only
+	h(scmReleaseFrame("qits", "cat-a", " qits-a ", "2026.1219.1", "abc", time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)))
+	h(eventstream.Frame{Name: "SCMRelease", Payload: liveSCMRelease})
 	h(eventstream.Frame{Name: "SCMPush", Payload: `{"repositoryName":"qits-d","branch":"main"}`})
 	h(eventstream.Frame{Name: "SCMPush", Payload: `{"repositoryName":"qits-e","branch":"feature"}`})
 	h(eventstream.Frame{Name: "SCMBranchCreated", Payload: `{"repositoryName":"qits-f","branch":"main"}`})
 	h(eventstream.Frame{Name: "SCMPush", Payload: `{"branch":"main"}`})
 
-	type rel struct {
-		repo, ver, sha string
-		at             time.Time
-		onMain         bool
+	if n := countRows(t, pool, `SELECT count(*) FROM mt_release`); n != 0 {
+		t.Errorf("mt_release rows = %d, want none from branch tracking", n)
 	}
-	rows, err := pool.Query(ctx, `SELECT repository, version, sha, occurred_at, on_main FROM mt_release ORDER BY repository`)
-	if err != nil {
-		t.Fatal(err)
+	if g := generation(t, pool); g != before {
+		t.Errorf("generation = %d, want %d", g, before)
 	}
-	var got []rel
-	for rows.Next() {
-		var r rel
-		_ = rows.Scan(&r.repo, &r.ver, &r.sha, &r.at, &r.onMain)
-		got = append(got, r)
-	}
-	rows.Close()
-	if len(got) != 2 || got[0].repo != "qits-a" || got[0].ver != "2026.1219.1" || got[0].sha != "abc" || !got[0].at.Equal(occurred) || got[0].onMain ||
-		got[1].repo != "qits-b" || time.Since(got[1].at) > time.Minute {
-		t.Fatalf("releases = %+v", got)
-	}
-	if g := generation(t, pool); g != before+2 {
-		t.Errorf("generation = %d, want %d", g, before+2)
-	}
-	for repo, want := range map[string]int{"qits-a": 1, "qits-b": 1, "qits-c": 1, "qits-d": 1, "qits-e": 0, "qits-f": 0} {
+	for repo, want := range map[string]int{"qits-a": 1, "qits-maintenance-goservice": 1, "qits-d": 1, "qits-e": 0, "qits-f": 0} {
 		if n := scansRequested(t, pool, repo); n != want {
 			t.Errorf("scans of %s = %d, want %d", repo, n, want)
 		}

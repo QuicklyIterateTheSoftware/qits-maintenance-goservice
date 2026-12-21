@@ -109,9 +109,17 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 
 // AdoptionJourneyTest.aRedeliveryOfEveryFrameChangesNothingAboutTheAnswer: every
 // frame of a library's journey delivered a second time leaves the stored rows
-// and the by-release answer as they were.
+// and the by-release answer as they were. The released trees are read from
+// the git host by the ledger consumer (qits-4316): the frontend's carries the
+// library, the service's the frontend's commit as a gitlink.
 func TestJavaAdoptionJourney_ARedeliveryOfEveryFrameChangesNothingAboutTheAnswer(t *testing.T) {
-	d, pool := releaseDeps(t)
+	d, pool, gh := ledgerDeps(t)
+	gh.trees["aaaa"] = ghTree{}
+	gh.trees["f00dfeed"] = ghTree{files: map[string]string{"package.json": `{"dependencies":{"@qits/ui":"2026.1220.1"}}`}}
+	gh.trees["beef"] = ghTree{
+		files:    map[string]string{".gitmodules": "[submodule \"qits-x-frontend\"]\n\tpath = webui\n\turl = ../qits-x-frontend.git\n"},
+		gitlinks: map[string]string{"webui": "f00dfeed"},
+	}
 	ctx := context.Background()
 	exec := func(sql string, args ...any) {
 		t.Helper()
@@ -128,20 +136,23 @@ func TestJavaAdoptionJourney_ARedeliveryOfEveryFrameChangesNothingAboutTheAnswer
 		($2, 'qits-x-service', '.gitmodules', 'gitlink', 'qits-x-frontend', 'f00d', 'INTERNAL', 'submodule:webui')`, ids.New(), ids.New())
 
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	libRelease := scmReleaseFrame("qits", "cat-1", "qits-ui-jslib", "2026.1220.1", "aaaa", at)
+	feRelease := scmReleaseFrame("qits", "cat-2", "qits-x-frontend", "2026.1220.2", "f00dfeed", at.Add(time.Hour))
+	svcRelease := scmReleaseFrame("qits", "cat-3", "qits-x-service", "2026.1220.3", "beef", at.Add(2*time.Hour))
 	frames := []struct {
 		consumer string
 		frame    eventstream.Frame
 	}{
 		{ConsumerInternalLatest, eventstream.Frame{ID: ids.New().String(), Name: "SoftwareRelease", OccurredAt: at,
 			Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"2026.1220.1","repository":"cat-1"}`}},
-		{ConsumerBranchTracking, eventstream.Frame{ID: ids.New().String(), Name: "SCMRelease", OccurredAt: at,
-			Payload: `{"repositoryName":"qits-ui-jslib","version":"2026.1220.1","sha":"aaaa"}`}},
+		{ConsumerBranchTracking, libRelease},
+		{ConsumerReleaseLedger, libRelease},
 		{ConsumerReleaseFinalized, eventstream.Frame{ID: ids.New().String(), Name: "ReleaseRequestStateChanged", OccurredAt: at,
 			Payload: `{"state":"FINALIZED","repoId":"cat-1","repoName":"qits-ui-jslib","version":"2026.1220.1"}`}},
-		{ConsumerBranchTracking, eventstream.Frame{ID: ids.New().String(), Name: "SCMRelease", OccurredAt: at.Add(time.Hour),
-			Payload: `{"repositoryName":"qits-x-frontend","version":"2026.1220.2","sha":"f00dfeed"}`}},
-		{ConsumerBranchTracking, eventstream.Frame{ID: ids.New().String(), Name: "SCMRelease", OccurredAt: at.Add(2 * time.Hour),
-			Payload: `{"repositoryName":"qits-x-service","version":"2026.1220.3","sha":"beef"}`}},
+		{ConsumerBranchTracking, feRelease},
+		{ConsumerReleaseLedger, feRelease},
+		{ConsumerBranchTracking, svcRelease},
+		{ConsumerReleaseLedger, svcRelease},
 	}
 	deliver := func() {
 		for _, f := range frames {
@@ -177,13 +188,6 @@ func TestJavaAdoptionJourney_ARedeliveryOfEveryFrameChangesNothingAboutTheAnswer
 	}
 
 	deliver()
-	// The released trees the scans would read: the frontend carries the library, the service the frontend's sha.
-	var feRel, svcRel string
-	_ = pool.QueryRow(ctx, `SELECT id FROM mt_release WHERE repository = 'qits-x-frontend'`).Scan(&feRel)
-	_ = pool.QueryRow(ctx, `SELECT id FROM mt_release WHERE repository = 'qits-x-service'`).Scan(&svcRel)
-	exec(`INSERT INTO mt_release_pin (id, release_id, ecosystem, name, version) VALUES
-		($1, $2, 'npm', '@qits/ui', '2026.1220.1'), ($3, $4, 'gitlink', 'qits-x-frontend', 'f00dfeed')`, ids.New(), feRel, ids.New(), svcRel)
-
 	once := snap()
 	if len(once.Journey.Adopters) != 2 {
 		t.Fatalf("journey = %+v", once.Journey)
@@ -192,6 +196,9 @@ func TestJavaAdoptionJourney_ARedeliveryOfEveryFrameChangesNothingAboutTheAnswer
 		a := once.Journey.Adopters[i]
 		if a.State != adoption.StateAdopted || a.AdoptedVersion == nil || *a.AdoptedVersion != want {
 			t.Fatalf("adopter %d = %+v, want adopted at %s", i, a, want)
+		}
+		if wantAt := at.Add(time.Duration(i+1) * time.Hour); a.AdoptedAt == nil || !a.AdoptedAt.Equal(wantAt) {
+			t.Fatalf("adopter %d adopted at %v, want its release's time %v", i, a.AdoptedAt, wantAt)
 		}
 	}
 	if once.Latest != "2026.1220.1" || len(once.Published) != 1 || !once.Published[0].adopted {

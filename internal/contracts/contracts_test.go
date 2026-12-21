@@ -270,6 +270,9 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: bus.ConsumerRepositoryLifecycle, Names: []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted"}},
 				{ConsumerID: bus.ConsumerCertificates, Names: []string{tlscert.EventIssued, tlscert.EventExpiring}},
 				{ConsumerID: bus.ConsumerMemoryLimit, Names: []string{"DeploymentActive"}},
+				{ConsumerID: bus.ConsumerReleaseLedger, Names: []string{"SCMRelease"}},
+				// TODO(qits-4326): remove with the backfill.
+				{ConsumerID: bus.ConsumerReleaseLedgerBackfill, Names: []string{"SCMRelease"}, ReplayFromEpoch: true},
 			},
 		}),
 		deploymentsPact(t),
