@@ -258,10 +258,13 @@ func TestAdoptionPropagatesDatabaseFailures(t *testing.T) {
 		{"resolve canonical", "ResolveCanonicalRepository", 1, byRelease("2026.905.1")},
 		{"downstream closure", "DownstreamClosure", 1, byRelease("2026.905.1")},
 		{"root spellings", "ListRepositorySpellings", 1, byRelease("2026.905.1")},
+		// The second spellings / artifacts / release lookups are mid-lib's carried
+		// requirement (carriedCoordinateVersions at its adopting release 2026.907.1).
 		{"adopter spellings", "ListRepositorySpellings", 2, byRelease("2026.905.1")},
 		{"root artifacts", "ListArtifactsByRepositorySpellings", 1, byRelease("2026.905.1")},
 		{"adopter artifacts", "ListArtifactsByRepositorySpellings", 2, byRelease("2026.905.1")},
 		{"has release", "HasReleaseVersion", 1, byRelease("2026.930.1")},
+		{"adopter has release", "HasReleaseVersion", 1, byRelease("2026.905.1")},
 		{"repository statuses", "ListRepositories", 1, byRelease("2026.905.1")},
 		{"sbom adoption", "EarliestSbomAdoption", 1, byRelease("2026.905.1")},
 		{"ledger adoption", "EarliestReleasePinAdoption", 1, byRelease("2026.905.1")},

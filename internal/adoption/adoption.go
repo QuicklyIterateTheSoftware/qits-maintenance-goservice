@@ -153,7 +153,9 @@ func (s Service) ByRelease(ctx context.Context, spelling, ver string) (JourneyDT
 			})
 			continue
 		}
-		nextCoords, err := s.releaseCoordinateVersions(ctx, entry.Repository, m.version)
+		// An in-between repository passes the library on only through what it published
+		// at or after its adopting release m; the gitlink stays required at >= m.
+		nextCoords, err := s.carriedCoordinateVersions(ctx, entry.Repository, m.version)
 		if err != nil {
 			return JourneyDTO{}, err
 		}
@@ -343,10 +345,24 @@ func (s Service) repositoryStatuses(ctx context.Context, entries []graph.Downstr
 	return out, nil
 }
 
-// releaseCoordinateVersions mirrors Java ReleaseCoordinates.versionsOf:
-// returns each registry coordinate (excluding gitlink) at the newest version published
-// at or before ver, preserving firstSeen order. Returns empty if ver is unknown.
-func (s Service) releaseCoordinateVersions(ctx context.Context, repo, ver string) ([]coordVersion, error) {
+// coordinateHistory is every registry coordinate (excluding gitlink) a repository
+// published, each with its distinct versions in the ecosystem's own ascending order.
+type coordinateHistory struct {
+	coords []coordinateVersions
+}
+
+type coordinateVersions struct {
+	coord    coord
+	order    int      // index of the coordinate's first row, for a deterministic order
+	distinct []string // ascending in the ecosystem's own order
+	// firstSeen[i] is the earliest row index among distinct[0..i], as Java orders the
+	// at-or-before answer.
+	firstSeen []int
+}
+
+// history loads what repo published and reports whether ver is a version of repo at
+// all (an artifact or a ledger release). An unknown ver answers nil.
+func (s Service) history(ctx context.Context, repo, ver string) (*coordinateHistory, error) {
 	if strings.TrimSpace(repo) == "" || strings.TrimSpace(ver) == "" {
 		return nil, nil
 	}
@@ -397,11 +413,7 @@ func (s Service) releaseCoordinateVersions(ctx context.Context, repo, ver string
 		}
 	}
 
-	type foundCoord struct {
-		firstSeen int
-		cv        coordVersion
-	}
-	var found []foundCoord
+	h := &coordinateHistory{}
 	for _, c := range coordOrder {
 		rows := byCoord[c]
 		sort.SliceStable(rows, func(i, j int) bool {
@@ -427,6 +439,30 @@ func (s Service) releaseCoordinateVersions(ctx context.Context, repo, ver string
 				firstSeen[i] = firstSeen[i-1]
 			}
 		}
+		h.coords = append(h.coords, coordinateVersions{
+			coord: c, order: firstSeen[len(firstSeen)-1], distinct: distinct, firstSeen: firstSeen,
+		})
+	}
+	return h, nil
+}
+
+// releaseCoordinateVersions is the ROOT's requirement and mirrors Java
+// ReleaseCoordinates.versionsOf: each registry coordinate (excluding gitlink) at the
+// newest version published at or before ver, preserving firstSeen order. Publish-if-
+// changed means a package unchanged since an earlier release is still what ver
+// shipped of it, so the root counts it. Returns empty if ver is unknown.
+func (s Service) releaseCoordinateVersions(ctx context.Context, repo, ver string) ([]coordVersion, error) {
+	h, err := s.history(ctx, repo, ver)
+	if err != nil || h == nil {
+		return nil, err
+	}
+	type foundCoord struct {
+		firstSeen int
+		cv        coordVersion
+	}
+	var found []foundCoord
+	for _, cv := range h.coords {
+		c, distinct := cv.coord, cv.distinct
 		// Binary search for newest version <= ver.
 		low, high, at := 0, len(distinct)-1, -1
 		for low <= high {
@@ -442,12 +478,54 @@ func (s Service) releaseCoordinateVersions(ctx context.Context, repo, ver string
 			continue
 		}
 		found = append(found, foundCoord{
-			firstSeen: firstSeen[at],
+			firstSeen: cv.firstSeen[at],
 			cv:        coordVersion{coord: c, version: distinct[at]},
 		})
 	}
-	sort.Slice(found, func(i, j int) bool {
+	sort.SliceStable(found, func(i, j int) bool {
 		return found[i].firstSeen < found[j].firstSeen
+	})
+	out := make([]coordVersion, len(found))
+	for i, f := range found {
+		out[i] = f.cv
+	}
+	return out, nil
+}
+
+// carriedCoordinateVersions is the requirement an IN-BETWEEN repository passes on from
+// its adopting release m (qits-4331). m is the earliest release of the repository that
+// carries the library, so a package it last published before m was built by a release
+// that did not carry it, and pinning that package proves nothing. Each registry
+// coordinate (excluding gitlink) is therefore required at the oldest version published
+// at or after m, and a coordinate with nothing published since m is left out. The root
+// keeps the at-or-before rule (releaseCoordinateVersions). The retired Java
+// AdoptionEvaluator applied the root's rule at every hop and so had the same flaw; this
+// is a fix, not a parity regression. Returns empty if m is unknown.
+func (s Service) carriedCoordinateVersions(ctx context.Context, repo, m string) ([]coordVersion, error) {
+	h, err := s.history(ctx, repo, m)
+	if err != nil || h == nil {
+		return nil, err
+	}
+	type foundCoord struct {
+		order int
+		cv    coordVersion
+	}
+	var found []foundCoord
+	for _, cv := range h.coords {
+		c, distinct := cv.coord, cv.distinct
+		at := sort.Search(len(distinct), func(i int) bool {
+			return version.Compare(c.ecosystem, distinct[i], m) >= 0
+		})
+		if at == len(distinct) {
+			continue
+		}
+		found = append(found, foundCoord{
+			order: cv.order,
+			cv:    coordVersion{coord: c, version: distinct[at]},
+		})
+	}
+	sort.SliceStable(found, func(i, j int) bool {
+		return found[i].order < found[j].order
 	})
 	out := make([]coordVersion, len(found))
 	for i, f := range found {
