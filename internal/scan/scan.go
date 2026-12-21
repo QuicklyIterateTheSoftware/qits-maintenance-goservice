@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
@@ -646,6 +647,8 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	s.recordDeploymentFiles(ctx, entry, headSha, tree, maintCfg.MemoryLimit)
 
 	s.markReleasesOnMain(ctx, entry, headSha)
+
+	s.recordGitlinkLatest(ctx, entry, branch, headSha)
 }
 
 // recordDeploymentFiles replaces the repository's mt_deployment_file rows with
@@ -757,6 +760,131 @@ func (s Service) markReleasesOnMain(ctx context.Context, entry CatalogEntry, hea
 			}
 		}
 	}
+}
+
+// recordGitlinkLatest sets the repository's gitlink mt_latest row to the
+// ledger release its main head headSha carries (Java MainHeadLatest, qits-1257
+// and qits-1823). It runs for every OK repository, since any repository may be
+// gitlinked by another; it is the only writer of gitlink latest rows.
+//
+// The ledger labels a known commit, it never finds the newest release: the
+// release whose sha is the head, the highest version where two tags name one
+// commit. The row is overwritten rather than moved forward, because repairing
+// a row that names a release main never received is a move backwards. A head
+// that carries no release the ledger knows leaves the row as it was.
+//
+// A head that labels OLDER than the row may be a stale read of main, so the git
+// host is asked whether the branch (by name, resolved afresh) contains the
+// row's commit: yes keeps the row, no overwrites it, and no answer, or no
+// catalog id to ask under, keeps it until a later scan decides.
+//
+// Deliberate difference from Java: there is no event-time writer. Java wrote
+// this row on a main push as well, to get ahead of its scan debounce; here
+// every main SCMPush, SCMRelease and finalize requests its own scan, with no
+// debounce, so the scan is the one writer. Java's boot reconcile is the boot
+// scan (RequestAtBoot). Store errors are logged and the scan goes on, as for
+// the surrounding scan writes.
+func (s Service) recordGitlinkLatest(ctx context.Context, entry CatalogEntry, branch, headSha string) {
+	rels, err := s.Q.ListReleasesByRepository(ctx, entry.Name)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("failed to list releases for the gitlink latest", "repository", entry.Name, "error", err)
+		}
+		return
+	}
+	found := ""
+	for _, rel := range rels {
+		if rel.Version == "" || !pending.SameGitlinkSha(rel.Sha, headSha) {
+			continue
+		}
+		if found == "" || version.Newer(version.EcosystemGitlink, found, rel.Version) {
+			found = rel.Version
+		}
+	}
+
+	row, err := s.Q.GetLatest(ctx, store.GetLatestParams{Lower: version.EcosystemGitlink, Name: entry.Name})
+	exists := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if s.Log != nil {
+			s.Log.Warn("failed to read the gitlink latest", "repository", entry.Name, "error", err)
+		}
+		return
+	}
+	rowLatest, rowSha := "", ""
+	if exists && row.Latest != nil {
+		rowLatest = *row.Latest
+	}
+	if exists && row.SourceUrl != nil {
+		rowSha, _ = pending.ReadGitlinkSha(*row.SourceUrl)
+	}
+
+	if found == "" {
+		if s.Log != nil {
+			s.Log.Debug("the main head carries no release the ledger knows; the gitlink latest is left as it was",
+				"repository", entry.Name, "head", headSha, "latest", rowLatest)
+		}
+		return
+	}
+	if rowLatest == found && rowSha != "" && pending.SameGitlinkSha(rowSha, headSha) {
+		return
+	}
+	if rowLatest != "" && rowSha != "" && version.Newer(version.EcosystemGitlink, found, rowLatest) {
+		if s.staleHead(ctx, entry, branch, headSha, found, rowLatest, rowSha) {
+			return
+		}
+	}
+	src := pending.FormatGitlinkSha(headSha)
+	if err := s.Q.UpsertLatest(ctx, store.UpsertLatestParams{
+		ID:        uuid.NewString(),
+		Ecosystem: version.EcosystemGitlink,
+		Name:      entry.Name,
+		Latest:    &found,
+		CheckedAt: s.now(),
+		SourceUrl: &src,
+	}); err != nil {
+		if s.Log != nil {
+			s.Log.Warn("failed to write the gitlink latest", "repository", entry.Name, "version", found, "error", err)
+		}
+		return
+	}
+	if s.Log != nil {
+		s.Log.Info("the gitlink latest is the release the main head carries",
+			"repository", entry.Name, "version", found, "head", headSha, "was", rowLatest)
+	}
+}
+
+// staleHead says that a head labelling headVersion, older than the row's
+// rowLatest at rowSha, is a stale read and the row stays (qits-1823): the
+// branch contains the row's commit, or that cannot be asked or answered.
+func (s Service) staleHead(ctx context.Context, entry CatalogEntry, branch, headSha, headVersion, rowLatest, rowSha string) bool {
+	repoID := strings.TrimSpace(entry.CatalogID)
+	if repoID == "" {
+		if s.Log != nil {
+			s.Log.Warn("the main head labels older than the gitlink latest and there is no catalog id to ask whether main contains the row's commit; the row is kept",
+				"repository", entry.Name, "head", headSha, "headVersion", headVersion, "latest", rowLatest, "latestSha", rowSha)
+		}
+		return true
+	}
+	contained, err := s.GitHost.Contains(ctx, repoID, rowSha, branch)
+	switch {
+	case err != nil:
+		if s.Log != nil {
+			s.Log.Warn("the main head labels older than the gitlink latest and whether main contains the row's commit could not be read; the row is kept",
+				"repository", entry.Name, "head", headSha, "headVersion", headVersion, "latest", rowLatest, "latestSha", rowSha, "error", err)
+		}
+		return true
+	case contained:
+		if s.Log != nil {
+			s.Log.Warn("the main head labels older than the gitlink latest, which main already contains: the head read was stale and the row is kept",
+				"repository", entry.Name, "head", headSha, "headVersion", headVersion, "latest", rowLatest, "latestSha", rowSha)
+		}
+		return true
+	}
+	if s.Log != nil {
+		s.Log.Info("the gitlink latest is not on main; it moves back to the release the main head carries",
+			"repository", entry.Name, "latest", rowLatest, "latestSha", rowSha, "headVersion", headVersion, "head", headSha)
+	}
+	return false
 }
 
 // readManifests reads every manifest the tree lists at ref and parses its pins.
