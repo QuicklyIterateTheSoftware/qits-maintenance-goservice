@@ -183,9 +183,11 @@ func TestSoftwareReleaseRecordsTheArtifactUnderItsCanonicalRepository(t *testing
 	d, pool := releaseDeps(t)
 	ctx := context.Background()
 	// The repository was renamed: the old spelling is ABSENT, the new one OK, same catalog id.
+	// The slug the release names resolves through the canonical row to its project UUID.
 	if _, err := pool.Exec(ctx, `
-		INSERT INTO mt_repository (name, catalog_id, archetype, status) VALUES
-		('qits-old', 'cat-1', 'LIBRARY', 'ABSENT'), ('qits-new', 'cat-1', 'LIBRARY', 'OK')`); err != nil {
+		INSERT INTO mt_repository (name, project, catalog_id, archetype, status) VALUES
+		('qits-old', 'qits', 'cat-1', 'LIBRARY', 'ABSENT'),
+		('qits-new', '0f9d4a1c-1111-4c3e-9a55-0000000000aa', 'cat-1', 'LIBRARY', 'OK')`); err != nil {
 		t.Fatal(err)
 	}
 	occurred := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
@@ -202,7 +204,7 @@ func TestSoftwareReleaseRecordsTheArtifactUnderItsCanonicalRepository(t *testing
 		t.Fatal(err)
 	}
 	if eco != "go" || name != "qits.wohlben.eu/qits-x-golib" || ver != "2026.1220.1" || repo != "qits-new" ||
-		project != "qits" || section != "main" || !at.Equal(occurred) {
+		project != "0f9d4a1c-1111-4c3e-9a55-0000000000aa" || section != "main" || !at.Equal(occurred) {
 		t.Errorf("artifact = %s %s %s repo=%s project=%s section=%s at=%v", eco, name, ver, repo, project, section, at)
 	}
 	// Published under the spelling the event carried; no finalize yet, so not adopted.

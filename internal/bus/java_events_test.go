@@ -131,11 +131,12 @@ func TestJavaSoftwareReleaseListener_Origin(t *testing.T) {
 		origin string
 		want   cJArtifact
 	}{
+		// A slug the unknown repository cannot resolve is stored as none, never verbatim (qits-4319).
 		"project section and run reach the row": {`,"projectId":"qits","section":"main","runId":"` + run + `"`,
-			cJArtifact{"qits-unknown", "qits", "main", run, "PENDING"}},
+			cJArtifact{"qits-unknown", "", "main", run, "PENDING"}},
 		"without origin fields: none": {``, cJArtifact{"qits-unknown", "", "", "", "PENDING"}},
 		"a run id that is not a uuid is dropped": {`,"projectId":"qits","section":"main","runId":"run-42"`,
-			cJArtifact{"qits-unknown", "qits", "main", "", "PENDING"}},
+			cJArtifact{"qits-unknown", "", "main", "", "PENDING"}},
 		"a uuid project with an unknown repository is kept": {`,"projectId":"` + project + `"`,
 			cJArtifact{"qits-unknown", project, "", "", "PENDING"}},
 	} {
@@ -149,6 +150,48 @@ func TestJavaSoftwareReleaseListener_Origin(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Errorf("artifact = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// SoftwareReleaseListenerTest: aDaemonReleaseNamingItsProjectBySlugIsStoredUnderTheUuid,
+// aSlugThatDoesNotResolveIsStoredWithNoProjectRatherThanVerbatim,
+// aUuidIsKeptEvenWhenTheRepositoryIsUnknown (qits-4319). A release's project
+// is resolved through its repository's row, whose project is the UUID.
+func TestJavaSoftwareReleaseListener_TheProjectIsItsUuidNeverASlug(t *testing.T) {
+	const project = "0f9d4a1c-1111-4c3e-9a55-0000000000aa"
+	const other = "7c1e2b3a-2222-4c3e-9a55-0000000000bb"
+	for name, tc := range map[string]struct {
+		repoProject string // "" seeds no repository row
+		origin      string
+		want        string
+	}{
+		"a daemon release naming its project by slug is stored under the uuid": {project, `,"projectId":"qits"`, project},
+		"a release naming no project takes its repository's":                   {project, ``, project},
+		"a slug that does not resolve is stored with no project":               {"", `,"projectId":"qits"`, ""},
+		"a repository whose own project is a slug resolves nothing":            {"qits", `,"projectId":"qits"`, ""},
+		"a uuid is kept even when the repository is unknown":                   {"", `,"projectId":"` + project + `"`, project},
+		"a uuid the release names wins over the repository's":                  {other, `,"projectId":"` + project + `"`, project},
+		"a uuid in capitals is stored in its canonical spelling":               {"", `,"projectId":"0F9D4A1C-1111-4C3E-9A55-0000000000AA"`, project},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, pool := releaseDeps(t)
+			if tc.repoProject != "" {
+				if _, err := pool.Exec(context.Background(), `
+					INSERT INTO mt_repository (name, project, catalog_id, archetype, status, dependency_bumps)
+					VALUES ('qits-x-daemon', $1, 'cat-1', 'DAEMON', 'OK', true)`, tc.repoProject); err != nil {
+					t.Fatal(err)
+				}
+			}
+			handlerOf(t, d, ConsumerInternalLatest)(eventstream.Frame{Name: "SoftwareRelease",
+				Payload: `{"packageType":"daemon","packageName":"qits-x-daemon","version":"2026.1220.1","repository":"qits-x-daemon"` + tc.origin + `}`})
+			got, ok := cJArtifactRow(t, pool, "daemon", "qits-x-daemon", "2026.1220.1")
+			if !ok {
+				t.Fatal("no artifact row")
+			}
+			if got.project != tc.want {
+				t.Errorf("project = %q, want %q", got.project, tc.want)
 			}
 		})
 	}

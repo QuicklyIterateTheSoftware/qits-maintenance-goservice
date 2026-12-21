@@ -115,7 +115,67 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 5 {
-		t.Fatalf("Apply applied %d migrations, want 5", applied)
+	if applied != 6 {
+		t.Fatalf("Apply applied %d migrations, want 6", applied)
 	}
 }
+
+// V0006 (qits-4319) forgets every artifact project that is not a UUID, and
+// keeps the UUIDs and the rows with none.
+func TestV0006ArtifactProjectUUIDOnly(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := pgxpool.ParseConfig(pgtest.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, "CREATE DATABASE mt_mig_v0006_test"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = "mt_mig_v0006_test"
+	pool, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	for _, name := range []string{"V0001__init.sql", "V0002__classify_presection_contracts.sql", "V0003__provider_claims.sql",
+		"V0004__deployment_files.sql", "V0005__memory_limit_asks.sql"} {
+		sql, err := fs.ReadFile(FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	const id = "0f9d4a1c-1111-4c3e-9a55-0000000000aa"
+	rows := map[string]*string{"slug": strp("qits"), "uuid": strp(id), "upper": strp("0F9D4A1C-1111-4C3E-9A55-0000000000AA"), "none": nil, "almost": strp(id + "x")}
+	for name, project := range rows {
+		if _, err := pool.Exec(ctx, `INSERT INTO mt_artifact (id, ecosystem, name, version, project_id, occurred_at, sbom_status)
+			VALUES ($1, 'maven', $2, '1.0', $3, now(), 'PENDING')`, uuid.NewString(), name, project); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sql, err := fs.ReadFile(FS, "V0006__artifact_project_uuid_only.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]*string{"slug": nil, "uuid": strp(id), "upper": rows["upper"], "none": nil, "almost": nil} {
+		var got *string
+		if err := pool.QueryRow(ctx, `SELECT project_id FROM mt_artifact WHERE name = $1`, name).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s: project_id = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func strp(s string) *string { return &s }

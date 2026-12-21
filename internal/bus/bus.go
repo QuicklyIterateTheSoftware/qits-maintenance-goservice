@@ -217,8 +217,12 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 		}
 	}
 
+	project, err := projectOf(ctx, d, p.ProjectID, canonicalRepo)
+	if err != nil {
+		return err
+	}
 	origin := sbom.ReleaseOrigin{
-		ProjectID: optStr(p.ProjectID),
+		ProjectID: project,
 		Section:   optStr(p.Section),
 		RunID:     optUUID(p.RunID),
 	}
@@ -527,6 +531,50 @@ func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, source
 		return fmt.Errorf("advance latest of %s %s to %s: %w", eco, name, newVer, err)
 	}
 	return nil
+}
+
+// projectOf answers the project a release is stored under: always its UUID,
+// never a slug. mt_artifact.project_id keys the SBOM tickets, so a slug
+// release and a UUID release of one package would otherwise file two. A UUID
+// the event carries is kept, even for a repository this inventory does not
+// hold; anything else is resolved through the repository's own row, whose
+// project the catalog gives as a UUID. A project that does not resolve is
+// stored as none, and the SBOM check falls back to the repository then.
+func projectOf(ctx context.Context, d Deps, raw, repository string) (*string, error) {
+	if id, ok := canonicalUUID(raw); ok {
+		return &id, nil
+	}
+	if repository == "" {
+		return nil, nil
+	}
+	row, err := d.Q.GetRepository(ctx, repository)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project of %s: %w", repository, err)
+	}
+	if row.Project == nil {
+		return nil, nil
+	}
+	if id, ok := canonicalUUID(*row.Project); ok {
+		return &id, nil
+	}
+	return nil, nil
+}
+
+// canonicalUUID reads s as a UUID in its 36-character form and answers it in
+// lower case.
+func canonicalUUID(s string) (string, bool) {
+	t := strings.TrimSpace(s)
+	if len(t) != 36 {
+		return "", false
+	}
+	id, err := uuid.Parse(t)
+	if err != nil {
+		return "", false
+	}
+	return id.String(), true
 }
 
 // optUUID keeps a run id only when it is a UUID: mt_artifact.run_id is a uuid
