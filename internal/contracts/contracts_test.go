@@ -267,7 +267,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 				{ConsumerID: bus.ConsumerBranchTracking, Names: []string{"SCMPush", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"}},
 				{ConsumerID: bus.ConsumerReleaseFinalized, Names: []string{"ReleaseRequestStateChanged"}},
 				{ConsumerID: bus.ConsumerReleaseReleased, Names: []string{"ReleaseRequestStateChanged"}},
-				{ConsumerID: bus.ConsumerRepositoryLifecycle, Names: []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted"}},
+				{ConsumerID: bus.ConsumerRepositoryLifecycle, Names: []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted", "RepositoryUnarchived"}},
 				{ConsumerID: bus.ConsumerCertificates, Names: []string{tlscert.EventIssued, tlscert.EventExpiring}},
 				{ConsumerID: bus.ConsumerMemoryLimit, Names: []string{"DeploymentActive"}},
 			},

@@ -39,7 +39,7 @@ func TestListenersDeclareEveryConsumerWithTheJavaIDs(t *testing.T) {
 		ConsumerBranchTracking:      "SCMBranchCreated,SCMBranchDeleted,SCMPush,SCMRelease",
 		ConsumerReleaseFinalized:    "ReleaseRequestStateChanged",
 		ConsumerReleaseReleased:     "ReleaseRequestStateChanged",
-		ConsumerRepositoryLifecycle: "RepositoryArchived,RepositoryDeleted,RepositoryRenamed",
+		ConsumerRepositoryLifecycle: "RepositoryArchived,RepositoryDeleted,RepositoryRenamed,RepositoryUnarchived",
 		ConsumerMemoryLimit:         "DeploymentActive",
 		ConsumerCertificates:        "CertificateExpiring,CertificateIssued",
 	}

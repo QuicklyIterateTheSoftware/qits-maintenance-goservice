@@ -88,7 +88,7 @@ func Listeners(d Deps) []eventstream.Listener {
 		},
 		{
 			ConsumerID: ConsumerRepositoryLifecycle,
-			Names:      []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted"},
+			Names:      []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted", "RepositoryUnarchived"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 				return settleOrOwe(d, f, handleRepositoryLifecycle(ctx, d, f))
 			},
@@ -361,9 +361,9 @@ func handleScmEvent(ctx context.Context, d Deps, f eventstream.Frame) error {
 	return nil
 }
 
-// handleRepositoryLifecycle reads qits-githost's payloads: RepositoryArchived
-// and RepositoryRenamed carry oldName and newName, RepositoryDeleted carries
-// repositoryId and, when the row had one, name.
+// handleRepositoryLifecycle reads qits-githost's payloads: RepositoryArchived,
+// RepositoryUnarchived and RepositoryRenamed carry oldName and newName,
+// RepositoryDeleted carries repositoryId and, when the row had one, name.
 func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
 		RepositoryID string `json:"repositoryId"`
@@ -396,6 +396,22 @@ func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame)
 		}
 		if len(names) > 0 {
 			return retire(ctx, d, names, "ABSENT")
+		}
+	case "RepositoryUnarchived":
+		// Unarchiving renames archived_<x> back to <x>. The archived_ row is
+		// retired as ABSENT, like any name the catalog no longer lists, and
+		// the restored name is scanned at once: the scan rebuilds its row,
+		// pins and groups from the catalog, since a row is keyed by its name
+		// and is not renamed back. qits-githost publishes a RepositoryRenamed
+		// with the same names right after, which repeats both steps
+		// harmlessly.
+		if old := strings.TrimSpace(p.OldName); old != "" {
+			if err := retire(ctx, d, []string{old}, "ABSENT"); err != nil {
+				return err
+			}
+		}
+		if nw := strings.TrimSpace(p.NewName); nw != "" {
+			return requestScan(ctx, d, nw)
 		}
 	case "RepositoryRenamed":
 		if old := strings.TrimSpace(p.OldName); old != "" {

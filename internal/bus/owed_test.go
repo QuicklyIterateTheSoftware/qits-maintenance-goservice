@@ -143,6 +143,13 @@ func owedScenarios() []owedScenario {
 			seed: seedRepos,
 		},
 		{
+			name:     "RepositoryUnarchived",
+			consumer: ConsumerRepositoryLifecycle,
+			frame: eventstream.Frame{ID: "e-unarchived", Name: "RepositoryUnarchived",
+				Payload: `{"oldName":"qits-app","newName":"qits-app-restored"}`},
+			seed: seedRepos,
+		},
+		{
 			name:     "RepositoryArchived",
 			consumer: ConsumerRepositoryLifecycle,
 			frame: eventstream.Frame{ID: "e-archived", Name: "RepositoryArchived",

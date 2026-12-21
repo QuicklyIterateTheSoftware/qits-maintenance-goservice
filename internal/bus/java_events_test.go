@@ -435,6 +435,45 @@ func TestJavaRepositoryLifecycleListener_ArchivedWhenTheNewNameRowAlreadyExists(
 	}
 }
 
+// RepositoryLifecycleListenerTest.repositoryUnarchivedRenamesBackMovesOutOfArchivedAndQueuesImmediateScan
+// (qits-4319): the archived_ row is retired and the restored name is scanned
+// at once, rather than on its next push or full scan. Go keys a row by its
+// name and lets the scan rebuild the restored one from the catalog instead of
+// renaming the row back (diverged by design).
+func TestJavaRepositoryLifecycleListener_UnarchivedRetiresTheArchivedRowAndScansTheRestoredName(t *testing.T) {
+	d, pool := lifecycleDeps(t, map[string]string{"archived_qits-a": "cat-1", "qits-other": "cat-2"})
+	if _, err := pool.Exec(context.Background(), `UPDATE mt_repository SET status = 'ARCHIVED' WHERE name = 'archived_qits-a'`); err != nil {
+		t.Fatal(err)
+	}
+	handlerOf(t, d, ConsumerRepositoryLifecycle)(eventstream.Frame{Name: "RepositoryUnarchived",
+		Payload: `{"projectId":"qits","repositoryId":"cat-1","oldName":"archived_qits-a","newName":"qits-a"}`})
+	assertRetired(t, pool, "archived_qits-a", "ABSENT")
+	assertRetired(t, pool, "qits-other", "OK")
+	if n := scansRequested(t, pool, "qits-a"); n != 1 {
+		t.Errorf("scans of the restored name = %d, want 1", n)
+	}
+}
+
+// qits-githost publishes RepositoryUnarchived and then RepositoryRenamed with
+// the same names; the pair, each delivered twice, leaves what one Unarchived
+// leaves, apart from the repeated scan requests.
+func TestRepositoryUnarchivedThenRenamedDeliveredTwiceConverges(t *testing.T) {
+	d, pool := lifecycleDeps(t, map[string]string{"archived_qits-a": "cat-1"})
+	handle := handlerOf(t, d, ConsumerRepositoryLifecycle)
+	payload := `{"repositoryId":"cat-1","oldName":"archived_qits-a","newName":"qits-a"}`
+	for range 2 {
+		handle(eventstream.Frame{Name: "RepositoryUnarchived", Payload: payload})
+		handle(eventstream.Frame{Name: "RepositoryRenamed", Payload: payload})
+	}
+	assertRetired(t, pool, "archived_qits-a", "ABSENT")
+	if n := cJCount(t, pool, `SELECT count(*) FROM mt_repository WHERE name = 'qits-a'`); n != 0 {
+		t.Errorf("rows of the restored name = %d, want none until its scan", n)
+	}
+	if n := scansRequested(t, pool, "qits-a"); n != 4 {
+		t.Errorf("scans of the restored name = %d, want one per delivery", n)
+	}
+}
+
 // ScmEventListenerTest.aReleaseRecordsTheLedgerAtItsTagsCommitAndMovesNoGitlinkLatest
 // and anOlderReleaseArrivingLateStillGetsItsLedgerRow.
 func TestJavaScmEventListener_AReleaseRecordsTheLedgerAndMovesNoGitlinkLatest(t *testing.T) {

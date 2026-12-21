@@ -454,7 +454,7 @@
           }
         }
       },
-      "description": "eventstream.Bus.CatchUp(maintenance-repository-lifecycle): listEvents (3 names)",
+      "description": "eventstream.Bus.CatchUp(maintenance-repository-lifecycle): listEvents (4 names)",
       "pending": false,
       "providerStates": [
         {
@@ -469,7 +469,7 @@
             "200"
           ],
           "name": [
-            "RepositoryArchived,RepositoryDeleted,RepositoryRenamed"
+            "RepositoryArchived,RepositoryDeleted,RepositoryRenamed,RepositoryUnarchived"
           ],
           "order": [
             "stored"
@@ -1090,7 +1090,7 @@
           }
         }
       },
-      "description": "eventstream.Bus.initialize(maintenance-repository-lifecycle): listEvents (3 names)",
+      "description": "eventstream.Bus.initialize(maintenance-repository-lifecycle): listEvents (4 names)",
       "pending": false,
       "providerStates": [
         {
@@ -1105,7 +1105,7 @@
             "1"
           ],
           "name": [
-            "RepositoryArchived,RepositoryDeleted,RepositoryRenamed"
+            "RepositoryArchived,RepositoryDeleted,RepositoryRenamed,RepositoryUnarchived"
           ]
         }
       },
