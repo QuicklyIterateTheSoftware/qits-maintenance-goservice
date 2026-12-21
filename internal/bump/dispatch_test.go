@@ -23,6 +23,10 @@ import (
 
 var noon = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
+// emptyFold is qits-release's empty-fold withdrawal detail (EmptyFoldDetail),
+// as the live ReleaseRequestStateChanged carries it.
+const emptyFold = "Withdrawn: the fold adds nothing to main once its source automations ran; nothing to build or release (publish only if changed)"
+
 // estate is a migrated database plus the helpers that seed owed repositories.
 type estate struct {
 	t    *testing.T
@@ -558,13 +562,25 @@ func TestHeld(t *testing.T) {
 			setup: func(e *estate, _ *scripted) {
 				e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "app", Opened: true,
 					Purpose: ptr("MAIN_ONLY"), Changes: ptr(changesJSON(e.t, "app")), OpenedAt: ptrTime(noon.Add(-6 * time.Hour)),
-					WithdrawnAt: ptrTime(noon.Add(-5 * time.Hour))})
+					WithdrawnAt: ptrTime(noon.Add(-5 * time.Hour)), WithdrawnReason: ptr(emptyFold)})
 			}},
 		{name: "withdrawn beyond the hold", held: false, hold: time.Hour,
 			setup: func(e *estate, _ *scripted) {
 				e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "app", Opened: true,
 					Purpose: ptr("MAIN_ONLY"), Changes: ptr(changesJSON(e.t, "app")), OpenedAt: ptrTime(noon.Add(-6 * time.Hour)),
-					WithdrawnAt: ptrTime(noon.Add(-2 * time.Hour))})
+					WithdrawnAt: ptrTime(noon.Add(-2 * time.Hour)), WithdrawnReason: ptr(emptyFold)})
+			}},
+		{name: "withdrawn by a person", held: false,
+			setup: func(e *estate, _ *scripted) {
+				e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "app", Opened: true,
+					Purpose: ptr("MAIN_ONLY"), Changes: ptr(changesJSON(e.t, "app")), OpenedAt: ptrTime(noon.Add(-time.Hour)),
+					WithdrawnAt: ptrTime(noon), WithdrawnReason: ptr("Withdrawn by alice")})
+			}},
+		{name: "withdrawn without a reason", held: false,
+			setup: func(e *estate, _ *scripted) {
+				e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "app", Opened: true,
+					Purpose: ptr("MAIN_ONLY"), Changes: ptr(changesJSON(e.t, "app")), OpenedAt: ptrTime(noon.Add(-time.Hour)),
+					WithdrawnAt: ptrTime(noon)})
 			}},
 	}
 	for _, c := range cases {

@@ -2,6 +2,7 @@ package bus
 
 import (
 	"context"
+	"encoding/json"
 	"sort"
 	"strings"
 	"testing"
@@ -337,13 +338,87 @@ func TestFinalizedWithoutRepositoryOrVersionOnlyRescans(t *testing.T) {
 	}
 }
 
-func TestReleaseReleasedListenerOnlyKeepsItsWatermark(t *testing.T) {
+// seedMemo remembers a main-only request the dispatcher opened.
+func seedMemo(t *testing.T, pool *db.Pool, id string) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(), `INSERT INTO mt_release_request
+		(request_id, repository, opened, purpose, branch, changes, opened_at, updated_at)
+		VALUES ($1, 'qits-a', true, 'MAIN_ONLY', 'main', '[]', now(), now())`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func withdrawal(t *testing.T, pool *db.Pool, id string) (*time.Time, *string) {
+	t.Helper()
+	var at *time.Time
+	var reason *string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT withdrawn_at, withdrawn_reason FROM mt_release_request WHERE request_id = $1`, id).Scan(&at, &reason); err != nil {
+		t.Fatal(err)
+	}
+	return at, reason
+}
+
+// maintenance-release-released records a WITHDRAWN on the request's memo
+// (qits-4317): its detail is the reason and changedAt the time; the first
+// withdrawal recorded wins, a request with no memo is not ours, and any
+// other state writes nothing.
+func TestReleaseWithdrawnRecordsTheMemo(t *testing.T) {
+	const emptyFold = "Withdrawn: the fold adds nothing to main once its source automations ran; nothing to build or release (publish only if changed)"
 	d, pool := releaseDeps(t)
+	seedMemo(t, pool, "rr-1")
+	h := handlerOf(t, d, ConsumerReleaseReleased)
+	frame := func(state, id, detail, changedAt string) eventstream.Frame {
+		b, _ := json.Marshal(map[string]any{"state": state, "previousState": "FOLDED", "releaseRequestId": id,
+			"repoId": "cat-1", "repoName": "qits-a", "branches": []string{"main"}, "detail": detail, "changedAt": changedAt})
+		return eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: string(b)}
+	}
+	changed := time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC)
+
+	for _, state := range []string{"FINALIZED", "RELEASED", "FOLDED", ""} {
+		h(frame(state, "rr-1", emptyFold, changed.Format(time.RFC3339Nano)))
+	}
+	if at, reason := withdrawal(t, pool, "rr-1"); at != nil || reason != nil {
+		t.Fatalf("a state other than WITHDRAWN recorded %v %v", at, deref(reason))
+	}
+
+	h(frame("WITHDRAWN", "rr-1", emptyFold, changed.Format(time.RFC3339Nano)))
+	if at, reason := withdrawal(t, pool, "rr-1"); at == nil || !at.Equal(changed) || deref(reason) != emptyFold {
+		t.Fatalf("withdrawal = %v %q, want %v %q", at, deref(reason), changed, emptyFold)
+	}
+
+	// A redelivery, or a later withdrawal of the same request, changes nothing.
+	h(frame("WITHDRAWN", "rr-1", "Withdrawn by alice", changed.Add(time.Hour).Format(time.RFC3339Nano)))
+	if at, reason := withdrawal(t, pool, "rr-1"); !at.Equal(changed) || deref(reason) != emptyFold {
+		t.Fatalf("redelivery moved the withdrawal to %v %q", at, deref(reason))
+	}
+
+	// A request with no memo is not ours: nothing is written, and it settles.
+	h(frame("WITHDRAWN", "someone-elses", "Withdrawn by alice", changed.Format(time.RFC3339Nano)))
+	if n := countRows(t, pool, `SELECT count(*) FROM mt_release_request`); n != 1 {
+		t.Fatalf("memos = %d, want only rr-1", n)
+	}
+
+	// Without a readable changedAt the event's own time stands.
+	seedMemo(t, pool, "rr-2")
+	occurred := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	f := frame("WITHDRAWN", "rr-2", "Withdrawn by alice", "yesterday")
+	f.OccurredAt = occurred
+	h(f)
+	if at, reason := withdrawal(t, pool, "rr-2"); at == nil || !at.Equal(occurred) || deref(reason) != "Withdrawn by alice" {
+		t.Fatalf("withdrawal = %v %q, want %v", at, deref(reason), occurred)
+	}
+}
+
+// Any state but WITHDRAWN writes nothing on maintenance-release-released.
+func TestReleaseReleasedListenerWritesNothingForOtherStates(t *testing.T) {
+	d, pool := releaseDeps(t)
+	seedMemo(t, pool, "rr-1")
 	before := generation(t, pool)
 	handlerOf(t, d, ConsumerReleaseReleased)(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-		Payload: `{"state":"FINALIZED","repoId":"cat-1","repoName":"qits-a","version":"1"}`})
-	if generation(t, pool) != before || scansRequested(t, pool, "qits-a") != 0 {
-		t.Error("the retired released listener wrote something")
+		Payload: `{"state":"FINALIZED","releaseRequestId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1"}`})
+	if at, _ := withdrawal(t, pool, "rr-1"); generation(t, pool) != before || scansRequested(t, pool, "qits-a") != 0 || at != nil {
+		t.Error("the released listener wrote something for a FINALIZED")
 	}
 }
 

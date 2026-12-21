@@ -2,6 +2,7 @@ package bump_test
 
 import (
 	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -390,3 +391,156 @@ func TestJavaBumpDispatch_TheStandingDoorShowsTheDecisionAndSendsNothing(t *test
 		t.Fatalf("the standing stamped %v", r.OwedSince)
 	}
 }
+
+// withdraw records a withdrawal on a request's memo, as the
+// maintenance-release-released consumer does (qits-4317).
+func (e *estate) withdraw(id, reason string, at time.Time) {
+	e.t.Helper()
+	n, err := e.q.MarkReleaseRequestWithdrawn(context.Background(), store.MarkReleaseRequestWithdrawnParams{
+		RequestID: id, WithdrawnAt: &at, WithdrawnReason: &reason, UpdatedAt: at})
+	if err != nil || n != 1 {
+		e.t.Fatalf("withdraw %s: %d rows, %v", id, n, err)
+	}
+}
+
+// onlyOpened ticks and answers the one request it opened.
+func onlyOpened(t *testing.T, d *bump.Dispatcher) string {
+	t.Helper()
+	opened, err := d.Tick(context.Background())
+	if err != nil || len(opened) != 1 {
+		t.Fatalf("opened %v, %v; want one", opened, err)
+	}
+	return opened[0]
+}
+
+// TestJavaBumpDispatch_Withdrawals ports BumpDispatchTest's withdrawal
+// scenarios (qits-4317): only qits-release's empty-fold withdrawal holds the
+// same pending set, and only for the nothing-found hold; any other withdrawal
+// frees the repository on the next tick.
+func TestJavaBumpDispatch_Withdrawals(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		ago    time.Duration
+		opens  int // requests opened by the second tick
+	}{
+		// The pre-run's own "nothing to write" reaches qits-release as an empty
+		// fold, which qits-release withdraws with EmptyFoldDetail.
+		{"aRequestItsPreRunWithdrewHoldsTheSamePendingSet", emptyFold, 0, 0},
+		{"aRequestQitsReleaseWithdrewAsEmptyHoldsTheSamePendingSet", emptyFold, 0, 0},
+		{"aWithdrawalYoungerThanTheNothingFoundHoldStillHolds", emptyFold, 5 * time.Hour, 0},
+		{"aWithdrawalOlderThanTheNothingFoundHoldNoLongerHolds", emptyFold, 7 * time.Hour, 1},
+		{"aRequestAPersonWithdrewFreesTheRepository", "Withdrawn by alice", 0, 1},
+		// Go keeps no automation history of a qits-release request; a fold
+		// that carried a bump is never withdrawn as empty, so its withdrawal
+		// carries another reason and does not hold.
+		{"aWithdrawalThatCarriedABumpDoesNotHoldTheRepository", "nothing to bump", 0, 1},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEstate(t)
+			e.owes("app", catalog("cat-app"))
+			rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}, listings: map[string]bump.RequestListing{}}
+			now := noon.Add(-8 * time.Hour)
+			d := newDispatcher(e, rel, slots(4), &now)
+			id := onlyOpened(t, d)
+			now = noon
+			e.withdraw(id, c.reason, noon.Add(-c.ago))
+			opened, err := d.Tick(context.Background())
+			if err != nil || len(opened) != c.opens || len(rel.opens) != 1+c.opens {
+				t.Fatalf("second tick opened %v (asks %d), %v; want %d", opened, len(rel.opens), err, c.opens)
+			}
+		})
+	}
+}
+
+// fakeMain is main's head per repository, and the rescans it was asked for.
+type fakeMain struct {
+	heads   map[string]string
+	err     error
+	rescans []string
+}
+
+func (m *fakeMain) HeadSha(_ context.Context, _, repo, _ string) (string, error) {
+	if m.err != nil {
+		return "", m.err
+	}
+	return m.heads[repo], nil
+}
+
+func (m *fakeMain) Request(_ context.Context, scope, repo, trigger string) (string, error) {
+	m.rescans = append(m.rescans, scope+" "+repo+" "+trigger)
+	return "scan-" + repo, nil
+}
+
+func scannedAt(sha string) repoOpt { return func(p *store.UpsertRepositoryParams) { p.HeadSha = &sha } }
+
+// TestJavaBumpDispatch_MainHead ports BumpDispatchTest's main-head scenarios
+// (qits-3995, qits-4317): a request opens only on the commit the pins were
+// read at.
+func TestJavaBumpDispatch_MainHead(t *testing.T) {
+	setup := func(t *testing.T, m *fakeMain) (*bump.Dispatcher, *scripted, *time.Time) {
+		e := newEstate(t)
+		e.owes("app", catalog("cat-app"), scannedAt("aa11"))
+		rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}, listings: map[string]bump.RequestListing{}}
+		now := noon
+		d := newDispatcher(e, rel, slots(4), &now)
+		d.Main, d.Rescan = m, m
+		return d, rel, &now
+	}
+	t.Run("aMainThatMovedPastThePinsOpensNothingAndIsScannedAgain", func(t *testing.T) {
+		m := &fakeMain{heads: map[string]string{"app": "bb22"}}
+		d, rel, now := setup(t, m)
+		for i := 0; i < 2; i++ {
+			if opened, err := d.Tick(context.Background()); err != nil || len(opened) != 0 {
+				t.Fatalf("tick %d opened %v, %v", i, opened, err)
+			}
+		}
+		if len(rel.opens) != 0 || !reflect.DeepEqual(m.rescans, []string{"INTERNAL app EVENT"}) {
+			t.Fatalf("opens %d, rescans %v; want none and one rescan for the head", len(rel.opens), m.rescans)
+		}
+		// A scan can fail: past RescanAgain the same head is scanned once more.
+		*now = noon.Add(bump.RescanAgain)
+		_, _ = d.Tick(context.Background())
+		if len(m.rescans) != 2 {
+			t.Fatalf("rescans %v, want a second past RescanAgain", m.rescans)
+		}
+		// Main moved again: a new head is scanned at once.
+		m.heads["app"] = "cc33"
+		_, _ = d.Tick(context.Background())
+		if len(m.rescans) != 3 || len(rel.opens) != 0 {
+			t.Fatalf("rescans %v opens %d", m.rescans, len(rel.opens))
+		}
+	})
+	t.Run("anUnreadableMainOpensNothing", func(t *testing.T) {
+		for name, m := range map[string]*fakeMain{
+			"error": {err: errors.New("githost: 503")},
+			"empty": {heads: map[string]string{}},
+		} {
+			d, rel, _ := setup(t, m)
+			if opened, err := d.Tick(context.Background()); err != nil || len(opened) != 0 || len(rel.opens) != 0 || len(m.rescans) != 0 {
+				t.Fatalf("%s: opened %v opens %d rescans %v, %v", name, opened, len(rel.opens), m.rescans, err)
+			}
+		}
+	})
+	t.Run("aMainStillAtTheScannedCommitOpensTheRequest", func(t *testing.T) {
+		m := &fakeMain{heads: map[string]string{"app": "aa11"}}
+		d, rel, _ := setup(t, m)
+		if opened, err := d.Tick(context.Background()); err != nil || len(opened) != 1 || len(rel.opens) != 1 || len(m.rescans) != 0 {
+			t.Fatalf("opened %v opens %d rescans %v, %v", opened, len(rel.opens), m.rescans, err)
+		}
+	})
+}
+
+// RETIRED (qits-3382), recorded here for the port (qits-4317):
+// BumpDispatchTest.aRepositoryOwedAReofferGoesBeforeAnOlderDispatchedOneAndItsMarkIsCleared
+// and BumpDispatchTest.anEmbeddedSpasReleasePutsTheServiceThatEmbedsItFirst.
+// Both set the re-offer mark through MaintenanceStore.markReofferOwed, whose
+// only production writers (StrandedBumpReoffer and UpstreamReplan, the
+// embedded-SPA hook of qits-1653) qits-3382 deleted from the Java service
+// before it retired: qits-release's pre-run carries the bump on whichever
+// request is open, so no bump is stranded to re-offer, and an embedded SPA's
+// release is a pending gitlink ordered by owed_since like any other debt.
+// The Go service has no writer either; the ordering and hold still honour a
+// hand-set mark (TestStandingOrderAndExclusions, TestTickOpensMainOnlyRequests,
+// TestJavaBumpDispatch_AReofferIsStillHeldByAnOpenRequest).

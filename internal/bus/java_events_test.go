@@ -402,17 +402,20 @@ func TestJavaReleaseFinalizedListener_AStateOtherThanFinalizedAdoptsNothing(t *t
 	}
 }
 
-// ReleaseReleasedListenerTest.releasedAndOtherStatesSettleCleanly.
+// ReleaseReleasedListenerTest.releasedAndOtherStatesSettleCleanly: every
+// state but WITHDRAWN (qits-4317) settles and writes nothing.
 func TestJavaReleaseReleasedListener_ReleasedAndOtherStatesSettleCleanly(t *testing.T) {
 	d, pool := releaseDeps(t)
+	seedMemo(t, pool, "rr-1")
 	before := generation(t, pool)
 	h := handlerOf(t, d, ConsumerReleaseReleased)
 	for _, state := range []string{"RELEASED", "FINALIZED", "OPEN", "REJECTED", ""} {
 		h(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-			Payload: `{"state":"` + state + `","repoId":"cat-1","repoName":"qits-a","version":"1"}`})
+			Payload: `{"state":"` + state + `","releaseRequestId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1","detail":"x"}`})
 	}
 	if generation(t, pool) != before || cJCount(t, pool, `SELECT count(*) FROM mt_scan`) != 0 ||
-		cJCount(t, pool, `SELECT count(*) FROM mt_finalized_release`) != 0 {
+		cJCount(t, pool, `SELECT count(*) FROM mt_finalized_release`) != 0 ||
+		cJCount(t, pool, `SELECT count(*) FROM mt_release_request WHERE withdrawn_at IS NOT NULL`) != 0 {
 		t.Error("the released listener wrote something")
 	}
 }

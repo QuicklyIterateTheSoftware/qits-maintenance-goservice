@@ -88,9 +88,12 @@ func Listeners(d Deps) []eventstream.Listener {
 		{
 			ConsumerID: ConsumerReleaseReleased,
 			Names:      []string{"ReleaseRequestStateChanged"},
+			// Release trains retired, and the consumer now records a
+			// withdrawal on the request's memo (qits-4317). Its own consumer
+			// rather than maintenance-release-finalized's, so a withdrawal the
+			// store cannot record never holds up a finalize's adoption.
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				// Preserves the durable watermark after release trains retired.
-				return nil
+				return settleOrOwe(d, f, handleReleaseWithdrawn(ctx, d, f))
 			},
 		},
 		{
@@ -318,6 +321,48 @@ func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) er
 		if _, err := d.Scan.Request(ctx, "INTERNAL", name, "EVENT"); err != nil {
 			return fmt.Errorf("request a scan of %s: %w", name, err)
 		}
+	}
+	return nil
+}
+
+// handleReleaseWithdrawn records qits-release's WITHDRAWN on the memo of a
+// request this service opened or asked (qits-4317): its reason (the event's
+// detail) is what tells an empty fold, which holds the same pending set for
+// the nothing-found hold, from a person's withdrawal, which frees the
+// repository (bump.Dispatcher.isHeld). qits-release's repository listing never
+// answers a withdrawn request, so this event is the only place the dispatcher
+// can learn of one. A request with no memo is not ours and is settled; the
+// first withdrawal recorded wins, so a redelivery changes nothing.
+func handleReleaseWithdrawn(ctx context.Context, d Deps, f eventstream.Frame) error {
+	var p struct {
+		State            string `json:"state"`
+		ReleaseRequestID string `json:"releaseRequestId"`
+		Detail           string `json:"detail"`
+		ChangedAt        string `json:"changedAt"`
+	}
+	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
+		return nil
+	}
+	id := strings.TrimSpace(p.ReleaseRequestID)
+	if !strings.EqualFold(strings.TrimSpace(p.State), "WITHDRAWN") || id == "" {
+		return nil
+	}
+	at := f.OccurredAt
+	if t, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(p.ChangedAt)); err == nil {
+		at = t
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	at = at.UTC()
+	reason := optStr(p.Detail)
+	if _, err := d.Q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
+		RequestID:       id,
+		WithdrawnAt:     &at,
+		WithdrawnReason: reason,
+		UpdatedAt:       time.Now().UTC(),
+	}); err != nil {
+		return fmt.Errorf("record the withdrawal of release request %s: %w", id, err)
 	}
 	return nil
 }

@@ -273,6 +273,28 @@ func TestReleaseRequestMemo(t *testing.T) {
 	eq(t, "restarts", got.UpstreamRestarts, int32(2))
 	eqp(t, "withdrawn", got.WithdrawnReason, "superseded")
 
+	// A memo written without the withdrawal keeps the recorded one (qits-4317).
+	memo.WithdrawnAt, memo.WithdrawnReason = nil, nil
+	memo.UpdatedAt = t0.Add(2 * time.Minute)
+	ok(t, q.UpsertReleaseRequestMemo(ctx, memo))
+	got, err = q.GetReleaseRequestMemo(ctx, "rr-1")
+	ok(t, err)
+	eqp(t, "withdrawn kept", got.WithdrawnReason, "superseded")
+	if got.WithdrawnAt == nil {
+		t.Fatal("withdrawn_at erased by a memo upsert")
+	}
+	eqTime(t, "withdrawn_at kept", *got.WithdrawnAt, t0)
+
+	// MarkReleaseRequestWithdrawn: first write wins, and a request with no memo is not ours.
+	n, err := q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
+		RequestID: "rr-1", WithdrawnAt: tp(t0.Add(time.Hour)), WithdrawnReason: sp("later"), UpdatedAt: t0})
+	ok(t, err)
+	eq(t, "already withdrawn", n, int64(0))
+	n, err = q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
+		RequestID: "unknown", WithdrawnAt: tp(t0), WithdrawnReason: sp("x"), UpdatedAt: t0})
+	ok(t, err)
+	eq(t, "no memo", n, int64(0))
+
 	ok(t, q.UpsertReleaseRequestMemo(ctx, store.UpsertReleaseRequestMemoParams{RequestID: "rr-2", Repository: "lib", Opened: true, Purpose: sp("BUMP"), OpenedAt: tp(t0.Add(2 * time.Hour)), UpdatedAt: t0}))
 	newest, err := q.GetNewestOpenedReleaseRequest(ctx, store.GetNewestOpenedReleaseRequestParams{Repository: "lib", Purpose: sp("BUMP")})
 	ok(t, err)

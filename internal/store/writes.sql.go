@@ -987,6 +987,35 @@ func (q *Queries) MarkReleaseOnMain(ctx context.Context, arg MarkReleaseOnMainPa
 	return err
 }
 
+const markReleaseRequestWithdrawn = `-- name: MarkReleaseRequestWithdrawn :execrows
+UPDATE mt_release_request
+SET withdrawn_at = $2, withdrawn_reason = $3, updated_at = $4
+WHERE request_id = $1 AND withdrawn_at IS NULL
+`
+
+type MarkReleaseRequestWithdrawnParams struct {
+	RequestID       string
+	WithdrawnAt     *time.Time
+	WithdrawnReason *string
+	UpdatedAt       time.Time
+}
+
+// Records qits-release's WITHDRAWN on a request this service remembers
+// (qits-4317). Update-only, as a request with no memo is not ours, and the
+// first withdrawal recorded wins, so a redelivery changes nothing.
+func (q *Queries) MarkReleaseRequestWithdrawn(ctx context.Context, arg MarkReleaseRequestWithdrawnParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markReleaseRequestWithdrawn,
+		arg.RequestID,
+		arg.WithdrawnAt,
+		arg.WithdrawnReason,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const requeueArtifact = `-- name: RequeueArtifact :one
 INSERT INTO mt_artifact (
     id, ecosystem, name, version, repository, occurred_at, sbom_status, sbom_error, ingested_at
@@ -1261,8 +1290,10 @@ ON CONFLICT (request_id) DO UPDATE SET
     opened_at = COALESCE(mt_release_request.opened_at, EXCLUDED.opened_at),
     upstream_restarts = EXCLUDED.upstream_restarts,
     upstream_restarted_at = EXCLUDED.upstream_restarted_at,
-    withdrawn_at = EXCLUDED.withdrawn_at,
-    withdrawn_reason = EXCLUDED.withdrawn_reason,
+    -- A request is never un-withdrawn: a memo written without the withdrawal
+    -- keeps the one the bus recorded (qits-4317).
+    withdrawn_at = COALESCE(EXCLUDED.withdrawn_at, mt_release_request.withdrawn_at),
+    withdrawn_reason = COALESCE(EXCLUDED.withdrawn_reason, mt_release_request.withdrawn_reason),
     updated_at = EXCLUDED.updated_at
 `
 

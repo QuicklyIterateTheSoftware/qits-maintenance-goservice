@@ -382,11 +382,38 @@ type Dispatcher struct {
 	Releases ReleaseClient
 	Clock    func() time.Time
 	Log      *slog.Logger
+	// Main reads a repository's main head before a request opens (qits-3995).
+	// Nil skips the check.
+	Main MainReader
+	// Rescan asks for a scan of a repository whose main moved past the commit
+	// its pins were read at.
+	Rescan Rescanner
 
-	mu       sync.Mutex
-	listings map[string]seenListing
-	refused  map[string]time.Time
+	mu        sync.Mutex
+	listings  map[string]seenListing
+	refused   map[string]time.Time
+	rescanned map[string]rescan
 }
+
+// MainReader reads a branch's head commit from the git host.
+type MainReader interface {
+	HeadSha(ctx context.Context, project, repo, branch string) (string, error)
+}
+
+// Rescanner requests a scan (scan.Service.Request).
+type Rescanner interface {
+	Request(ctx context.Context, scope, repository, trigger string) (string, error)
+}
+
+// rescan is the main head a rescan was last asked for, and when.
+type rescan struct {
+	head string
+	at   time.Time
+}
+
+// RescanAgain is how long one rescan of one main head stands before it is
+// asked for again: a scan can fail.
+const RescanAgain = 10 * time.Minute
 
 func (d *Dispatcher) now() time.Time {
 	if d.Clock != nil {
@@ -496,6 +523,13 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 		if row.MainBranch != nil && strings.TrimSpace(*row.MainBranch) != "" {
 			branch = strings.TrimSpace(*row.MainBranch)
 		}
+		if stale := d.pinsBehindMain(ctx, row, branch, now); stale != "" {
+			if d.Log != nil {
+				d.Log.Info("the main-only release request is not opened",
+					"repository", p.Candidate.Repository, "reason", stale)
+			}
+			continue
+		}
 		res := d.Releases.RequestMainOnly(ctx, *row.CatalogID, branch, p.Candidate.Changes)
 		switch res.Outcome {
 		case "REQUESTED":
@@ -529,6 +563,71 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 		}
 	}
 	return opened, nil
+}
+
+// pinsBehindMain says why a repository's pins cannot be trusted to name a
+// bump main still lacks, or "" when they can (qits-3995, Java
+// BumpDispatcher.pinsBehindMain). The pending set is computed from the pins
+// the last scan read at head_sha; when main has moved since, main may already
+// pin every version the set names, and the request's bump would write
+// nothing. So main's head is read first, and a request opens only when it is
+// the commit the pins were read at. Otherwise the repository is scanned
+// again, once per head per RescanAgain, and the next tick decides on what
+// main pins now. An unreadable main opens nothing either.
+func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository, branch string, now time.Time) string {
+	if d.Main == nil {
+		return ""
+	}
+	project := ""
+	if row.Project != nil {
+		project = *row.Project
+	}
+	head, err := d.Main.HeadSha(ctx, project, row.Name, branch)
+	head = strings.TrimSpace(head)
+	if err != nil || head == "" {
+		why := "no head"
+		if err != nil {
+			why = err.Error()
+		}
+		return branch + " could not be read (" + why + "), so its pins are not proved current"
+	}
+	scanned := ""
+	if row.HeadSha != nil {
+		scanned = strings.TrimSpace(*row.HeadSha)
+	}
+	d.mu.Lock()
+	if head == scanned {
+		delete(d.rescanned, row.Name)
+		d.mu.Unlock()
+		return ""
+	}
+	for k, v := range d.rescanned {
+		if now.Sub(v.at) >= RescanAgain {
+			delete(d.rescanned, k)
+		}
+	}
+	last, asked := d.rescanned[row.Name]
+	again := !asked || last.head != head
+	if again {
+		if d.rescanned == nil {
+			d.rescanned = make(map[string]rescan)
+		}
+		d.rescanned[row.Name] = rescan{head: head, at: now}
+	}
+	d.mu.Unlock()
+	if again && d.Rescan != nil {
+		if _, err := d.Rescan.Request(ctx, "INTERNAL", row.Name, "EVENT"); err != nil {
+			d.mu.Lock()
+			delete(d.rescanned, row.Name)
+			d.mu.Unlock()
+			if d.Log != nil {
+				d.Log.Warn("could not request a rescan of a repository whose main moved",
+					"repository", row.Name, "err", err)
+			}
+		}
+	}
+	return branch + " is at " + head + " and its pins were read at " + scanned +
+		"; it is scanned again and the next tick decides on what main pins now"
 }
 
 // inline asks qits-release to carry the owed bump in a repository's OPEN
@@ -881,6 +980,9 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 		})
 	}
 
+	// Nothing sets reoffer_owed_at since qits-3382 retired its writers (Java's
+	// StrandedBumpReoffer and UpstreamReplan); the ordering and the hold below
+	// still honour a hand-set mark (qits-4317).
 	// Sort: reoffer_owed_at set first, then owed_since ASC (nil last), then lastDispatched ASC, then name ASC.
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -924,7 +1026,7 @@ func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, change
 			return true
 		}
 	}
-	if repo.ReofferOwedAt != nil {
+	if repo.ReofferOwedAt != nil { // only ever hand-set since qits-3382
 		return false
 	}
 	newest, err := d.Q.GetNewestOpenedReleaseRequest(ctx, store.GetNewestOpenedReleaseRequestParams{
@@ -938,6 +1040,12 @@ func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, change
 		return false
 	}
 	if newest.WithdrawnAt != nil {
+		// Only qits-release's empty-fold withdrawal holds, and only for the
+		// nothing-found hold; a person's withdrawal (any other reason) frees
+		// the repository at once (Java BumpDispatcher.held, qits-4317).
+		if newest.WithdrawnReason == nil || !FoundNothing(*newest.WithdrawnReason) {
+			return false
+		}
 		hold := d.Cfg.BumpNothingFoundHold
 		if hold <= 0 {
 			hold = 6 * time.Hour
@@ -945,6 +1053,16 @@ func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, change
 		return now.Sub(*newest.WithdrawnAt) < hold
 	}
 	return true
+}
+
+// AddsNothing is what qits-release's empty-fold withdrawal says
+// (EmptyFoldDetail): the fold added nothing to main, so the bump found
+// nothing to write.
+const AddsNothing = "adds nothing to main"
+
+// FoundNothing tells an empty-fold withdrawal from any other.
+func FoundNothing(detail string) bool {
+	return strings.Contains(detail, AddsNothing)
 }
 
 func (d *Dispatcher) unplacedBumps(ctx context.Context, candidates []Candidate) int {

@@ -241,6 +241,8 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Cfg:      cfg,
 		CIRoom:   peerClient,
 		Releases: peerClient,
+		Main:     peers.ScanRepoAdapter{C: peerClient},
+		Rescan:   scanSvc,
 		Log:      log,
 	}
 

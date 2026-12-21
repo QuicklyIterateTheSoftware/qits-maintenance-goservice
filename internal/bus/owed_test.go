@@ -137,6 +137,9 @@ type owedScenario struct {
 	frame    eventstream.Frame
 	seed     func(t *testing.T, pool *db.Pool)
 	wire     func(d *Deps)
+	// singleWrite: the handler makes one store call, so a failure at any
+	// write is the failure at the first.
+	singleWrite bool
 }
 
 func owedScenarios() []owedScenario {
@@ -188,6 +191,22 @@ func owedScenarios() []owedScenario {
 				d.Scan.GitHost = gh
 				d.Scan.Ownership = ownedHere
 			},
+		},
+		{
+			name:     "ReleaseRequestStateChanged/WITHDRAWN",
+			consumer: ConsumerReleaseReleased,
+			frame: eventstream.Frame{ID: "e-withdrawn", Name: "ReleaseRequestStateChanged",
+				Payload: `{"state":"WITHDRAWN","releaseRequestId":"rr-1","detail":"Withdrawn by alice","changedAt":"2026-12-21T09:30:00Z"}`},
+			seed: func(t *testing.T, pool *db.Pool) {
+				t.Helper()
+				seedRepos(t, pool)
+				if _, err := pool.Exec(context.Background(), `INSERT INTO mt_release_request
+					(request_id, repository, opened, purpose, changes, opened_at, updated_at)
+					VALUES ('rr-1', 'qits-app', true, 'MAIN_ONLY', '[]', now(), now())`); err != nil {
+					t.Fatal(err)
+				}
+			},
+			singleWrite: true,
 		},
 		{
 			name:     "RepositoryDeleted",
@@ -337,7 +356,7 @@ func TestOwedEventRedeliveredAfterAFailureAtAnyWriteConverges(t *testing.T) {
 			}
 			want := snapshot(t, clean)
 			writes := counter.calls
-			if writes < 2 {
+			if writes < 2 && !s.singleWrite {
 				t.Fatalf("the scenario makes %d store calls; it proves nothing", writes)
 			}
 
