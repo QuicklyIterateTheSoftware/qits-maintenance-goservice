@@ -300,6 +300,7 @@ erDiagram
     boolean dependency_bumps "not null"
     varchar dependency_bumps_reason "length 16"
     varchar head_sha "length 64"
+    text holds "not null"
     timestamptz last_scan_at
     varchar main_branch "length 255"
     text message
