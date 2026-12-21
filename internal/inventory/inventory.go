@@ -299,10 +299,6 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 	if err != nil {
 		return nil, err
 	}
-	pactEdges, err := s.Q.ListAllPactEdges(ctx)
-	if err != nil {
-		return nil, err
-	}
 
 	groupsByRepo := make(map[string][]store.MtGroup)
 	for _, g := range allGroups {
@@ -359,54 +355,15 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 		}
 	}
 
-	if len(pactEdges) > 0 {
-		consumersByProvider := make(map[string][]string)
-		for _, e := range pactEdges {
-			consumersByProvider[e.ProviderRepository] = append(consumersByProvider[e.ProviderRepository], e.ConsumerRepository)
-		}
-		siblingRows, err := s.Q.ListExistingPactSiblingRepos(ctx)
-		if err != nil {
-			return nil, err
-		}
-		siblingsByRepo := make(map[string][]pending.Pin)
-		for _, sr := range siblingRows {
-			siblingsByRepo[sr.Repository] = append(siblingsByRepo[sr.Repository], pending.Pin{
-				Repository:   sr.Repository,
-				ManifestPath: sr.ManifestPath,
-				Ecosystem:    version.EcosystemMaven,
-				Name:         sr.Name,
-				Kind:         pending.KindInternal,
-			})
-		}
-		var adoptionKeys []string
-		adoptionsByRepo := make(map[string][]pending.Pin)
-		for prov, consumers := range consumersByProvider {
-			adopts := pending.PactAdoptions(prov, siblingsByRepo[prov], consumers)
-			if len(adopts) > 0 {
-				adoptionsByRepo[prov] = adopts
-				for _, a := range adopts {
-					adoptionKeys = append(adoptionKeys, pending.Key(a.Ecosystem, a.Name))
-				}
-			}
-		}
-		if len(adoptionKeys) > 0 {
-			latRows, err := s.Q.ListLatestByKeys(ctx, adoptionKeys)
-			if err != nil {
-				return nil, err
-			}
-			for _, lr := range latRows {
-				latestIndex[pending.Key(lr.Ecosystem, lr.Name)] = pending.Latest{
-					Ecosystem: lr.Ecosystem,
-					Name:      lr.Name,
-					Latest:    deref(lr.Latest),
-					SourceURL: deref(lr.SourceUrl),
-					Error:     deref(lr.Error),
-				}
-			}
-			for prov, adopts := range adoptionsByRepo {
-				behindByRepo[prov] = append(behindByRepo[prov], adopts...)
-			}
-		}
+	adoptionsByRepo, adoptionLatest, err := pending.EstateAdoptions(ctx, s.Q)
+	if err != nil {
+		return nil, err
+	}
+	for k, l := range adoptionLatest {
+		latestIndex[k] = l
+	}
+	for prov, adopts := range adoptionsByRepo {
+		behindByRepo[prov] = append(behindByRepo[prov], adopts...)
 	}
 
 	published := s.published(ctx)

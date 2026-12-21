@@ -944,6 +944,19 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 			Ecosystem: r.Ecosystem, Name: r.Name, Latest: lat, SourceURL: src,
 		}
 	}
+	// Owed first-pin pact adoptions, assembled exactly as inventory counts
+	// them (qits-4333): a provider owing only adoptions is a candidate too.
+	// They are INTERNAL, and pending.Of drops any without a published latest.
+	adoptionsByRepo, adoptionLatest, err := pending.EstateAdoptions(ctx, d.Q)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for k, l := range adoptionLatest {
+		latestIndex[k] = l
+	}
+	for prov, adopts := range adoptionsByRepo {
+		behindByRepo[prov] = append(behindByRepo[prov], adopts...)
+	}
 	// A shared property moves only to a version every reader of it has
 	// published, so a repository with a behind property reader also gets its
 	// up-to-date readers of it (they have no latest row here, so they are
