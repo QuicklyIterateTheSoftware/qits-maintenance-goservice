@@ -38,7 +38,7 @@ func TestJavaPeerTarget_EveryTargetIsAnEdgeHost(t *testing.T) {
 			t.Errorf("%s = %q, want an https edge host", name, got)
 		}
 	}
-	if c.NPMMirrorURL != "https://mirror.qits.example.test/npm/npmjs" {
-		t.Errorf("the npm mirror is reached through the public edge, got %q", c.NPMMirrorURL)
+	if c.NPMMirrorURL != "https://registry.qits.example.test/artifacts/npm/npmjs" {
+		t.Errorf("the npmjs pull-through is reached on the registry host, got %q", c.NPMMirrorURL)
 	}
 }

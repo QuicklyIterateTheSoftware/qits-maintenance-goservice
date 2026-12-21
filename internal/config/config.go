@@ -144,8 +144,8 @@ func Load() (Config, error) {
 		NPMRegistryURL:   peer("QITS_MAINTENANCE_REGISTRIES_NPM_URL", "registry", "/artifacts/npm/npm"),
 		OCIRegistryURL:   peer("QITS_MAINTENANCE_REGISTRIES_OCI_URL", "registry", "/v2"),
 		GoRegistryURL:    peer("QITS_MAINTENANCE_REGISTRIES_GO_URL", "registry", "/artifacts/go/go"),
-		MavenMirrorURL:   peer("QITS_MAINTENANCE_MIRROR_MAVEN_URL", "mirror", "/artifacts/maven/central"),
-		NPMMirrorURL:     peer("QITS_MAINTENANCE_MIRROR_NPM_URL", "mirror", "/npm/npmjs"),
+		MavenMirrorURL:   peer("QITS_MAINTENANCE_MIRROR_MAVEN_URL", "registry", "/artifacts/maven/central"),
+		NPMMirrorURL:     peer("QITS_MAINTENANCE_MIRROR_NPM_URL", "registry", "/artifacts/npm/npmjs"),
 
 		InternalMavenGroups:   splitCSV(envOr("QITS_MAINTENANCE_INTERNAL_MAVEN_GROUPS", "eu.wohlben.qits")),
 		InternalNPMScopes:     splitCSV(envOr("QITS_MAINTENANCE_INTERNAL_NPM_SCOPES", "@qits")),
