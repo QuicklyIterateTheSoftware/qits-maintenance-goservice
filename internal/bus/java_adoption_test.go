@@ -1,0 +1,205 @@
+package bus
+
+// Scenario parity with the retired Java FinalizedAdoptionTest and
+// AdoptionJourneyTest (qits-4301).
+
+import (
+	"context"
+	"reflect"
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-eventstream-golib"
+	"qits.wohlben.eu/qits-integrations-golib/db"
+	"qits.wohlben.eu/qits-integrations-golib/ids"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
+)
+
+func aJRelease(ver string) eventstream.Frame {
+	return eventstream.Frame{Name: "SoftwareRelease",
+		Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"` + ver + `","repository":"cat-1"}`}
+}
+
+func aJFinalize(state, repoID, ver string) eventstream.Frame {
+	return eventstream.Frame{Name: "ReleaseRequestStateChanged",
+		Payload: `{"state":"` + state + `","repoId":"` + repoID + `","repoName":"qits-ui-jslib","version":"` + ver + `"}`}
+}
+
+func aJAdoptedAt(t *testing.T, pool *db.Pool, ver string) *time.Time {
+	t.Helper()
+	var at *time.Time
+	if err := pool.QueryRow(context.Background(),
+		`SELECT adopted_at FROM mt_published_artifact WHERE repository = 'cat-1' AND name = '@qits/ui' AND version = $1`, ver).Scan(&at); err != nil {
+		t.Fatalf("published %s: %v", ver, err)
+	}
+	return at
+}
+
+func TestJavaFinalizedAdoption(t *testing.T) {
+	t.Run("aFinalizationThenItsSoftwareReleaseAdopts", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.1"))
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "" {
+			t.Fatalf("latest moved before anything was published: %q", v)
+		}
+		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))
+		if aJAdoptedAt(t, pool, "2026.1220.1") == nil {
+			t.Fatal("the release that arrived after its finalization was not adopted")
+		}
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "2026.1220.1" {
+			t.Fatalf("latest = %q", v)
+		}
+	})
+
+	t.Run("aFinalizationDeliveredTwiceIsIdempotent", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))
+		fin := handlerOf(t, d, ConsumerReleaseFinalized)
+		frame := aJFinalize("FINALIZED", "cat-1", "2026.1220.1")
+		fin(frame)
+		first := aJAdoptedAt(t, pool, "2026.1220.1")
+		fin(frame)
+		second := aJAdoptedAt(t, pool, "2026.1220.1")
+		if first == nil || second == nil || !first.Equal(*second) {
+			t.Fatalf("adopted_at %v then %v", first, second)
+		}
+		var n int
+		if err := pool.QueryRow(context.Background(), `SELECT count(*) FROM mt_finalized_release`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("finalized rows = %d %v", n, err)
+		}
+		if got := publishedRows(t, pool); len(got) != 1 {
+			t.Fatalf("published = %+v", got)
+		}
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "2026.1220.1" {
+			t.Fatalf("latest = %q", v)
+		}
+	})
+
+	t.Run("aFinalizationOfAnotherRepositoryOrOfALowerVersionAdoptsNothing", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.2"))
+		fin := handlerOf(t, d, ConsumerReleaseFinalized)
+		fin(aJFinalize("FINALIZED", "cat-2", "2026.1220.2"))
+		fin(aJFinalize("FINALIZED", "cat-1", "2026.1220.1"))
+		if at := aJAdoptedAt(t, pool, "2026.1220.2"); at != nil {
+			t.Fatalf("adopted at %v", at)
+		}
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "" {
+			t.Fatalf("latest = %q", v)
+		}
+	})
+
+	t.Run("aStateOtherThanFinalizedAdoptsNothing", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))
+		fin := handlerOf(t, d, ConsumerReleaseFinalized)
+		for _, state := range []string{"RELEASED", "REJECTED", "OBSOLETE", "WITHDRAWN", "OPEN"} {
+			fin(aJFinalize(state, "cat-1", "2026.1220.1"))
+		}
+		var n int
+		_ = pool.QueryRow(context.Background(), `SELECT count(*) FROM mt_finalized_release`).Scan(&n)
+		if at := aJAdoptedAt(t, pool, "2026.1220.1"); at != nil || n != 0 {
+			t.Fatalf("adopted at %v, %d finalized rows", at, n)
+		}
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "" {
+			t.Fatalf("latest = %q", v)
+		}
+	})
+}
+
+// AdoptionJourneyTest.aRedeliveryOfEveryFrameChangesNothingAboutTheAnswer: every
+// frame of a library's journey delivered a second time leaves the stored rows
+// and the by-release answer as they were.
+func TestJavaAdoptionJourney_ARedeliveryOfEveryFrameChangesNothingAboutTheAnswer(t *testing.T) {
+	d, pool := releaseDeps(t)
+	ctx := context.Background()
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%v\n%s", err, sql)
+		}
+	}
+	exec(`INSERT INTO mt_repository (name, project, catalog_id, archetype, status, dependency_bumps) VALUES
+		('qits-ui-jslib', 'qits', 'cat-1', 'LIBRARY', 'OK', true),
+		('qits-x-frontend', 'qits', 'cat-2', 'FRONTEND', 'OK', true),
+		('qits-x-service', 'qits', 'cat-3', 'SERVICE', 'OK', true)`)
+	exec(`INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location) VALUES
+		($1, 'qits-x-frontend', 'package.json', 'npm', '@qits/ui', '2026.1220.1', 'INTERNAL', 'dep'),
+		($2, 'qits-x-service', '.gitmodules', 'gitlink', 'qits-x-frontend', 'f00d', 'INTERNAL', 'submodule:webui')`, ids.New(), ids.New())
+
+	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	frames := []struct {
+		consumer string
+		frame    eventstream.Frame
+	}{
+		{ConsumerInternalLatest, eventstream.Frame{ID: ids.New().String(), Name: "SoftwareRelease", OccurredAt: at,
+			Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"2026.1220.1","repository":"cat-1"}`}},
+		{ConsumerBranchTracking, eventstream.Frame{ID: ids.New().String(), Name: "SCMRelease", OccurredAt: at,
+			Payload: `{"repositoryName":"qits-ui-jslib","version":"2026.1220.1","sha":"aaaa"}`}},
+		{ConsumerReleaseFinalized, eventstream.Frame{ID: ids.New().String(), Name: "ReleaseRequestStateChanged", OccurredAt: at,
+			Payload: `{"state":"FINALIZED","repoId":"cat-1","repoName":"qits-ui-jslib","version":"2026.1220.1"}`}},
+		{ConsumerBranchTracking, eventstream.Frame{ID: ids.New().String(), Name: "SCMRelease", OccurredAt: at.Add(time.Hour),
+			Payload: `{"repositoryName":"qits-x-frontend","version":"2026.1220.2","sha":"f00dfeed"}`}},
+		{ConsumerBranchTracking, eventstream.Frame{ID: ids.New().String(), Name: "SCMRelease", OccurredAt: at.Add(2 * time.Hour),
+			Payload: `{"repositoryName":"qits-x-service","version":"2026.1220.3","sha":"beef"}`}},
+	}
+	deliver := func() {
+		for _, f := range frames {
+			handlerOf(t, d, f.consumer)(f.frame)
+		}
+	}
+
+	type snapshot struct {
+		Journey   adoption.JourneyDTO
+		Rows      map[string]int
+		Published []published
+		Latest    string
+	}
+	snap := func() snapshot {
+		t.Helper()
+		if err := d.Graph.RefreshEdges(ctx); err != nil {
+			t.Fatal(err)
+		}
+		j, err := adoption.Service{Q: d.Q, Graph: d.Graph}.ByRelease(ctx, "cat-1", "2026.1220.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := map[string]int{}
+		for _, table := range []string{"mt_artifact", "mt_release", "mt_release_pin", "mt_finalized_release", "mt_published_artifact", "mt_latest"} {
+			var n int
+			if err := pool.QueryRow(ctx, `SELECT count(*) FROM `+table).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			rows[table] = n
+		}
+		v, _ := latest(t, pool, "npm", "@qits/ui")
+		return snapshot{Journey: j, Rows: rows, Published: publishedRows(t, pool), Latest: v}
+	}
+
+	deliver()
+	// The released trees the scans would read: the frontend carries the library, the service the frontend's sha.
+	var feRel, svcRel string
+	_ = pool.QueryRow(ctx, `SELECT id FROM mt_release WHERE repository = 'qits-x-frontend'`).Scan(&feRel)
+	_ = pool.QueryRow(ctx, `SELECT id FROM mt_release WHERE repository = 'qits-x-service'`).Scan(&svcRel)
+	exec(`INSERT INTO mt_release_pin (id, release_id, ecosystem, name, version) VALUES
+		($1, $2, 'npm', '@qits/ui', '2026.1220.1'), ($3, $4, 'gitlink', 'qits-x-frontend', 'f00dfeed')`, ids.New(), feRel, ids.New(), svcRel)
+
+	once := snap()
+	if len(once.Journey.Adopters) != 2 {
+		t.Fatalf("journey = %+v", once.Journey)
+	}
+	for i, want := range []string{"2026.1220.2", "2026.1220.3"} {
+		a := once.Journey.Adopters[i]
+		if a.State != adoption.StateAdopted || a.AdoptedVersion == nil || *a.AdoptedVersion != want {
+			t.Fatalf("adopter %d = %+v, want adopted at %s", i, a, want)
+		}
+	}
+	if once.Latest != "2026.1220.1" || len(once.Published) != 1 || !once.Published[0].adopted {
+		t.Fatalf("latest %q published %+v", once.Latest, once.Published)
+	}
+
+	deliver()
+	if twice := snap(); !reflect.DeepEqual(once, twice) {
+		t.Fatalf("redelivery changed the answer:\nonce  %+v\ntwice %+v", once, twice)
+	}
+}

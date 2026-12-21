@@ -1,0 +1,118 @@
+package store_test
+
+import (
+	"testing"
+	"time"
+
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
+)
+
+// Ports of the Java MaintenanceStoreTest scenarios that live in the store's queries.
+
+// aScanThatSawNoCatalogIdLeavesTheOneTheRowAlreadyCarries: the scan passes no
+// id at all (nil), not only an empty one.
+func TestJavaMaintenanceStore_AScanThatSawNoCatalogIdLeavesTheOneTheRowAlreadyCarries(t *testing.T) {
+	ctx, _, q := open(t)
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "r", CatalogID: sp("cat-r"), Status: "OK"}))
+	for _, id := range []*string{nil, sp("")} {
+		ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "r", CatalogID: id, Status: "OK"}))
+		r, err := q.GetRepository(ctx, "r")
+		ok(t, err)
+		eqp(t, "catalog id", r.CatalogID, "cat-r")
+	}
+	// A scan that does see one writes it.
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "r", CatalogID: sp("cat-new"), Status: "OK"}))
+	r, _ := q.GetRepository(ctx, "r")
+	eqp(t, "catalog id", r.CatalogID, "cat-new")
+}
+
+// anArchetypeIsRewrittenByEveryScan_includingBackToNothing
+func TestJavaMaintenanceStore_AnArchetypeIsRewrittenByEveryScanIncludingBackToNothing(t *testing.T) {
+	ctx, _, q := open(t)
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "r", Archetype: sp("SERVICE"), Status: "OK"}))
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "r", Archetype: sp("LIBRARY"), Status: "OK"}))
+	r, _ := q.GetRepository(ctx, "r")
+	eqp(t, "archetype", r.Archetype, "LIBRARY")
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "r", Status: "OK"}))
+	r, _ = q.GetRepository(ctx, "r")
+	if r.Archetype != nil {
+		t.Fatalf("archetype = %q, want it rewritten back to nothing", *r.Archetype)
+	}
+}
+
+// aCatalogIdTwoLiveRowsShareAnswersWithTheNewerScannedOne
+func TestJavaMaintenanceStore_ACatalogIdTwoLiveRowsShareAnswersWithTheNewerScannedOne(t *testing.T) {
+	ctx, _, q := open(t)
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "a-older", CatalogID: sp("cat"), Status: "OK", LastScanAt: tp(t0)}))
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "z-newer", CatalogID: sp("cat"), Status: "OK", LastScanAt: tp(t0.Add(time.Hour))}))
+	r, err := q.ResolveCanonicalRepository(ctx, "cat")
+	ok(t, err)
+	eq(t, "canonical", r.Repository, "z-newer")
+	// Each live row still answers for itself.
+	r, _ = q.ResolveCanonicalRepository(ctx, "a-older")
+	eq(t, "own name", r.Repository, "a-older")
+}
+
+// aGroupsKindSurvivesTheRoundTripAndAGlobGroupCarriesNone
+func TestJavaMaintenanceStore_AGroupsKindSurvivesTheRoundTripAndAGlobGroupCarriesNone(t *testing.T) {
+	ctx, _, q := open(t)
+	ok(t, q.InsertGroup(ctx, store.InsertGroupParams{ID: uid(), Repository: "r", Name: "glob", Ordinal: 0, Patterns: `["eu.wohlben.qits:*"]`, Source: "CONFIGURED"}))
+	ok(t, q.InsertGroup(ctx, store.InsertGroupParams{ID: uid(), Repository: "r", Name: "external", Ordinal: 1, Patterns: `[]`, Source: "DEFAULT", Kind: sp("EXTERNAL")}))
+	groups, err := q.ListGroupsByRepository(ctx, "r")
+	ok(t, err)
+	if len(groups) != 2 {
+		t.Fatalf("groups = %+v", groups)
+	}
+	if groups[0].Kind != nil {
+		t.Errorf("glob group kind = %q, want none", *groups[0].Kind)
+	}
+	eq(t, "patterns", groups[0].Patterns, `["eu.wohlben.qits:*"]`)
+	eqp(t, "kind", groups[1].Kind, "EXTERNAL")
+}
+
+// aConsumerThatLeavesTheProjectIsNoLongerAdoptedWhileALiveOneStillIs: the
+// adoption journey walks mt_dependency_edge, which keeps no retired consumer.
+func TestJavaMaintenanceStore_AConsumerThatLeavesTheProjectIsNoLongerAdoptedWhileALiveOneStillIs(t *testing.T) {
+	ctx, _, q := open(t)
+	for _, r := range []store.UpsertRepositoryParams{
+		{Name: "lib", CatalogID: sp("cat-lib"), Archetype: sp("LIBRARY"), Status: "OK"},
+		{Name: "svc-gone", CatalogID: sp("cat-gone"), Archetype: sp("SERVICE"), Status: "OK"},
+		{Name: "svc-live", CatalogID: sp("cat-live"), Archetype: sp("SERVICE"), Status: "OK"},
+	} {
+		ok(t, q.UpsertRepository(ctx, r))
+	}
+	_, err := q.UpsertArtifact(ctx, store.UpsertArtifactParams{ID: uid(), Ecosystem: "maven", Name: "g:lib", Version: "1", Repository: sp("lib"), OccurredAt: t0})
+	ok(t, err)
+	for _, repo := range []string{"svc-gone", "svc-live"} {
+		ok(t, q.InsertPin(ctx, store.InsertPinParams{ID: uid(), Repository: repo, ManifestPath: "pom.xml", Ecosystem: "maven", Name: "g:lib", Version: "1", Kind: "INTERNAL", Location: "dep"}))
+	}
+	closure := func() []string {
+		t.Helper()
+		ok(t, q.RefreshDependencyEdges(ctx))
+		rows, err := q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxDepth: 5, MaxRows: 10})
+		ok(t, err)
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.Repository)
+		}
+		return out
+	}
+	eqStrs(t, "before", closure(), []string{"svc-gone", "svc-live"})
+
+	ok(t, q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: "svc-gone", Status: "ABSENT"}))
+	eqStrs(t, "after", closure(), []string{"svc-live"})
+}
+
+// theChangesAreStoredAsSentAndReadBackWhole: the Go dispatcher keeps the
+// changes it asked for on the release-request memo.
+func TestJavaMaintenanceStore_TheChangesAreStoredAsSentAndReadBackWhole(t *testing.T) {
+	ctx, _, q := open(t)
+	changes := `[{"ecosystem":"maven","name":"eu.wohlben.qits:lib","from":"1.0","to":"2.0","manifest":"a/pom.xml"},` +
+		`{"ecosystem":"npm","name":"@qits/ui","from":"1","to":"2","note":"ümlaut\nand a newline"}]`
+	ok(t, q.UpsertReleaseRequestMemo(ctx, store.UpsertReleaseRequestMemoParams{
+		RequestID: "rr-1", Repository: "svc", Opened: true, Purpose: sp("MAIN_ONLY"), Changes: sp(changes), OpenedAt: tp(t0), UpdatedAt: t0,
+	}))
+	got, err := q.GetReleaseRequestMemo(ctx, "rr-1")
+	ok(t, err)
+	eqp(t, "changes", got.Changes, changes)
+}
