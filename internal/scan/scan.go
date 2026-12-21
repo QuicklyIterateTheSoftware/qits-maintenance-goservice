@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
@@ -279,11 +280,12 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 		if err != nil {
 			return err
 		}
+		byName := catalogByName(entries)
 		for _, entry := range entries {
 			if onlyRepo != "" && entry.Name != onlyRepo {
 				continue
 			}
-			s.scanRepository(ctx, entry)
+			s.scanRepository(ctx, entry, byName)
 		}
 		if onlyRepo == "" {
 			s.markUnlistedAbsent(ctx, entries)
@@ -401,6 +403,7 @@ func (s Service) markUnlistedAbsent(ctx context.Context, entries []CatalogEntry)
 	}
 	for _, name := range gone {
 		_ = s.Q.DeletePinsByRepository(ctx, name)
+		_ = s.Q.DeleteGitlinkPinsByRepository(ctx, name)
 		_ = s.Q.DeleteGroupsByRepository(ctx, name)
 		_ = s.Q.DeleteDeploymentFilesByRepository(ctx, name)
 		if s.Log != nil {
@@ -411,13 +414,24 @@ func (s Service) markUnlistedAbsent(ctx context.Context, entries []CatalogEntry)
 
 // ScanOne scans a single catalog entry's manifests and refreshes its inventory tables.
 func (s Service) ScanOne(ctx context.Context, entry CatalogEntry) {
-	s.scanRepository(ctx, entry)
+	var byName map[string]CatalogEntry
+	if s.Catalog != nil {
+		if entries, err := s.Catalog.ListRepositories(ctx); err == nil {
+			byName = catalogByName(entries)
+		} else if s.Log != nil {
+			s.Log.Warn("the catalog could not be listed; the gitlinked npm pins are left as they were", "repository", entry.Name, "error", err)
+		}
+	}
+	s.scanRepository(ctx, entry, byName)
 	_ = s.Graph.RefreshEdges(ctx)
 	_ = s.Graph.RefreshSummary(ctx)
 	_, _ = s.Q.BumpAdoptionGeneration(ctx)
 }
 
-func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
+// scanRepository scans one catalog entry at its main head. catalog is the
+// whole catalog listing by name, which is how a gitlinked submodule finds its
+// project; nil leaves the repository's gitlinked npm pins as they were.
+func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog map[string]CatalogEntry) {
 	now := s.now()
 	branch := entry.MainBranch
 	if branch == "" {
@@ -435,6 +449,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 			DependencyBumps: false,
 		})
 		_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
+		_ = s.Q.DeleteGitlinkPinsByRepository(ctx, entry.Name)
 		_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
 		_ = s.Q.DeleteDeploymentFilesByRepository(ctx, entry.Name)
 		return
@@ -451,6 +466,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 			DependencyBumps: false,
 		})
 		_ = s.Q.DeletePinsByRepository(ctx, entry.Name)
+		_ = s.Q.DeleteGitlinkPinsByRepository(ctx, entry.Name)
 		_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
 		_ = s.Q.DeleteDeploymentFilesByRepository(ctx, entry.Name)
 		return
@@ -493,7 +509,6 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 
 	var pactProviders []string
 	providerClaims := []string{entry.Name}
-	var maintCfg manifest.MaintenanceFile
 	gitlinks := make(map[string]string) // path -> sha
 
 	for _, te := range tree {
@@ -507,33 +522,28 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		pactProviders = manifest.ParseReleasePacts(content).Providers
 		providerClaims = manifest.ParseReleaseProviders(content, entry.Name).Names()
 	}
-	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, ".config/qits/maintenance.yml"); err == nil && ok {
-		parsed, perr := manifest.ParseMaintenanceConfig(content)
-		if perr != nil {
-			// A file that cannot be read says nothing about holds or ignore, so
-			// no bump may trust the row: CONFIG_ERROR, with pins, groups, pact
-			// edges, claims and deployment files as the last good scan left
-			// them. dependency_bumps, its reason and holds are kept too (the
-			// query does not write them), so fixing the file restores the row.
-			msg := perr.Error()
-			_ = s.Q.MarkRepositoryConfigError(ctx, store.MarkRepositoryConfigErrorParams{
-				Name:       entry.Name,
-				Project:    optStr(entry.Project),
-				CatalogID:  optStr(entry.CatalogID),
-				Archetype:  optStr(entry.Archetype),
-				MainBranch: optStr(branch),
-				LastScanAt: &now,
-				HeadSha:    optStr(headSha),
-				Message:    &msg,
-			})
-			return
-		}
-		maintCfg = parsed
+	// A maintenance.yml githost fails to serve reads as none, as it always has.
+	maintCfg, _, perr := s.maintenanceConfig(ctx, entry.Project, entry.Name, headSha)
+	if perr != nil {
+		// A file that cannot be read says nothing about holds or ignore, so
+		// no bump may trust the row: CONFIG_ERROR, with pins, groups, pact
+		// edges, claims and deployment files as the last good scan left
+		// them. dependency_bumps, its reason and holds are kept too (the
+		// query does not write them), so fixing the file restores the row.
+		msg := perr.Error()
+		_ = s.Q.MarkRepositoryConfigError(ctx, store.MarkRepositoryConfigErrorParams{
+			Name:       entry.Name,
+			Project:    optStr(entry.Project),
+			CatalogID:  optStr(entry.CatalogID),
+			Archetype:  optStr(entry.Archetype),
+			MainBranch: optStr(branch),
+			LastScanAt: &now,
+			HeadSha:    optStr(headSha),
+			Message:    &msg,
+		})
+		return
 	}
-	ignored := make(map[string]bool, len(maintCfg.Ignore))
-	for _, e := range maintCfg.Ignore {
-		ignored[e] = true
-	}
+	ignored := ignoredEcosystems(maintCfg)
 
 	// Parse manifests from tree. A manifest the tree lists but githost does
 	// not serve leaves the repository UNREACHABLE with its pins as they were:
@@ -611,6 +621,10 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		}
 	}
 
+	if catalog != nil {
+		s.recordGitlinkNpmPins(ctx, entry.Name, parsedPins, catalog)
+	}
+
 	_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
 	intKind := pending.KindInternal
 	extKind := pending.KindExternal
@@ -646,6 +660,8 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 	s.recordDeploymentFiles(ctx, entry, headSha, tree, maintCfg.MemoryLimit)
 
 	s.markReleasesOnMain(ctx, entry, headSha)
+
+	s.recordGitlinkLatest(ctx, entry, branch, headSha)
 }
 
 // recordDeploymentFiles replaces the repository's mt_deployment_file rows with
@@ -757,6 +773,315 @@ func (s Service) markReleasesOnMain(ctx context.Context, entry CatalogEntry, hea
 			}
 		}
 	}
+}
+
+// maintenanceConfigPath is a repository's own maintenance configuration.
+const maintenanceConfigPath = ".config/qits/maintenance.yml"
+
+// maintenanceConfig reads maintenance.yml at ref. readErr is githost failing
+// to serve it; an absent file is the zero config and no error. parseErr is a
+// file that is there and cannot be read.
+func (s Service) maintenanceConfig(ctx context.Context, project, repo, ref string) (cfg manifest.MaintenanceFile, readErr, parseErr error) {
+	content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, ref, maintenanceConfigPath)
+	if err != nil {
+		return manifest.MaintenanceFile{}, err, nil
+	}
+	if !ok {
+		return manifest.MaintenanceFile{}, nil, nil
+	}
+	parsed, perr := manifest.ParseMaintenanceConfig(content)
+	if perr != nil {
+		return manifest.MaintenanceFile{}, nil, perr
+	}
+	return parsed, nil, nil
+}
+
+// ignoredEcosystems is maintenance.yml's ignore: as a set.
+func ignoredEcosystems(cfg manifest.MaintenanceFile) map[string]bool {
+	ignored := make(map[string]bool, len(cfg.Ignore))
+	for _, e := range cfg.Ignore {
+		ignored[e] = true
+	}
+	return ignored
+}
+
+func catalogByName(entries []CatalogEntry) map[string]CatalogEntry {
+	out := make(map[string]CatalogEntry, len(entries))
+	for _, e := range entries {
+		out[e.Name] = e
+	}
+	return out
+}
+
+// gitlinkTreePin is one npm pin of a submodule's tree, as mt_gitlink_tree
+// stores it (and inventory's releasePins reads it).
+type gitlinkTreePin struct {
+	Name         string `json:"name"`
+	Version      string `json:"version"`
+	ManifestPath string `json:"manifestPath"`
+}
+
+// recordGitlinkNpmPins replaces repository's mt_gitlink_pin rows with the
+// INTERNAL npm pins its gitlinked submodules' lockfiles hold at the gitlinked
+// commits (Java GitlinkNpmPins, qits-740): what the artifact GC keeps for the
+// code a gitlink builds in. Each gitlink pin whose submodule the catalog lists
+// is read at its sha, honouring the submodule's own maintenance.yml ignore:.
+// A commit's tree never changes, so one read per (submodule, sha) is cached in
+// mt_gitlink_tree for good, an empty one too. A tree that cannot be read is
+// not cached: that gitlink keeps the rows it reached before, and the next scan
+// asks again. The rows are replaced in one transaction, so a /pins read never
+// sees the keep-set with a hole in it.
+func (s Service) recordGitlinkNpmPins(ctx context.Context, repository string, pins []manifest.ParsedPin, catalog map[string]CatalogEntry) {
+	var rows []store.InsertGitlinkPinParams
+	var previous []store.MtGitlinkPin
+	previousRead := false
+	for _, pin := range pins {
+		if pin.Ecosystem != version.EcosystemGitlink {
+			continue
+		}
+		gitlinkPath := strings.TrimPrefix(pin.Location, "submodule:")
+		submodule, sha := pin.Name, strings.TrimSpace(pin.Version)
+		sub, ok := catalog[submodule]
+		if !ok || sha == "" || gitlinkPath == "" {
+			// Not a repository this platform catalogues: there is no
+			// project to address it under, and nothing of ours is built from it.
+			continue
+		}
+		tree, ok := s.gitlinkTree(ctx, repository, gitlinkPath, sub, sha)
+		if !ok {
+			if !previousRead {
+				prev, err := s.Q.ListGitlinkPinsByRepository(ctx, repository)
+				if err != nil {
+					if s.Log != nil {
+						s.Log.Warn("the previous gitlinked npm pins could not be read; they are left as they were", "repository", repository, "error", err)
+					}
+					return
+				}
+				previous, previousRead = prev, true
+			}
+			for _, kept := range previous {
+				if kept.GitlinkPath == gitlinkPath {
+					rows = append(rows, store.InsertGitlinkPinParams{
+						GitlinkPath: kept.GitlinkPath, Submodule: kept.Submodule, Sha: kept.Sha,
+						Ecosystem: kept.Ecosystem, Name: kept.Name, Version: kept.Version, ManifestPath: kept.ManifestPath,
+					})
+				}
+			}
+			continue
+		}
+		for _, tp := range tree {
+			if s.Ownership.Classify(version.EcosystemNPM, tp.Name) != pending.KindInternal {
+				continue
+			}
+			rows = append(rows, store.InsertGitlinkPinParams{
+				GitlinkPath: gitlinkPath, Submodule: submodule, Sha: sha,
+				Ecosystem: version.EcosystemNPM, Name: tp.Name, Version: tp.Version,
+				ManifestPath: gitlinkPath + "/" + tp.ManifestPath,
+			})
+		}
+	}
+	err := s.Q.InTx(ctx, func(q *store.Queries) error {
+		if err := q.DeleteGitlinkPinsByRepository(ctx, repository); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			r.ID = uuid.NewString()
+			r.Repository = repository
+			if err := q.InsertGitlinkPin(ctx, r); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil && s.Log != nil {
+		s.Log.Warn("the gitlinked npm pins could not be written; they are left as they were", "repository", repository, "error", err)
+	}
+}
+
+// gitlinkTree is the submodule's npm pins at sha: cached, or read and cached.
+// False is a tree that could not be read, which is not cached.
+func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string, sub CatalogEntry, sha string) ([]gitlinkTreePin, bool) {
+	cached, err := s.Q.GetGitlinkTree(ctx, store.GetGitlinkTreeParams{Submodule: sub.Name, Sha: sha})
+	switch {
+	case err == nil:
+		var out []gitlinkTreePin
+		if jerr := json.Unmarshal([]byte(cached.Pins), &out); jerr == nil {
+			return out, true
+		}
+		// A cache row that cannot be read is read again from the tree.
+	case !errors.Is(err, pgx.ErrNoRows):
+		if s.Log != nil {
+			s.Log.Warn("the gitlink tree cache could not be read", "repository", repository, "gitlink", gitlinkPath, "submodule", sub.Name, "sha", sha, "error", err)
+		}
+		return nil, false
+	}
+	unreadable := func(err error) ([]gitlinkTreePin, bool) {
+		if s.Log != nil {
+			s.Log.Warn("a gitlinked submodule's tree could not be read; the npm pins it reached last time are kept",
+				"repository", repository, "gitlink", gitlinkPath, "submodule", sub.Name, "sha", sha, "error", err)
+		}
+		return nil, false
+	}
+	tree, err := s.GitHost.ListTree(ctx, sub.Project, sub.Name, sha)
+	if err != nil {
+		return unreadable(err)
+	}
+	cfg, readErr, parseErr := s.maintenanceConfig(ctx, sub.Project, sub.Name, sha)
+	if readErr != nil {
+		return unreadable(readErr)
+	}
+	if parseErr != nil && s.Log != nil {
+		s.Log.Warn("a gitlinked submodule's maintenance.yml cannot be read; nothing is ignored",
+			"repository", repository, "submodule", sub.Name, "sha", sha, "error", parseErr)
+	}
+	// Only npm is kept, so no other manifest is read.
+	ignored := ignoredEcosystems(cfg)
+	for _, eco := range []string{version.EcosystemMaven, version.EcosystemDocker, version.EcosystemGo, version.EcosystemGitlink} {
+		ignored[eco] = true
+	}
+	parsed, err := s.readManifests(ctx, sub.Project, sub.Name, sha, tree, nil, ignored)
+	if err != nil {
+		return unreadable(err)
+	}
+	out := []gitlinkTreePin{}
+	for _, p := range parsed {
+		if p.Ecosystem != version.EcosystemNPM || p.Kind == pending.KindUnresolved || p.Kind == pending.KindReactor {
+			continue
+		}
+		out = append(out, gitlinkTreePin{Name: p.Name, Version: p.Version, ManifestPath: p.ManifestPath})
+	}
+	raw, _ := json.Marshal(out)
+	if err := s.Q.UpsertGitlinkTree(ctx, store.UpsertGitlinkTreeParams{
+		ID: uuid.NewString(), Submodule: sub.Name, Sha: sha, Pins: string(raw), ReadAt: s.now(),
+	}); err != nil && s.Log != nil {
+		s.Log.Warn("the gitlink tree could not be cached", "submodule", sub.Name, "sha", sha, "error", err)
+	}
+	return out, true
+}
+
+// recordGitlinkLatest sets the repository's gitlink mt_latest row to the
+// ledger release its main head headSha carries (Java MainHeadLatest, qits-1257
+// and qits-1823). It runs for every OK repository, since any repository may be
+// gitlinked by another; it is the only writer of gitlink latest rows.
+//
+// The ledger labels a known commit, it never finds the newest release: the
+// release whose sha is the head, the highest version where two tags name one
+// commit. The row is overwritten rather than moved forward, because repairing
+// a row that names a release main never received is a move backwards. A head
+// that carries no release the ledger knows leaves the row as it was.
+//
+// A head that labels OLDER than the row may be a stale read of main, so the git
+// host is asked whether the branch (by name, resolved afresh) contains the
+// row's commit: yes keeps the row, no overwrites it, and no answer, or no
+// catalog id to ask under, keeps it until a later scan decides.
+//
+// Deliberate difference from Java: there is no event-time writer. Java wrote
+// this row on a main push as well, to get ahead of its scan debounce; here
+// every main SCMPush, SCMRelease and finalize requests its own scan, with no
+// debounce, so the scan is the one writer. Java's boot reconcile is the boot
+// scan (RequestAtBoot). Store errors are logged and the scan goes on, as for
+// the surrounding scan writes.
+func (s Service) recordGitlinkLatest(ctx context.Context, entry CatalogEntry, branch, headSha string) {
+	rels, err := s.Q.ListReleasesByRepository(ctx, entry.Name)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("failed to list releases for the gitlink latest", "repository", entry.Name, "error", err)
+		}
+		return
+	}
+	found := ""
+	for _, rel := range rels {
+		if rel.Version == "" || !pending.SameGitlinkSha(rel.Sha, headSha) {
+			continue
+		}
+		if found == "" || version.Newer(version.EcosystemGitlink, found, rel.Version) {
+			found = rel.Version
+		}
+	}
+
+	row, err := s.Q.GetLatest(ctx, store.GetLatestParams{Lower: version.EcosystemGitlink, Name: entry.Name})
+	exists := err == nil
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		if s.Log != nil {
+			s.Log.Warn("failed to read the gitlink latest", "repository", entry.Name, "error", err)
+		}
+		return
+	}
+	rowLatest, rowSha := "", ""
+	if exists && row.Latest != nil {
+		rowLatest = *row.Latest
+	}
+	if exists && row.SourceUrl != nil {
+		rowSha, _ = pending.ReadGitlinkSha(*row.SourceUrl)
+	}
+
+	if found == "" {
+		if s.Log != nil {
+			s.Log.Debug("the main head carries no release the ledger knows; the gitlink latest is left as it was",
+				"repository", entry.Name, "head", headSha, "latest", rowLatest)
+		}
+		return
+	}
+	if rowLatest == found && rowSha != "" && pending.SameGitlinkSha(rowSha, headSha) {
+		return
+	}
+	if rowLatest != "" && rowSha != "" && version.Newer(version.EcosystemGitlink, found, rowLatest) {
+		if s.staleHead(ctx, entry, branch, headSha, found, rowLatest, rowSha) {
+			return
+		}
+	}
+	src := pending.FormatGitlinkSha(headSha)
+	if err := s.Q.UpsertLatest(ctx, store.UpsertLatestParams{
+		ID:        uuid.NewString(),
+		Ecosystem: version.EcosystemGitlink,
+		Name:      entry.Name,
+		Latest:    &found,
+		CheckedAt: s.now(),
+		SourceUrl: &src,
+	}); err != nil {
+		if s.Log != nil {
+			s.Log.Warn("failed to write the gitlink latest", "repository", entry.Name, "version", found, "error", err)
+		}
+		return
+	}
+	if s.Log != nil {
+		s.Log.Info("the gitlink latest is the release the main head carries",
+			"repository", entry.Name, "version", found, "head", headSha, "was", rowLatest)
+	}
+}
+
+// staleHead says that a head labelling headVersion, older than the row's
+// rowLatest at rowSha, is a stale read and the row stays (qits-1823): the
+// branch contains the row's commit, or that cannot be asked or answered.
+func (s Service) staleHead(ctx context.Context, entry CatalogEntry, branch, headSha, headVersion, rowLatest, rowSha string) bool {
+	repoID := strings.TrimSpace(entry.CatalogID)
+	if repoID == "" {
+		if s.Log != nil {
+			s.Log.Warn("the main head labels older than the gitlink latest and there is no catalog id to ask whether main contains the row's commit; the row is kept",
+				"repository", entry.Name, "head", headSha, "headVersion", headVersion, "latest", rowLatest, "latestSha", rowSha)
+		}
+		return true
+	}
+	contained, err := s.GitHost.Contains(ctx, repoID, rowSha, branch)
+	switch {
+	case err != nil:
+		if s.Log != nil {
+			s.Log.Warn("the main head labels older than the gitlink latest and whether main contains the row's commit could not be read; the row is kept",
+				"repository", entry.Name, "head", headSha, "headVersion", headVersion, "latest", rowLatest, "latestSha", rowSha, "error", err)
+		}
+		return true
+	case contained:
+		if s.Log != nil {
+			s.Log.Warn("the main head labels older than the gitlink latest, which main already contains: the head read was stale and the row is kept",
+				"repository", entry.Name, "head", headSha, "headVersion", headVersion, "latest", rowLatest, "latestSha", rowSha)
+		}
+		return true
+	}
+	if s.Log != nil {
+		s.Log.Info("the gitlink latest is not on main; it moves back to the release the main head carries",
+			"repository", entry.Name, "latest", rowLatest, "latestSha", rowSha, "headVersion", headVersion, "head", headSha)
+	}
+	return false
 }
 
 // readManifests reads every manifest the tree lists at ref and parses its pins.

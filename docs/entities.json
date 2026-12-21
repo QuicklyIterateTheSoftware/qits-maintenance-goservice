@@ -245,37 +245,10 @@
           "cardinality": "list"
         },
         {
-          "operationId": "listDependencyChanges",
-          "method": "GET",
-          "path": "/maintenance/api/dependency-changes",
-          "dto": "DependencyChangesDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "listPendingBumps",
           "method": "GET",
           "path": "/maintenance/api/bumps/pending",
           "dto": "PendingBumpsDto",
-          "kind": "schema",
-          "cardinality": "single"
-        }
-      ]
-    },
-    {
-      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtBumpDependency",
-      "table": "mt_bump_dependency",
-      "marking": "domain",
-      "reason": null,
-      "projectionOf": null,
-      "knownGap": null,
-      "dtos": [],
-      "operations": [
-        {
-          "operationId": "listDependencyChanges",
-          "method": "GET",
-          "path": "/maintenance/api/dependency-changes",
-          "dto": "DependencyChangesDto",
           "kind": "schema",
           "cardinality": "single"
         }
@@ -898,14 +871,6 @@
           "dto": "DependencyDto",
           "kind": "schema",
           "cardinality": "list"
-        },
-        {
-          "operationId": "listDependencyChanges",
-          "method": "GET",
-          "path": "/maintenance/api/dependency-changes",
-          "dto": "DependencyChangesDto",
-          "kind": "schema",
-          "cardinality": "single"
         },
         {
           "operationId": "listDependencyDependents",

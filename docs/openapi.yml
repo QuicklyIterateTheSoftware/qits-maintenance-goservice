@@ -289,47 +289,6 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/InteractionDto"
-    DependencyChangeDto:
-      type: object
-      properties:
-        ecosystem:
-          type: string
-        manifestPath:
-          type: string
-        name:
-          type: string
-        from:
-          type: string
-        to:
-          type: string
-        upstreamRepository:
-          type: string
-        versions:
-          type: array
-          items:
-            $ref: "#/components/schemas/SkippedVersionDto"
-    DependencyChangesDto:
-      type: object
-      properties:
-        commits:
-          type: array
-          items:
-            $ref: "#/components/schemas/DependencyCommitDto"
-    DependencyCommitDto:
-      type: object
-      properties:
-        sha:
-          type: string
-        bumpId:
-          type: string
-        repository:
-          type: string
-        branch:
-          type: string
-        dependencies:
-          type: array
-          items:
-            $ref: "#/components/schemas/DependencyChangeDto"
     DependencyDto:
       type: object
       properties:
@@ -923,19 +882,6 @@ components:
           $ref: "#/components/schemas/Instant"
         message:
           type: string
-    SkippedVersionDto:
-      type: object
-      properties:
-        version:
-          type: string
-        releaseRequestQualifiedId:
-          type: string
-        tickets:
-          type: array
-          items:
-            type: string
-        ticketsRead:
-          type: boolean
     StandingChangeDto:
       type: object
       properties:
@@ -1405,41 +1351,6 @@ paths:
           description: Not Allowed
       tags:
       - Dependency Controller
-      security:
-      - SecurityScheme:
-        - qits:admin
-        - qits:admin-agent
-        - qits:desk-admin
-        - qits:desk
-        - qits:system
-        - qits:agent
-  /maintenance/api/dependency-changes:
-    get:
-      summary: "What each bump commit moved, with the releases, requests and tickets\
-        \ it pulled in"
-      operationId: listDependencyChanges
-      parameters:
-      - name: sha
-        in: query
-        schema:
-          type: array
-          items:
-            type: string
-      responses:
-        "200":
-          description: The bump commits found among the shas
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/DependencyChangesDto"
-        "400":
-          description: "No sha, more than 50, or one that is not a full 40-hex sha"
-        "401":
-          description: Not Authorized
-        "403":
-          description: Not Allowed
-      tags:
-      - Dependency Changes Controller
       security:
       - SecurityScheme:
         - qits:admin

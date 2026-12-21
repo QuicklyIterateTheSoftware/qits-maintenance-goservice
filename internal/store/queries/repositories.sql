@@ -212,16 +212,6 @@ SELECT * FROM mt_bump
 ORDER BY started_at DESC
 LIMIT $1;
 
--- name: ListBumpDependenciesByBump :many
-SELECT * FROM mt_bump_dependency
-WHERE bump_id = $1
-ORDER BY position ASC;
-
--- name: ListBumpsByResultShas :many
-SELECT * FROM mt_bump
-WHERE result_sha = ANY(sqlc.arg(shas)::text[])
-ORDER BY started_at DESC;
-
 -- name: GetLatestSbomCheckRun :one
 SELECT * FROM mt_sbom_check_run
 ORDER BY ran_at DESC

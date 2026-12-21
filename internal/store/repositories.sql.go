@@ -468,43 +468,6 @@ func (q *Queries) ListArtifactVersions(ctx context.Context, arg ListArtifactVers
 	return items, nil
 }
 
-const listBumpDependenciesByBump = `-- name: ListBumpDependenciesByBump :many
-SELECT id, bump_id, position, ecosystem, manifest_path, name, from_version, to_version, upstream_repository, versions FROM mt_bump_dependency
-WHERE bump_id = $1
-ORDER BY position ASC
-`
-
-func (q *Queries) ListBumpDependenciesByBump(ctx context.Context, bumpID string) ([]MtBumpDependency, error) {
-	rows, err := q.db.Query(ctx, listBumpDependenciesByBump, bumpID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []MtBumpDependency
-	for rows.Next() {
-		var i MtBumpDependency
-		if err := rows.Scan(
-			&i.ID,
-			&i.BumpID,
-			&i.Position,
-			&i.Ecosystem,
-			&i.ManifestPath,
-			&i.Name,
-			&i.FromVersion,
-			&i.ToVersion,
-			&i.UpstreamRepository,
-			&i.Versions,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listBumps = `-- name: ListBumps :many
 SELECT id, repository, group_name, branch, environment, trigger, mode, ci_event_id, ci_run_id, ci_run_status, status, changes, started_at, finished_at, message, release_request_id, release_request_qualified_id, release_state, release_detail, release_state_at, result_sha, work_item, automation_kind, fold_sha, previous_fold_sha, fold_ref, automation_only, automation_extras, base_ref, replace_head, failed_step_index, failed_step_image, failed_step_exit, failure_excerpt, dispatch_attempts, dispatch_retry_at, changelog_pending_since FROM mt_bump
 ORDER BY started_at DESC
@@ -577,70 +540,6 @@ ORDER BY started_at DESC
 
 func (q *Queries) ListBumpsByRepository(ctx context.Context, repository string) ([]MtBump, error) {
 	rows, err := q.db.Query(ctx, listBumpsByRepository, repository)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []MtBump
-	for rows.Next() {
-		var i MtBump
-		if err := rows.Scan(
-			&i.ID,
-			&i.Repository,
-			&i.GroupName,
-			&i.Branch,
-			&i.Environment,
-			&i.Trigger,
-			&i.Mode,
-			&i.CiEventID,
-			&i.CiRunID,
-			&i.CiRunStatus,
-			&i.Status,
-			&i.Changes,
-			&i.StartedAt,
-			&i.FinishedAt,
-			&i.Message,
-			&i.ReleaseRequestID,
-			&i.ReleaseRequestQualifiedID,
-			&i.ReleaseState,
-			&i.ReleaseDetail,
-			&i.ReleaseStateAt,
-			&i.ResultSha,
-			&i.WorkItem,
-			&i.AutomationKind,
-			&i.FoldSha,
-			&i.PreviousFoldSha,
-			&i.FoldRef,
-			&i.AutomationOnly,
-			&i.AutomationExtras,
-			&i.BaseRef,
-			&i.ReplaceHead,
-			&i.FailedStepIndex,
-			&i.FailedStepImage,
-			&i.FailedStepExit,
-			&i.FailureExcerpt,
-			&i.DispatchAttempts,
-			&i.DispatchRetryAt,
-			&i.ChangelogPendingSince,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
-const listBumpsByResultShas = `-- name: ListBumpsByResultShas :many
-SELECT id, repository, group_name, branch, environment, trigger, mode, ci_event_id, ci_run_id, ci_run_status, status, changes, started_at, finished_at, message, release_request_id, release_request_qualified_id, release_state, release_detail, release_state_at, result_sha, work_item, automation_kind, fold_sha, previous_fold_sha, fold_ref, automation_only, automation_extras, base_ref, replace_head, failed_step_index, failed_step_image, failed_step_exit, failure_excerpt, dispatch_attempts, dispatch_retry_at, changelog_pending_since FROM mt_bump
-WHERE result_sha = ANY($1::text[])
-ORDER BY started_at DESC
-`
-
-func (q *Queries) ListBumpsByResultShas(ctx context.Context, shas []string) ([]MtBump, error) {
-	rows, err := q.db.Query(ctx, listBumpsByResultShas, shas)
 	if err != nil {
 		return nil, err
 	}

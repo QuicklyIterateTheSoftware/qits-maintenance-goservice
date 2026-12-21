@@ -104,19 +104,6 @@ type MtBump struct {
 	ChangelogPendingSince     *time.Time
 }
 
-type MtBumpDependency struct {
-	ID                 string
-	BumpID             string
-	Position           int32
-	Ecosystem          string
-	ManifestPath       string
-	Name               string
-	FromVersion        *string
-	ToVersion          string
-	UpstreamRepository *string
-	Versions           string
-}
-
 type MtDependencyEdge struct {
 	UpstreamRepository   string
 	DownstreamRepository string

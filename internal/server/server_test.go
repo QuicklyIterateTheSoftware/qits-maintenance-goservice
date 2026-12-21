@@ -176,7 +176,6 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 		{"/maintenance/api/artifacts", 200, artifactNm},
 		{"/maintenance/api/artifacts/versions?type=maven&name=" + url.QueryEscape(artifactNm), 200, "2026.901.1"},
 		{"/maintenance/api/artifacts/versions?ecosystem=maven&name=" + url.QueryEscape(artifactNm), 200, "2026.901.1"},
-		{"/maintenance/api/dependency-changes?sha=" + bumpSHA, 200, bumpSHA},
 		{"/maintenance/api/scans/" + scanID, 200, scanID},
 		{"/maintenance/api/adoption/by-release?repository=" + repoName + "&version=2026.901.1", 200, ""},
 		{"/maintenance/api/adoption/latest?project=qits", 200, ""},
@@ -316,11 +315,6 @@ func TestBadInput(t *testing.T) {
 	reader := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:agent")}
 	writer := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:admin")}
 
-	manySHAs := make([]string, 51)
-	for i := range manySHAs {
-		manySHAs[i] = "sha=" + bumpSHA
-	}
-
 	cases := []struct {
 		name     string
 		c        client
@@ -332,9 +326,8 @@ func TestBadInput(t *testing.T) {
 	}{
 		{"dependents without a name", reader, "GET", "/maintenance/api/dependencies/dependents?ecosystem=maven", "", 400, "ecosystem and name"},
 		{"versions without a type", reader, "GET", "/maintenance/api/artifacts/versions?name=x", "", 400, "type and name"},
-		{"dependency changes without a sha", reader, "GET", "/maintenance/api/dependency-changes", "", 400, "at least one commit"},
-		{"dependency changes with too many shas", reader, "GET", "/maintenance/api/dependency-changes?" + strings.Join(manySHAs, "&"), "", 400, "at most 50"},
-		{"dependency changes with a short sha", reader, "GET", "/maintenance/api/dependency-changes?sha=abc123", "", 400, "not a full 40-hex commit sha: abc123"},
+		// Retired with mt_bump_dependency (qits-4320): nothing recorded a bump's changes.
+		{"dependency changes are retired", reader, "GET", "/maintenance/api/dependency-changes?sha=" + bumpSHA, "", 404, ""},
 		{"scan that is not a uuid", reader, "GET", "/maintenance/api/scans/nope", "", 404, "no such scan: nope"},
 		{"unknown scan", reader, "GET", "/maintenance/api/scans/" + unknownID, "", 404, "no such scan"},
 		{"by-release without a version", reader, "GET", "/maintenance/api/adoption/by-release?repository=x", "", 400, "both a repository and a version"},
@@ -437,7 +430,6 @@ func TestInternalErrors(t *testing.T) {
 		{"GET", "/maintenance/api/artifacts/versions?type=maven&name=x", "", 500},
 		{"GET", "/maintenance/api/repositories/x/dependents", "", 500},
 		{"GET", "/maintenance/api/repositories/x/archive-blockers", "", 500},
-		{"GET", "/maintenance/api/dependency-changes?sha=" + bumpSHA, "", 500},
 		{"GET", "/maintenance/api/scans/" + unknownID, "", 500},
 		{"GET", "/maintenance/api/sbom-check", "", 500},
 		{"GET", "/maintenance/api/adoption/by-release?repository=x&version=1", "", 500},

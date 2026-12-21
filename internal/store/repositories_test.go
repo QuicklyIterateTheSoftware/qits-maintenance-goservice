@@ -196,20 +196,10 @@ func TestScansBumpsAndSbomRuns(t *testing.T) {
 			VALUES ($1,$2,'g','b','dev','SCHEDULED',$3,$4,$5)`, b.id, b.repo, b.status, t0.Add(time.Duration(i)*time.Hour), b.sha)
 		ok(t, err)
 	}
-	for i, d := range []string{"g:b", "g:a"} {
-		_, err := pool.Exec(ctx, `INSERT INTO mt_bump_dependency (id, bump_id, position, ecosystem, manifest_path, name, from_version, to_version)
-			VALUES ($1,$2,$3,'maven','pom.xml',$4,'1','2')`, uid(), b1, 2-i, d)
-		ok(t, err)
-	}
 	b, err := q.GetBump(ctx, b1)
 	ok(t, err)
 	eq(t, "bump repo", b.Repository, "svc")
 	eq(t, "mode", b.Mode, "GROUP")
-	deps, err := q.ListBumpDependenciesByBump(ctx, b1)
-	ok(t, err)
-	if len(deps) != 2 || deps[0].Name != "g:a" || deps[0].Position != 1 || deps[1].Name != "g:b" {
-		t.Fatalf("deps = %+v", deps)
-	}
 	byRepo, err := q.ListBumpsByRepository(ctx, "svc")
 	ok(t, err)
 	if len(byRepo) != 2 || byRepo[0].ID != b2 {
@@ -219,11 +209,6 @@ func TestScansBumpsAndSbomRuns(t *testing.T) {
 	ok(t, err)
 	if len(limited) != 2 || limited[0].ID != b3 {
 		t.Fatalf("limited = %+v", limited)
-	}
-	byShas, err := q.ListBumpsByResultShas(ctx, []string{"sha-1", "sha-3"})
-	ok(t, err)
-	if len(byShas) != 2 || byShas[0].ID != b3 || byShas[1].ID != b1 {
-		t.Fatalf("by shas = %+v", byShas)
 	}
 }
 

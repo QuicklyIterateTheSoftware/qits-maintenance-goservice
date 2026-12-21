@@ -880,6 +880,42 @@ func (q *Queries) ListExternalDockerImages(ctx context.Context) ([]ListExternalD
 	return items, nil
 }
 
+const listGitlinkPinsByRepository = `-- name: ListGitlinkPinsByRepository :many
+SELECT id, repository, gitlink_path, submodule, sha, ecosystem, name, version, manifest_path FROM mt_gitlink_pin
+WHERE repository = $1
+ORDER BY gitlink_path ASC, name ASC
+`
+
+func (q *Queries) ListGitlinkPinsByRepository(ctx context.Context, repository string) ([]MtGitlinkPin, error) {
+	rows, err := q.db.Query(ctx, listGitlinkPinsByRepository, repository)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MtGitlinkPin
+	for rows.Next() {
+		var i MtGitlinkPin
+		if err := rows.Scan(
+			&i.ID,
+			&i.Repository,
+			&i.GitlinkPath,
+			&i.Submodule,
+			&i.Sha,
+			&i.Ecosystem,
+			&i.Name,
+			&i.Version,
+			&i.ManifestPath,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listInternalRegistryPins = `-- name: ListInternalRegistryPins :many
 SELECT ecosystem, name, version, repository, manifest_path
 FROM mt_pin

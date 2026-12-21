@@ -116,8 +116,16 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 9 {
-		t.Fatalf("Apply applied %d migrations, want 9", applied)
+	if applied != 10 {
+		t.Fatalf("Apply applied %d migrations, want 10", applied)
+	}
+	// V0010 (qits-4320) drops mt_bump_dependency, which nothing wrote.
+	var bumpDeps *string
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('mt_bump_dependency')::text").Scan(&bumpDeps); err != nil {
+		t.Fatalf("to_regclass: %v", err)
+	}
+	if bumpDeps != nil {
+		t.Fatalf("mt_bump_dependency still exists after V0010")
 	}
 	// V0009 (qits-4318) adds mt_repository.holds, '[]' by default.
 	var holdsDefault string
