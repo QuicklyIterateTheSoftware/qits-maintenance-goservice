@@ -564,6 +564,9 @@ func TestLookupLatestPerEcosystem(t *testing.T) {
 		"GET /npmjs/@scope%2Fpkg":                         {body: `{"versions":{"1.0.0":{},"2.0.0":{},"1.5.0":{}}}`},
 		"GET /npm/@qits%2Fui":                             {body: `{"versions":{"2026.1.1":{}}}`},
 		"GET /v2/qits/image/tags/list":                    {body: `{"tags":["1.0.0","1.2.0"]}`},
+		"GET /v2/hub/library/alpine/tags/list":            {body: `{"tags":["3.19","3.20","latest"]}`},
+		"GET /v2/hub/moby/buildkit/tags/list":             {body: `{"tags":["v0.12.0","v0.13.1"]}`},
+		"GET /v2/hub/library/postgres/tags/list":          {body: `{"tags":["15.2","16.1"]}`},
 		"GET /go/example.com/mod/@v/list":                 {body: "v1.0.0\n\nv1.3.0\n"},
 	})
 	c := p.client()
@@ -573,6 +576,9 @@ func TestLookupLatestPerEcosystem(t *testing.T) {
 		{version.EcosystemNPM, "EXTERNAL", "@scope/pkg", "2.0.0", "/npmjs/@scope%2Fpkg"},
 		{version.EcosystemNPM, "internal", "@qits/ui", "2026.1.1", "/npm/@qits%2Fui"},
 		{version.EcosystemDocker, "EXTERNAL", "qits/image", "1.2.0", "/v2/qits/image/tags/list"},
+		{version.EcosystemDocker, "EXTERNAL", "alpine", "3.20", "/v2/hub/library/alpine/tags/list"},
+		{version.EcosystemDocker, "EXTERNAL", "moby/buildkit", "v0.13.1", "/v2/hub/moby/buildkit/tags/list"},
+		{version.EcosystemDocker, "EXTERNAL", "hub/library/postgres", "16.1", "/v2/hub/library/postgres/tags/list"},
 		{version.EcosystemGo, "EXTERNAL", "example.com/mod", "v1.3.0", "/go/example.com/mod/@v/list"},
 	} {
 		got, src, err := c.LookupLatest(ctx, tc.eco, tc.kind, tc.name)
@@ -586,7 +592,7 @@ func TestLookupLatestNothingKnown(t *testing.T) {
 	p := newPeer(t, map[string]reply{
 		"GET /central/a/b/maven-metadata.xml": {status: 404},
 		"GET /npmjs/x":                        {status: 404},
-		"GET /v2/x/tags/list":                 {status: 404},
+		"GET /v2/hub/library/x/tags/list":     {status: 404},
 		"GET /go/example.com/x/@v/list":       {status: 404},
 		"GET /central/a/c/maven-metadata.xml": {body: `<metadata/>`},
 	})
@@ -848,5 +854,20 @@ func TestMemoryReportPactAndFailures(t *testing.T) {
 	}
 	if _, err := newPeer(t, map[string]reply{route: {status: 500}}).client().MemoryReport(ctx, 1); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Errorf("500: %v", err)
+	}
+}
+
+func TestOCIRegistryPath(t *testing.T) {
+	for in, want := range map[string]string{
+		"alpine":               "hub/library/alpine",
+		"moby/buildkit":        "hub/moby/buildkit",
+		"qits/x":               "qits/x",
+		"hub/library/postgres": "hub/library/postgres",
+		"quay/quarkus/img":     "quay/quarkus/img",
+		"redhat/ubi9":          "redhat/ubi9",
+	} {
+		if got := ociRegistryPath(in); got != want {
+			t.Errorf("ociRegistryPath(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

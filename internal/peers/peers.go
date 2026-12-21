@@ -510,7 +510,11 @@ func (c *Client) listRegistryVersions(ctx context.Context, eco, kind, name strin
 		return out, u, nil
 
 	case version.EcosystemDocker:
-		u := fmt.Sprintf("%s/%s/tags/list", c.Cfg.OCIRegistryURL, name)
+		repo := name
+		if !isInternal {
+			repo = ociRegistryPath(name)
+		}
+		u := fmt.Sprintf("%s/%s/tags/list", c.Cfg.OCIRegistryURL, repo)
 		status, body, err := c.get(ctx, u)
 		if err != nil {
 			return nil, u, err
@@ -1018,4 +1022,24 @@ func (c *Client) MemoryReport(ctx context.Context, days int) (memlimit.Report, e
 		out.Services = append(out.Services, h)
 	}
 	return out, nil
+}
+
+// ociRepositories mirrors qits-artifacts-goservice's seeded OCI repositories: `qits`
+// holds the platform's own images, and `hub` (docker.io), `quay` (quay.io) and
+// `redhat` (registry.access.redhat.com) are mirrors (internal/oci/mirror.go there).
+var ociRepositories = map[string]bool{"qits": true, "hub": true, "quay": true, "redhat": true}
+
+// ociRegistryPath maps an image name as written in a Dockerfile to its path in the
+// platform registry: names that already start with one of its repositories stay,
+// bare Docker Hub names live under hub/library, other Docker Hub names under hub.
+func ociRegistryPath(name string) string {
+	first, _, hasSlash := strings.Cut(name, "/")
+	switch {
+	case ociRepositories[first]:
+		return name
+	case !hasSlash:
+		return "hub/library/" + name
+	default:
+		return "hub/" + name
+	}
 }
