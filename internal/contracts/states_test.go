@@ -405,7 +405,7 @@ func bumpChange(eco, manifest, name, from, to string) map[string]any {
 func gitlinkPin(repo string) seedPin {
 	return seedPin{
 		eco:      "gitlink",
-		manifest: ".gitmodules",
+		manifest: "service/src/main/webui",
 		name:     repo,
 		version:  "c0ffee11d00d2233445566778899aabbccddeeff",
 		location: "gitlink:service/src/main/webui",

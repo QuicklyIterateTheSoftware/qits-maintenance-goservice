@@ -175,7 +175,7 @@ func TestDownstreamBoundsLogWarn(t *testing.T) {
 		if i > 0 {
 			_, err := pool.Exec(ctx, `
 				INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location)
-				VALUES ($1, $2, '.gitmodules', 'gitlink', $3, 'abc', 'INTERNAL', 'sub')
+				VALUES ($1, $2, 'sub', 'gitlink', $3, 'abc', 'INTERNAL', 'submodule:sub')
 			`, ids.New(), fmt.Sprintf("r%02d", i), fmt.Sprintf("r%02d", i-1))
 			if err != nil {
 				t.Fatal(err)
@@ -378,7 +378,7 @@ func TestArchiveBlockersAndRepositoryDependents(t *testing.T) {
 			($1, 'contract-consumer-service', 'pom.xml', 'maven', 'eu.wohlben.qits:contract-provider-client', '2026.1217.1', 'INTERNAL', 'dep'),
 			($2, 'contract-pinner-service', 'pom.xml', 'maven', 'eu.wohlben.qits:contract-provider-client', '2026.1217.1', 'INTERNAL', 'dep'),
 			($3, 'archived-consumer', 'pom.xml', 'maven', 'eu.wohlben.qits:contract-provider-client', '2026.1217.1', 'INTERNAL', 'dep'),
-			($4, 'qits-qits', '.gitmodules', 'gitlink', 'contract-provider-service', 'abc', 'INTERNAL', 'sub')
+			($4, 'qits-qits', 'sub', 'gitlink', 'contract-provider-service', 'abc', 'INTERNAL', 'submodule:sub')
 	`, ids.New(), ids.New(), ids.New(), ids.New())
 	if err != nil {
 		t.Fatal(err)

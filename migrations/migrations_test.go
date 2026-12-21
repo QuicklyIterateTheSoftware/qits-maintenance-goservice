@@ -116,8 +116,8 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 10 {
-		t.Fatalf("Apply applied %d migrations, want 10", applied)
+	if applied != 11 {
+		t.Fatalf("Apply applied %d migrations, want 11", applied)
 	}
 	// V0010 (qits-4320) drops mt_bump_dependency, which nothing wrote.
 	var bumpDeps *string
@@ -201,3 +201,73 @@ func TestV0006ArtifactProjectUUIDOnly(t *testing.T) {
 }
 
 func strp(s string) *string { return &s }
+
+// V0011 (qits-4340) moves a gitlink pin recorded at '.gitmodules' to the
+// submodule path its location carries, and touches nothing else.
+func TestV0011GitlinkPinManifestPath(t *testing.T) {
+	ctx := context.Background()
+	cfg, err := pgxpool.ParseConfig(pgtest.DSN(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close()
+	if _, err := admin.Exec(ctx, "CREATE DATABASE mt_mig_v0011_test"); err != nil {
+		t.Fatal(err)
+	}
+	cfg.ConnConfig.Database = "mt_mig_v0011_test"
+	pool, err := db.Open(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	names, err := fs.Glob(FS, "V*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name >= "V0011" {
+			continue
+		}
+		sql, err := fs.ReadFile(FS, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, string(sql)); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	seed := map[string]struct{ manifest, eco, location, want string }{
+		"gitlink":        {".gitmodules", "gitlink", "submodule:webui", "webui"},
+		"nested":         {".gitmodules", "gitlink", "submodule:components/x/y", "components/x/y"},
+		"already":        {"webui", "gitlink", "submodule:webui", "webui"},
+		"other-location": {".gitmodules", "gitlink", "sub", ".gitmodules"},
+		"not-gitlink":    {".gitmodules", "npm", "submodule:webui", ".gitmodules"},
+		"pom":            {"pom.xml", "maven", "property:x", "pom.xml"},
+	}
+	for name, r := range seed {
+		if _, err := pool.Exec(ctx, `INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location)
+			VALUES ($1, 'qits-x-service', $2, $3, $4, 'v', 'INTERNAL', $5)`, uuid.NewString(), r.manifest, r.eco, name, r.location); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sql, err := fs.ReadFile(FS, "V0011__gitlink_pin_manifest_path.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, string(sql)); err != nil {
+		t.Fatal(err)
+	}
+	for name, r := range seed {
+		var got string
+		if err := pool.QueryRow(ctx, `SELECT manifest_path FROM mt_pin WHERE name = $1`, name).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		if got != r.want {
+			t.Errorf("%s: manifest_path = %q, want %q", name, got, r.want)
+		}
+	}
+}

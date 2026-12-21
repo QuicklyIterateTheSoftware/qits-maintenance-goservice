@@ -1168,7 +1168,7 @@ func (s Service) readManifests(ctx context.Context, project, repo, ref string, t
 				for _, gm := range manifest.ParseGitmodules(content) {
 					if sha, exists := gitlinks[gm.Path]; exists {
 						parsedPins = append(parsedPins, manifest.ParsedPin{
-							ManifestPath: ".gitmodules",
+							ManifestPath: gm.Path,
 							Ecosystem:    version.EcosystemGitlink,
 							Name:         gm.Name,
 							Version:      sha,

@@ -126,7 +126,7 @@ func TestDefaultLoggerWarnsOnBounds(t *testing.T) {
 	}
 	if _, err := pool.Exec(ctx, `
 		INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location)
-		VALUES ($1, 'b', '.gitmodules', 'gitlink', 'a', 'abc', 'INTERNAL', 'sub')`, ids.New()); err != nil {
+		VALUES ($1, 'b', 'sub', 'gitlink', 'a', 'abc', 'INTERNAL', 'submodule:sub')`, ids.New()); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.RefreshEdges(ctx); err != nil {

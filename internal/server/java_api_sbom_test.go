@@ -360,9 +360,9 @@ func TestJavaArchiveBlockersApi(t *testing.T) {
 	eJSRepo(t, env, "contract-service", "", "SERVICE", "OK")
 	eJSRepo(t, env, "qits-qits", "", "PROJECT", "OK")
 	eJSRepo(t, env, "lonely-service", "", "SERVICE", "OK")
-	eJSPin(t, env, "contract-service", ".gitmodules", "gitlink", "contract-frontend", "abc123", "INTERNAL")
-	eJSPin(t, env, "qits-qits", ".gitmodules", "gitlink", "contract-frontend", "abc123", "INTERNAL")
-	eJSPin(t, env, "qits-qits", ".gitmodules", "gitlink", "lonely-service", "def456", "INTERNAL")
+	eJSPin(t, env, "contract-service", "webui", "gitlink", "contract-frontend", "abc123", "INTERNAL")
+	eJSPin(t, env, "qits-qits", "webui", "gitlink", "contract-frontend", "abc123", "INTERNAL")
+	eJSPin(t, env, "qits-qits", "webui", "gitlink", "lonely-service", "def456", "INTERNAL")
 
 	blockers := func(name string) graph.ArchiveBlockersResponse {
 		t.Helper()
