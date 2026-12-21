@@ -173,7 +173,7 @@ func NextUpTo(candidates []Candidate, producers map[string]string, limit int) []
 
 	if len(picks) < limit && len(freeBlocked) > 0 {
 		// Find a closed knot among free candidates that waits on nothing outside the knot.
-		if brk, ok := findCycleBreak(freeBlocked, blockers, held); ok {
+		if brk, ok := findCycleBreak(candidates, freeBlocked, blockers, held); ok {
 			picks = append(picks, brk)
 		}
 	}
@@ -284,8 +284,10 @@ func closedKnotMembers(candidates []Candidate, blockers map[string][]string, hel
 	return out
 }
 
-func findCycleBreak(freeBlocked []Candidate, blockers map[string][]string, held map[string]bool) (Pick, bool) {
-	knot := closedKnotMembers(freeBlocked, blockers, held)
+func findCycleBreak(candidates, freeBlocked []Candidate, blockers map[string][]string, held map[string]bool) (Pick, bool) {
+	// The knot is judged against every candidate: a free candidate that waits
+	// on a READY one is merely blocked, not part of a closed knot.
+	knot := closedKnotMembers(candidates, blockers, held)
 	var best *Candidate
 	for i := range freeBlocked {
 		c := &freeBlocked[i]
