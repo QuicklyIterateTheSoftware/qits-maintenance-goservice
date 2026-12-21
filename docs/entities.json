@@ -212,49 +212,6 @@
       ]
     },
     {
-      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtBump",
-      "table": "mt_bump",
-      "marking": "domain",
-      "reason": null,
-      "projectionOf": null,
-      "knownGap": null,
-      "dtos": [],
-      "operations": [
-        {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{id}",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "getBumpStanding",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/standing",
-          "dto": "BumpStandingDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "list"
-        },
-        {
-          "operationId": "listPendingBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/pending",
-          "dto": "PendingBumpsDto",
-          "kind": "schema",
-          "cardinality": "single"
-        }
-      ]
-    },
-    {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtDependencyEdge",
       "table": "mt_dependency_edge",
       "marking": "domain",
@@ -366,14 +323,6 @@
       "dtos": [],
       "operations": [
         {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{id}",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "getBumpStanding",
           "method": "GET",
           "path": "/maintenance/api/bumps/standing",
@@ -386,22 +335,6 @@
           "method": "GET",
           "path": "/maintenance/api/repositories/{name}",
           "dto": "RepositoryDetailDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "list"
-        },
-        {
-          "operationId": "listPendingBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/pending",
-          "dto": "PendingBumpsDto",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -424,14 +357,6 @@
       "knownGap": null,
       "dtos": [],
       "operations": [
-        {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{id}",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
         {
           "operationId": "getBumpStanding",
           "method": "GET",
@@ -457,14 +382,6 @@
           "cardinality": "list"
         },
         {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "list"
-        },
-        {
           "operationId": "listDependencies",
           "method": "GET",
           "path": "/maintenance/api/dependencies",
@@ -477,14 +394,6 @@
           "method": "GET",
           "path": "/maintenance/api/dependencies/dependents",
           "dto": "DependentsDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "listPendingBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/pending",
-          "dto": "PendingBumpsDto",
           "kind": "schema",
           "cardinality": "single"
         },
@@ -600,14 +509,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{id}",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "getBumpStanding",
           "method": "GET",
           "path": "/maintenance/api/bumps/standing",
@@ -632,14 +533,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "list"
-        },
-        {
           "operationId": "listDependencies",
           "method": "GET",
           "path": "/maintenance/api/dependencies",
@@ -662,14 +555,6 @@
           "dto": "ImagePinDto",
           "kind": "schema",
           "cardinality": "list"
-        },
-        {
-          "operationId": "listPendingBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/pending",
-          "dto": "PendingBumpsDto",
-          "kind": "schema",
-          "cardinality": "single"
         },
         {
           "operationId": "listRepositories",
@@ -785,14 +670,6 @@
           "cardinality": "single"
         },
         {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{id}",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
           "operationId": "getBumpStanding",
           "method": "GET",
           "path": "/maintenance/api/bumps/standing",
@@ -857,14 +734,6 @@
           "cardinality": "list"
         },
         {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "dto": "BumpDto",
-          "kind": "schema",
-          "cardinality": "list"
-        },
-        {
           "operationId": "listDependencies",
           "method": "GET",
           "path": "/maintenance/api/dependencies",
@@ -909,14 +778,6 @@
           "method": "GET",
           "path": "/maintenance/api/adoption/latest",
           "dto": "LatestAdoptionDto",
-          "kind": "schema",
-          "cardinality": "single"
-        },
-        {
-          "operationId": "listPendingBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/pending",
-          "dto": "PendingBumpsDto",
           "kind": "schema",
           "cardinality": "single"
         },

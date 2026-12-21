@@ -199,19 +199,6 @@ SET status = 'FAILED', finished_at = sqlc.arg(finished_at), message = sqlc.arg(m
 WHERE id = sqlc.arg(id)
   AND status IN ('REQUESTED', 'RUNNING');
 
--- name: GetBump :one
-SELECT * FROM mt_bump WHERE id = $1;
-
--- name: ListBumpsByRepository :many
-SELECT * FROM mt_bump
-WHERE repository = $1
-ORDER BY started_at DESC;
-
--- name: ListBumps :many
-SELECT * FROM mt_bump
-ORDER BY started_at DESC
-LIMIT $1;
-
 -- name: GetLatestSbomCheckRun :one
 SELECT * FROM mt_sbom_check_run
 ORDER BY ran_at DESC

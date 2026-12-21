@@ -285,9 +285,9 @@ func TestJavaBumpDispatch_Ordering(t *testing.T) {
 	t.Run("the repository owed longest goes first even when it was dispatched most recently", func(t *testing.T) {
 		e := newEstate(t)
 		e.owes("recent", owedSince(noon.Add(-72*time.Hour)))
-		e.bumpRow("recent", "SCHEDULED", "DONE", noon.Add(-time.Minute))
+		e.dispatched("recent", noon.Add(-time.Minute))
 		e.owes("long-ago", owedSince(noon.Add(-time.Hour)))
-		e.bumpRow("long-ago", "SCHEDULED", "DONE", noon.Add(-100*time.Hour))
+		e.dispatched("long-ago", noon.Add(-100*time.Hour))
 		now := noon
 		if got := repoOrder(standing(t, newDispatcher(e, nil, slots(0), &now))); !reflect.DeepEqual(got, []string{"recent", "long-ago"}) {
 			t.Fatalf("order = %v", got)

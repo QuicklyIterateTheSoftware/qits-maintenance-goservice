@@ -21,7 +21,7 @@ import (
 
 // eJReadPaths are the read doors the coordinator reads; every one answers 200
 // over the seed() estate.
-func eJReadPaths(bumpID, scanID string) []string {
+func eJReadPaths(scanID string) []string {
 	return []string{
 		"/maintenance/api/repositories",
 		"/maintenance/api/repositories/" + repoName,
@@ -37,9 +37,6 @@ func eJReadPaths(bumpID, scanID string) []string {
 		"/maintenance/api/dependencies",
 		"/maintenance/api/pins",
 		"/maintenance/api/pins/images",
-		"/maintenance/api/bumps",
-		"/maintenance/api/bumps/pending",
-		"/maintenance/api/bumps/" + bumpID,
 		"/maintenance/api/bumps/standing",
 		"/maintenance/api/deployed-pacts?provider=" + repoName,
 		"/maintenance/api/deployed-pacts/interactions?provider=" + repoName,
@@ -51,11 +48,11 @@ func eJReadPaths(bumpID, scanID string) []string {
 // reads every door the coordinator reads, and scans and ingests like it.
 func TestJavaDeskAccess(t *testing.T) {
 	env := testkit.Start(t)
-	bumpID, scanID := seed(t, env)
+	scanID := seed(t, env)
 	for _, role := range []string{"qits:admin", "qits:desk", "qits:desk-admin"} {
 		c := client{t: t, url: env.URL, tok: env.Idp.Mint(t, role)}
 		t.Run(role+" reads everything", func(t *testing.T) {
-			for _, path := range eJReadPaths(bumpID, scanID) {
+			for _, path := range eJReadPaths(scanID) {
 				if status, body := c.get(path); status != http.StatusOK {
 					t.Errorf("%s: %d %s", path, status, body)
 				}
@@ -79,10 +76,10 @@ func TestJavaDeskAccess(t *testing.T) {
 // on each of them.
 func TestJavaAgentReadAccess_Boundary(t *testing.T) {
 	env := testkit.Start(t)
-	bumpID, scanID := seed(t, env)
+	scanID := seed(t, env)
 	agent := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:agent")}
 	outsider := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:viewer")}
-	for _, path := range eJReadPaths(bumpID, scanID) {
+	for _, path := range eJReadPaths(scanID) {
 		if status, body := agent.get(path); status != http.StatusOK {
 			t.Errorf("agent %s: %d %s", path, status, body)
 		}

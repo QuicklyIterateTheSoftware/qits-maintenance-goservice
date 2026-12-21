@@ -789,15 +789,8 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 		}
 	}
 
-	active, _ := d.Q.ListActiveBumps(ctx)
-	requested := 0
-	for _, b := range active {
-		if strings.EqualFold(b.Status, "REQUESTED") {
-			requested++
-		}
-	}
 	opening := d.unplacedBumps(ctx, candidates)
-	free := perNodeFreeSum - requested - opening
+	free := perNodeFreeSum - opening
 	if free < 0 {
 		free = 0
 	}
@@ -842,8 +835,8 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 // Room answers whether another automation may open a release request now
 // under the rules the bump dispatch applies to its own (qits-3831): not in
 // the quiet hours, qits-system readable, and a release slot free beyond the
-// per-node reserve kept for normal development and the bump requests already
-// waiting for one. When there is no room it says why.
+// per-node reserve kept for normal development. When there is no room it says
+// why.
 func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 	now := d.now()
 	if CoversQuietHours(d.Cfg.BumpQuietHours, d.Cfg.TimeZone, now) {
@@ -865,14 +858,8 @@ func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 			}
 		}
 	}
-	active, _ := d.Q.ListActiveBumps(ctx)
-	for _, b := range active {
-		if strings.EqualFold(b.Status, "REQUESTED") {
-			free--
-		}
-	}
 	if free <= 0 {
-		return false, fmt.Sprintf("no release room is free: %d per node are kept for normal development, and the bump requests opened take the rest", reserve)
+		return false, fmt.Sprintf("no release room is free: %d per node are kept for normal development", reserve)
 	}
 	return true, ""
 }

@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"encoding/json"
 	"sort"
 	"strings"
 	"testing"
@@ -16,8 +15,6 @@ import (
 )
 
 const (
-	statePendingBumps                        = "pending bumps"
-	stateNoPendingBumps                      = "no pending bumps"
 	stateManifestsThatPinArtifacts           = "manifests that pin artifacts"
 	stateRepoPinningGoldenMasters            = "a repository whose manifests pin golden masters"
 	stateRepoWithDownstreamComponents        = "a repository with downstream components"
@@ -41,9 +38,6 @@ const (
 	stateExternalDepsMatchingGlobSomeBehind  = "external dependencies matching a glob, some behind"
 	stateNoDepsMatchingGlob                  = "no dependencies matching a glob"
 	stateNoExternalDepsMatchingGlob          = "no external dependencies matching a glob"
-	stateBumpThatChangedNothing              = "a bump that changed nothing"
-	stateFailedBump                          = "a failed bump"
-	stateNoSuchBump                          = "no such bump"
 	stateRepoWithPinsAndBumps                = "a repository with pins and bumps"
 	stateRepoWithNothingPinned               = "a repository with nothing pinned"
 	stateNoSuchRepository                    = "no such repository"
@@ -56,8 +50,6 @@ const (
 
 const (
 	constAdoptionVersion      = "2026.905.1"
-	constUnknownBumpID        = "0b0b0b0b-0000-4000-8000-00000000dead"
-	constBumpFoldSHA          = "0123456789abcdef0123456789abcdef01234567"
 	constPinnedRepository     = "contract-javalib"
 	constPinnedRepositoryID   = "0c0a1d1e-0000-4000-8000-00000000a1b0"
 	constUnknownRepository    = "contract-unknown-service"
@@ -69,12 +61,10 @@ const (
 	constHeadSHA              = "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80"
 	constProjectID            = "00000000-0000-4000-8000-000000000001"
 	constOtherProjectID       = "00000000-0000-4000-8000-000000000002"
-	constAutomationBranchPref = "maintenance/automations/"
 )
 
 var (
 	timeScanned = mustTime("2026-01-01T00:00:00Z")
-	timeFuture  = mustTime("2100-01-01T00:00:00Z")
 )
 
 func mustTime(s string) time.Time {
@@ -119,8 +109,6 @@ type providerStates struct {
 
 func (s *providerStates) handlers() map[string]func() map[string]any {
 	return map[string]func() map[string]any{
-		statePendingBumps:                       s.pendingBumps,
-		stateNoPendingBumps:                     s.noPendingBumps,
 		stateManifestsThatPinArtifacts:          s.manifestsThatPinArtifacts,
 		stateRepoPinningGoldenMasters:           s.repoPinningGoldenMasters,
 		stateRepoWithDownstreamComponents:       s.downstreamComponents,
@@ -144,9 +132,6 @@ func (s *providerStates) handlers() map[string]func() map[string]any {
 		stateExternalDepsMatchingGlobSomeBehind: s.depsMatchingAGlob,
 		stateNoDepsMatchingGlob:                 s.depsMatchingAGlob,
 		stateNoExternalDepsMatchingGlob:         s.depsMatchingAGlob,
-		stateBumpThatChangedNothing:             s.bumpThatChangedNothing,
-		stateFailedBump:                         s.failedBump,
-		stateNoSuchBump:                         s.noSuchBump,
 		stateRepoWithPinsAndBumps:               s.repoWithPinsAndBumps,
 		stateRepoWithNothingPinned:              s.repoWithNothingPinned,
 		stateNoSuchRepository:                   s.noSuchRepository,
@@ -317,90 +302,7 @@ func (s *providerStates) replacePactEdges(consumer string, providers []string) {
 	}
 }
 
-func (s *providerStates) bump(
-	repo, mode, branch, status string,
-	startedAt time.Time,
-	ch map[string]any,
-	rrID, relState *string,
-) string {
-	id := uuid.NewString()
-	chJSON, _ := json.Marshal([]map[string]any{ch})
-	groupName := "dependencies"
-	if mode == "TARGETED" {
-		groupName = "targeted"
-	}
-	ended := status != "REQUESTED" && status != "RUNNING"
-	var finishedAt *time.Time
-	if ended {
-		f := startedAt.Add(60 * time.Second)
-		finishedAt = &f
-	}
-	var relStateAt *time.Time
-	if relState != nil {
-		rs := startedAt.Add(120 * time.Second)
-		relStateAt = &rs
-	}
-	var resultSha *string
-	if status == "SUCCEEDED" && (rrID == nil || *rrID != "converged") {
-		sha := "0123456789abcdef0123456789abcdef01234567"
-		resultSha = &sha
-	}
-	s.exec(`
-		INSERT INTO mt_bump (
-			id, repository, group_name, mode, branch, environment, trigger, status, changes,
-			started_at, finished_at, release_request_id, release_state, release_state_at, result_sha
-		) VALUES ($1,$2,$3,$4,$5,'dev','SCHEDULED',$6,$7,$8,$9,$10,$11,$12,$13)
-	`, id, repo, groupName, mode, branch, status, string(chJSON), startedAt, finishedAt, rrID, relState, relStateAt, resultSha)
-	return id
-}
-
-func (s *providerStates) automationBump(
-	repo, kind, branch, status, runIDs, ciRunStatus, message string,
-	startedAt time.Time,
-	resultSha *string,
-	failedStep bool,
-) string {
-	id := uuid.NewString()
-	finishedAt := startedAt.Add(60 * time.Second)
-	var stepIdx *int
-	var stepImg *string
-	var stepExit *int
-	var excerpt *string
-	if failedStep {
-		z := 0
-		one := 1
-		img := "qits/build-images/ci-slot:latest"
-		exc := "[ERROR] Tests run: 42, Failures: 1, Errors: 0, Skipped: 0\n" +
-			"[ERROR] GoldenMasterRecordingTest.goldenMastersMatchTheProvider:118 golden-masters/pending-bumps/getBump.json differs\n" +
-			"[ERROR] BUILD FAILURE"
-		stepIdx = &z
-		stepImg = &img
-		stepExit = &one
-		excerpt = &exc
-	}
-	s.exec(`
-		INSERT INTO mt_bump (
-			id, repository, group_name, mode, automation_kind, branch, environment, trigger, status, changes,
-			release_request_id, fold_sha, ci_run_id, ci_run_status, message, result_sha,
-			started_at, finished_at, failed_step_index, failed_step_image, failed_step_exit, failure_excerpt
-		) VALUES ($1,$2,$3,'AUTOMATION',$4,$5,'dev','FOLD',$6,'[]',$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)
-	`, id, repo, kind, kind, branch, status, constRequestID, constBumpFoldSHA, runIDs, ciRunStatus, message, resultSha,
-		startedAt, finishedAt, stepIdx, stepImg, stepExit, excerpt)
-	return id
-}
-
 func strPtr(s string) *string { return &s }
-
-func bumpChange(eco, manifest, name, from, to string) map[string]any {
-	return map[string]any{
-		"ecosystem":    eco,
-		"manifestPath": manifest,
-		"name":         name,
-		"from":         from,
-		"to":           to,
-		"location":     nil,
-	}
-}
 
 func gitlinkPin(repo string) seedPin {
 	return seedPin{
@@ -471,78 +373,7 @@ func buildJar(t testing.TB, entries map[string]string) []byte {
 	return buf.Bytes()
 }
 
-// --- The 37 Provider States --------------------------------------------------
-
-func (s *providerStates) pendingBumps() map[string]any {
-	requested := s.bump("contract-service", "TARGETED", "maintenance/targeted", "REQUESTED",
-		timeFuture.Add(6*time.Second),
-		bumpChange("DOCKER", "docker/Dockerfile", "qits/build-images/ci-base", "2026.1.1", "2026.2.1"),
-		nil, nil)
-	running := s.bump("contract-service", "GROUP", "maintenance/dependencies", "RUNNING",
-		timeFuture.Add(5*time.Second),
-		bumpChange("MAVEN", "pom.xml", "eu.wohlben.qits:qits-arch-rules", "2026.1.1", "2026.2.1"),
-		nil, nil)
-	releaseOwed := s.bump("contract-javalib", "GROUP", "maintenance/dependencies", "SUCCEEDED",
-		timeFuture.Add(4*time.Second),
-		bumpChange("MAVEN", "pom.xml", "io.quarkus.platform:quarkus-bom", "3.30.1", "3.31.0"),
-		nil, nil)
-	awaitingRelease := s.bump("contract-frontend", "GROUP", "maintenance/dependencies", "SUCCEEDED",
-		timeFuture.Add(3*time.Second),
-		bumpChange("NPM", "package.json", "@qits/angular", "2026.1.1", "2026.2.1"),
-		strPtr(uuid.NewString()), strPtr("PENDING"))
-	converged := s.bump("contract-javalib", "GROUP", "maintenance/dependencies", "SUCCEEDED",
-		timeFuture.Add(2*time.Second),
-		bumpChange("MAVEN", "pom.xml", "org.junit:junit-bom", "6.0.0", "6.0.1"),
-		strPtr("converged"), nil)
-	released := s.bump("contract-frontend", "GROUP", "maintenance/dependencies", "SUCCEEDED",
-		timeFuture.Add(1*time.Second),
-		bumpChange("NPM", "package.json", "@qits/ui-components", "2026.1.1", "2026.2.1"),
-		strPtr(uuid.NewString()), strPtr("RELEASED"))
-	failed := s.bump("contract-service", "GROUP", "maintenance/dependencies", "FAILED",
-		timeFuture,
-		bumpChange("MAVEN", "pom.xml", "eu.wohlben.qits:qits-db-core", "2026.1.1", "2026.2.1"),
-		nil, nil)
-	return map[string]any{
-		"awaitingReleaseBumpId": awaitingRelease,
-		"convergedBumpId":       converged,
-		"failedBumpId":          failed,
-		"releaseOwedBumpId":     releaseOwed,
-		"releasedBumpId":        released,
-		"requestedBumpId":       requested,
-		"runningBumpId":         running,
-	}
-}
-
-func (s *providerStates) noPendingBumps() map[string]any {
-	return map[string]any{}
-}
-
-func (s *providerStates) bumpThatChangedNothing() map[string]any {
-	kind := "entity-diagram"
-	branch := constAutomationBranchPref + kind + "/" + constRequestID
-	id := s.automationBump(
-		constRepository, kind, branch, "NOTHING_TO_DO",
-		"run-contract-1", "SUCCESS",
-		"unchanged: the run passed and "+branch+" did not move, so entity diagram are fresh at "+constBumpFoldSHA[:12],
-		timeFuture, nil, false,
-	)
-	return map[string]any{"bumpId": id}
-}
-
-func (s *providerStates) failedBump() map[string]any {
-	kind := "golden-recordings-maven"
-	id := s.automationBump(
-		constRepository, kind, constAutomationBranchPref+kind+"/"+constRequestID, "FAILED",
-		"run-contract-1,run-contract-2", "FAILED",
-		"the golden recordings (maven) run ended FAILED at step 0 (exit 1): [ERROR] Tests run: 42, Failures: 1, Errors: 0, Skipped: 0",
-		timeFuture, nil, true,
-	)
-	return map[string]any{"bumpId": id}
-}
-
-func (s *providerStates) noSuchBump() map[string]any {
-	return map[string]any{"bumpId": constUnknownBumpID}
-}
+// --- The 32 Provider States --------------------------------------------------
 
 func (s *providerStates) manifestsThatPinArtifacts() map[string]any {
 	s.scanned(constRepository, constRepositoryID, "SERVICE",
@@ -1009,20 +840,6 @@ func (s *providerStates) repoWithPinsAndBumps() map[string]any {
 	s.recordLatest("maven", "org.junit:junit-bom", strPtr("6.0.1"), nil)
 	s.recordLatest("maven", "com.fasterxml.jackson.core:jackson-databind", strPtr("2.18.3"), nil)
 	s.recordLatest("maven", "org.slf4j:slf4j-api", strPtr("2.0.16"), nil)
-
-	s.bump(constPinnedRepository, "GROUP", "maintenance/dependencies", "RUNNING",
-		timeFuture.Add(3*time.Second),
-		bumpChange("MAVEN", "pom.xml", "io.quarkus.platform:quarkus-bom", "3.30.1", "3.40.1"),
-		nil, nil)
-	s.automationBump(constPinnedRepository, "dependency-bump",
-		constAutomationBranchPref+"dependency-bump/"+constRequestID, "SUCCEEDED",
-		"run-contract-2", "SUCCESS", "committed the dependency bump",
-		timeFuture.Add(2*time.Second), strPtr("0123456789abcdef0123456789abcdef01234567"), false)
-	diagramBranch := constAutomationBranchPref + "entity-diagram/" + constRequestID
-	s.automationBump(constPinnedRepository, "entity-diagram", diagramBranch, "NOTHING_TO_DO",
-		"run-contract-1", "SUCCESS",
-		"unchanged: the run passed and "+diagramBranch+" did not move, so entity diagram are fresh at "+constBumpFoldSHA[:12],
-		timeFuture.Add(1*time.Second), nil, false)
 
 	s.refreshDerived()
 	return map[string]any{"repoName": constPinnedRepository}

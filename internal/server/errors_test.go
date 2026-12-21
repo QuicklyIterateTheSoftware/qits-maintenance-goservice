@@ -12,28 +12,6 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 )
 
-func TestParseLimit(t *testing.T) {
-	cases := []struct {
-		raw  string
-		want int
-	}{
-		{"", 50},
-		{"   ", 50},
-		{"garbage", 50},
-		{"-3", 50},
-		{"0", 50},
-		{"7", 7},
-		{" 12 ", 12},
-		{"100000", 100000},
-		{"99999999999999999999999", 50},
-	}
-	for _, c := range cases {
-		if got := parseLimit(c.raw, 50); got != c.want {
-			t.Errorf("parseLimit(%q) = %d, want %d", c.raw, got, c.want)
-		}
-	}
-}
-
 func decodeMessage(t *testing.T, rec *httptest.ResponseRecorder) string {
 	t.Helper()
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json" {

@@ -305,7 +305,7 @@ func TestReleaseRequestMemo(t *testing.T) {
 }
 
 func TestDispatcherQueries(t *testing.T) {
-	ctx, pool, q := open(t)
+	ctx, _, q := open(t)
 
 	for _, p := range []store.InsertPinParams{
 		{ID: uid(), Repository: "r1", ManifestPath: "pom.xml", Ecosystem: "maven", Name: "g:a", Version: "1", Kind: "EXTERNAL", Location: "l"},
@@ -326,16 +326,16 @@ func TestDispatcherQueries(t *testing.T) {
 		t.Fatalf("scoped pins = %+v", one)
 	}
 
-	b1, b2 := uid(), uid()
-	for i, b := range []struct{ id, repo, status, trig string }{{b1, "r1", "RUNNING", "SCHEDULED"}, {b2, "r2", "SUCCEEDED", "SCHEDULED"}} {
-		_, err := pool.Exec(ctx, `INSERT INTO mt_bump (id, repository, group_name, branch, environment, trigger, status, started_at)
-			VALUES ($1,$2,'g','b','dev',$3,$4,$5)`, b.id, b.repo, b.trig, b.status, t0.Add(time.Duration(i)*time.Hour))
-		ok(t, err)
-	}
-	active, err := q.ListActiveBumps(ctx)
-	ok(t, err)
-	if len(active) != 1 || active[0].ID != b1 || active[0].Status != "RUNNING" || active[0].Mode != "GROUP" {
-		t.Fatalf("active = %+v", active)
+	// The dispatch reaches a repository by opening a main-only release request;
+	// an unopened ask and another purpose are not a reach (qits-4336).
+	for _, m := range []store.UpsertReleaseRequestMemoParams{
+		{RequestID: "rr-r1", Repository: "r1", Opened: true, Purpose: sp("MAIN_ONLY"), OpenedAt: tp(t0), UpdatedAt: t0},
+		{RequestID: "rr-r2-old", Repository: "r2", Opened: true, Purpose: sp("MAIN_ONLY"), OpenedAt: tp(t0), UpdatedAt: t0},
+		{RequestID: "rr-r2", Repository: "r2", Opened: true, Purpose: sp("MAIN_ONLY"), OpenedAt: tp(t0.Add(time.Hour)), UpdatedAt: t0},
+		{RequestID: "rr-r2-ask", Repository: "r2", Opened: false, Purpose: sp("MAIN_ONLY"), OpenedAt: tp(t0.Add(2 * time.Hour)), UpdatedAt: t0},
+		{RequestID: "rr-r3-bump", Repository: "r3", Opened: true, Purpose: sp("BUMP"), OpenedAt: tp(t0), UpdatedAt: t0},
+	} {
+		ok(t, q.UpsertReleaseRequestMemo(ctx, m))
 	}
 	last, err := q.ListLastDispatchedByRepository(ctx)
 	ok(t, err)

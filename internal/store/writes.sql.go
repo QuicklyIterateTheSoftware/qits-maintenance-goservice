@@ -496,49 +496,6 @@ func (q *Queries) IsUnfinalizedPublishedVersion(ctx context.Context, arg IsUnfin
 	return unfinalized, err
 }
 
-const listActiveBumps = `-- name: ListActiveBumps :many
-SELECT id, repository, group_name, status, mode, started_at
-FROM mt_bump
-WHERE status IN ('REQUESTED', 'RUNNING')
-ORDER BY started_at ASC
-`
-
-type ListActiveBumpsRow struct {
-	ID         string
-	Repository string
-	GroupName  string
-	Status     string
-	Mode       string
-	StartedAt  time.Time
-}
-
-func (q *Queries) ListActiveBumps(ctx context.Context) ([]ListActiveBumpsRow, error) {
-	rows, err := q.db.Query(ctx, listActiveBumps)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListActiveBumpsRow
-	for rows.Next() {
-		var i ListActiveBumpsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.Repository,
-			&i.GroupName,
-			&i.Status,
-			&i.Mode,
-			&i.StartedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listAllProducers = `-- name: ListAllProducers :many
 WITH repo_ranked AS (
     SELECT
@@ -686,13 +643,9 @@ func (q *Queries) ListFinalizedVersions(ctx context.Context, repository string) 
 }
 
 const listLastDispatchedByRepository = `-- name: ListLastDispatchedByRepository :many
-SELECT repository, MAX(at)::timestamptz AS last_started_at
-FROM (
-    SELECT repository, started_at AS at FROM mt_bump WHERE trigger = 'SCHEDULED'
-    UNION ALL
-    SELECT repository, opened_at AS at FROM mt_release_request
-    WHERE opened = TRUE AND purpose = 'MAIN_ONLY' AND opened_at IS NOT NULL
-) reached
+SELECT repository, MAX(opened_at)::timestamptz AS last_started_at
+FROM mt_release_request
+WHERE opened = TRUE AND purpose = 'MAIN_ONLY' AND opened_at IS NOT NULL
 GROUP BY repository
 `
 
@@ -702,8 +655,9 @@ type ListLastDispatchedByRepositoryRow struct {
 }
 
 // When the dispatch last reached each repository: the main-only release
-// requests it opened (mt_release_request), and the scheduled bumps of before
-// qits-release ran them (mt_bump). An ask onto an open request is not a reach.
+// requests it opened (mt_release_request). An ask onto an open request is not
+// a reach. The scheduled bumps of before qits-release ran them went with
+// their table (qits-4336).
 func (q *Queries) ListLastDispatchedByRepository(ctx context.Context) ([]ListLastDispatchedByRepositoryRow, error) {
 	rows, err := q.db.Query(ctx, listLastDispatchedByRepository)
 	if err != nil {

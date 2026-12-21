@@ -7,7 +7,6 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
@@ -320,39 +319,6 @@ func Register(mux Mux, d Deps) {
 		writeJSON(w, http.StatusOK, resp)
 	}))
 
-	mux.Handle("GET /maintenance/api/bumps", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		repo := strings.TrimSpace(r.URL.Query().Get("repository"))
-		limit := parseLimit(r.URL.Query().Get("limit"), 50)
-		resp, err := d.Inventory.Bumps(r.Context(), repo, limit)
-		if err != nil {
-			logError(d.Log, "list bumps failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to list bumps")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/bumps/pending", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		limit := parseLimit(r.URL.Query().Get("limit"), 50)
-		resp, err := d.Inventory.PendingBumps(r.Context(), limit)
-		if err != nil {
-			logError(d.Log, "list pending bumps failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to list pending bumps")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/bumps/{id}", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("id")
-		resp, err := d.Inventory.Bump(r.Context(), id)
-		if err != nil {
-			writeInventoryError(w, d.Log, "get bump failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
 	mux.Handle("POST /maintenance/api/artifacts/ingest", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Ecosystem string `json:"ecosystem"`
@@ -502,18 +468,6 @@ func writeDeployedPactsError(w http.ResponseWriter, log *slog.Logger, msg string
 		logError(log, msg, err)
 		writeError(w, http.StatusInternalServerError, msg)
 	}
-}
-
-func parseLimit(raw string, def int) int {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return def
-	}
-	return n
 }
 
 func writeInventoryError(w http.ResponseWriter, log *slog.Logger, msg string, err error) {

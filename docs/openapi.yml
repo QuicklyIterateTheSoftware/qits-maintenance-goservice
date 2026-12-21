@@ -133,63 +133,6 @@ components:
           type: array
           items:
             type: string
-    BumpDto:
-      type: object
-      properties:
-        id:
-          $ref: "#/components/schemas/UUID"
-        repository:
-          type: string
-        group:
-          type: string
-        mode:
-          type: string
-        branch:
-          type: string
-        environment:
-          type: string
-        trigger:
-          type: string
-        status:
-          type: string
-        ciEventId:
-          type: string
-        ciRunId:
-          type: string
-        ciRunIds:
-          type: array
-          items:
-            type: string
-        configPath:
-          type: string
-        ciRunStatus:
-          type: string
-        startedAt:
-          $ref: "#/components/schemas/Instant"
-        finishedAt:
-          $ref: "#/components/schemas/Instant"
-        message:
-          type: string
-        resultSha:
-          type: string
-        releaseRequestId:
-          type: string
-        releaseState:
-          type: string
-        releaseDetail:
-          type: string
-        releaseStateAt:
-          $ref: "#/components/schemas/Instant"
-        baseRef:
-          type: string
-        replaceHead:
-          type: string
-        changes:
-          type: array
-          items:
-            $ref: "#/components/schemas/Change"
-        failure:
-          $ref: "#/components/schemas/FailureDto"
     BumpStandingDto:
       type: object
       properties:
@@ -259,21 +202,6 @@ components:
           type: string
         cycle:
           type: boolean
-    Change:
-      type: object
-      properties:
-        ecosystem:
-          type: string
-        manifestPath:
-          type: string
-        name:
-          type: string
-        from:
-          type: string
-        to:
-          type: string
-        location:
-          type: string
     ConsumerPactDto:
       type: object
       properties:
@@ -438,19 +366,6 @@ components:
         version:
           type: string
         reason:
-          type: string
-    FailureDto:
-      type: object
-      properties:
-        stepIndex:
-          type: integer
-          format: int32
-        image:
-          type: string
-        exitCode:
-          type: integer
-          format: int32
-        excerpt:
           type: string
     GroupDto:
       type: object
@@ -698,13 +613,6 @@ components:
           type: string
         name:
           type: string
-    PendingBumpsDto:
-      type: object
-      properties:
-        bumps:
-          type: array
-          items:
-            $ref: "#/components/schemas/BumpDto"
     PinDto:
       type: object
       properties:
@@ -1151,76 +1059,6 @@ paths:
         - qits:desk
         - qits:system
         - qits:agent
-  /maintenance/api/bumps:
-    get:
-      summary: "The newest bumps, of one repository or of all of them"
-      operationId: listBumps
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          format: int32
-          default: 20
-      - name: repository
-        in: query
-        schema:
-          type: string
-      responses:
-        "200":
-          description: The bumps
-          content:
-            application/json:
-              schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/BumpDto"
-        "401":
-          description: Not Authorized
-        "403":
-          description: Not Allowed
-      tags:
-      - Bump Controller
-      security:
-      - SecurityScheme:
-        - qits:admin
-        - qits:admin-agent
-        - qits:desk-admin
-        - qits:desk
-        - qits:system
-        - qits:agent
-  /maintenance/api/bumps/pending:
-    get:
-      summary: The newest bumps still on their way
-      operationId: listPendingBumps
-      parameters:
-      - name: limit
-        in: query
-        schema:
-          type: integer
-          format: int32
-          default: 20
-      responses:
-        "200":
-          description: The pending bumps
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/PendingBumpsDto"
-        "401":
-          description: Not Authorized
-        "403":
-          description: Not Allowed
-      tags:
-      - Bump Controller
-      security:
-      - SecurityScheme:
-        - qits:admin
-        - qits:admin-agent
-        - qits:desk-admin
-        - qits:desk
-        - qits:system
-        - qits:agent
   /maintenance/api/bumps/standing:
     get:
       summary: "Where every owed bump stands, and what the dispatcher would send now"
@@ -1232,39 +1070,6 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BumpStandingDto"
-        "401":
-          description: Not Authorized
-        "403":
-          description: Not Allowed
-      tags:
-      - Bump Controller
-      security:
-      - SecurityScheme:
-        - qits:admin
-        - qits:admin-agent
-        - qits:desk-admin
-        - qits:desk
-        - qits:system
-        - qits:agent
-  /maintenance/api/bumps/{id}:
-    get:
-      summary: One bump with the changes it sent
-      operationId: getBump
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-      responses:
-        "200":
-          description: The bump
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/BumpDto"
-        "404":
-          description: No such bump
         "401":
           description: Not Authorized
         "403":

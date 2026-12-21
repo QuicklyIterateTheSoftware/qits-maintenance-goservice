@@ -163,8 +163,8 @@ func TestArtifactVersionsAndRepositoryNames(t *testing.T) {
 	eqp(t, "message", o.Message, "not in catalog")
 }
 
-func TestScansBumpsAndSbomRuns(t *testing.T) {
-	ctx, pool, q := open(t)
+func TestScansAndSbomRuns(t *testing.T) {
+	ctx, _, q := open(t)
 
 	scan := uid()
 	ok(t, q.InsertScan(ctx, store.InsertScanParams{ID: scan, Scope: "FULL", Repository: sp("r"), Trigger: "MANUAL", Status: "RUNNING", StartedAt: t0}))
@@ -186,30 +186,6 @@ func TestScansBumpsAndSbomRuns(t *testing.T) {
 	ok(t, err)
 	eq(t, "report", run.Report, "new")
 	eq(t, "filed", run.Filed, true)
-
-	// There is no insert query for bumps; the rows are written by SQL here.
-	b1, b2, b3 := uid(), uid(), uid()
-	for i, b := range []struct {
-		id, repo, status, sha string
-	}{{b1, "svc", "SUCCEEDED", "sha-1"}, {b2, "svc", "RUNNING", "sha-2"}, {b3, "other", "FAILED", "sha-3"}} {
-		_, err := pool.Exec(ctx, `INSERT INTO mt_bump (id, repository, group_name, branch, environment, trigger, status, started_at, result_sha)
-			VALUES ($1,$2,'g','b','dev','SCHEDULED',$3,$4,$5)`, b.id, b.repo, b.status, t0.Add(time.Duration(i)*time.Hour), b.sha)
-		ok(t, err)
-	}
-	b, err := q.GetBump(ctx, b1)
-	ok(t, err)
-	eq(t, "bump repo", b.Repository, "svc")
-	eq(t, "mode", b.Mode, "GROUP")
-	byRepo, err := q.ListBumpsByRepository(ctx, "svc")
-	ok(t, err)
-	if len(byRepo) != 2 || byRepo[0].ID != b2 {
-		t.Fatalf("by repo = %+v", byRepo)
-	}
-	limited, err := q.ListBumps(ctx, 2)
-	ok(t, err)
-	if len(limited) != 2 || limited[0].ID != b3 {
-		t.Fatalf("limited = %+v", limited)
-	}
 }
 
 func TestListDeploymentFiles(t *testing.T) {

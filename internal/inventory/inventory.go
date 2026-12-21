@@ -14,7 +14,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
@@ -24,10 +23,8 @@ import (
 )
 
 const (
-	legacyBranchPrefix        = "maintenance/"
-	legacyBumpConfigPath      = "ci/src/main/resources/platform-pipelines/maintenance-bump.yml"
-	legacyAutomationConfigDir = "ci/src/main/resources/platform-pipelines/automations/"
-	daemonWireName            = "daemon"
+	legacyBranchPrefix = "maintenance/"
+	daemonWireName     = "daemon"
 )
 
 var reCommitTag = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
@@ -191,45 +188,6 @@ type PinSourceDTO struct {
 type ImagePinDTO struct {
 	Name    string `json:"name"`
 	Version string `json:"version"`
-}
-
-type FailureDTO struct {
-	StepIndex *int    `json:"stepIndex"`
-	Image     *string `json:"image"`
-	ExitCode  *int    `json:"exitCode"`
-	Excerpt   *string `json:"excerpt"`
-}
-
-type BumpDTO struct {
-	ID               string           `json:"id"`
-	Repository       string           `json:"repository"`
-	Group            string           `json:"group"`
-	Mode             string           `json:"mode"`
-	Branch           string           `json:"branch"`
-	Environment      string           `json:"environment"`
-	Trigger          string           `json:"trigger"`
-	Status           string           `json:"status"`
-	CIEventID        *string          `json:"ciEventId"`
-	CIRunID          *string          `json:"ciRunId"`
-	CIRunIDs         []string         `json:"ciRunIds"`
-	ConfigPath       string           `json:"configPath"`
-	CIRunStatus      *string          `json:"ciRunStatus"`
-	StartedAt        time.Time        `json:"startedAt"`
-	FinishedAt       *time.Time       `json:"finishedAt"`
-	Message          *string          `json:"message"`
-	ResultSha        *string          `json:"resultSha"`
-	ReleaseRequestID *string          `json:"releaseRequestId"`
-	ReleaseState     *string          `json:"releaseState"`
-	ReleaseDetail    *string          `json:"releaseDetail"`
-	ReleaseStateAt   *time.Time       `json:"releaseStateAt"`
-	BaseRef          *string          `json:"baseRef"`
-	ReplaceHead      *string          `json:"replaceHead"`
-	Changes          []pending.Change `json:"changes"`
-	Failure          *FailureDTO      `json:"failure"`
-}
-
-type PendingBumpsDTO struct {
-	Bumps []BumpDTO `json:"bumps"`
 }
 
 type branchInfo struct {
@@ -777,69 +735,6 @@ func (s Service) Images(ctx context.Context) ([]ImagePinDTO, error) {
 	return out, nil
 }
 
-// Bumps returns the newest bumps (optionally filtered to one repository).
-func (s Service) Bumps(ctx context.Context, repository string, limit int) ([]BumpDTO, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	rows, err := s.Q.ListBumpsFiltered(ctx, store.ListBumpsFilteredParams{
-		Repository: strings.TrimSpace(repository),
-		RowLimit:   int32(limit),
-	})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]BumpDTO, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, bumpDTOFromRow(r))
-	}
-	return out, nil
-}
-
-// PendingBumps returns bumps still in flight or awaiting release.
-func (s Service) PendingBumps(ctx context.Context, limit int) (PendingBumpsDTO, error) {
-	if limit <= 0 {
-		limit = 50
-	}
-	if limit > 500 {
-		limit = 500
-	}
-	rows, err := s.Q.ListPendingBumps(ctx, int32(limit))
-	if err != nil {
-		return PendingBumpsDTO{}, err
-	}
-	out := make([]BumpDTO, 0, len(rows))
-	for _, r := range rows {
-		out = append(out, bumpDTOFromRow(r))
-	}
-	return PendingBumpsDTO{Bumps: out}, nil
-}
-
-// Bump returns one bump by UUID.
-func (s Service) Bump(ctx context.Context, id string) (BumpDTO, error) {
-	uid, err := uuid.Parse(strings.TrimSpace(id))
-	if err != nil {
-		return BumpDTO{}, &DomainError{
-			Kind:    ErrNotFound,
-			Message: "no bump '" + id + "'",
-		}
-	}
-	row, err := s.Q.GetBump(ctx, uid.String())
-	if errors.Is(err, pgx.ErrNoRows) {
-		return BumpDTO{}, &DomainError{
-			Kind:    ErrNotFound,
-			Message: "no bump '" + id + "'",
-		}
-	}
-	if err != nil {
-		return BumpDTO{}, err
-	}
-	return bumpDTOFromRow(row), nil
-}
-
 // --- Internal helpers --------------------------------------------------------
 
 func (s Service) readDeployed(ctx context.Context) (map[string][]string, error) {
@@ -1342,71 +1237,6 @@ func buildGroupDTOs(groupRows []store.MtGroup, branches map[string]branchInfo, p
 	return out, total
 }
 
-func bumpDTOFromRow(r store.MtBump) BumpDTO {
-	mode := strings.TrimSpace(r.Mode)
-	if mode == "" {
-		mode = "GROUP"
-	}
-	configPath := legacyBumpConfigPath
-	if strings.EqualFold(mode, "AUTOMATION") && strings.TrimSpace(deref(r.AutomationKind)) != "" {
-		configPath = legacyAutomationConfigDir + strings.TrimSpace(deref(r.AutomationKind)) + ".yml"
-	}
-	var ciRunIDs []string
-	if ci := strings.TrimSpace(deref(r.CiRunID)); ci != "" {
-		ciRunIDs = strings.Split(ci, ",")
-	} else {
-		ciRunIDs = []string{}
-	}
-	changes := parseStoredChanges(deref(r.Changes))
-	var failure *FailureDTO
-	if r.FailedStepIndex != nil || deref(r.FailedStepImage) != "" || r.FailedStepExit != nil || deref(r.FailureExcerpt) != "" {
-		failure = &FailureDTO{
-			StepIndex: int32ToIntPtr(r.FailedStepIndex),
-			Image:     r.FailedStepImage,
-			ExitCode:  int32ToIntPtr(r.FailedStepExit),
-			Excerpt:   r.FailureExcerpt,
-		}
-	}
-	return BumpDTO{
-		ID:               r.ID,
-		Repository:       r.Repository,
-		Group:            r.GroupName,
-		Mode:             mode,
-		Branch:           r.Branch,
-		Environment:      r.Environment,
-		Trigger:          r.Trigger,
-		Status:           r.Status,
-		CIEventID:        r.CiEventID,
-		CIRunID:          r.CiRunID,
-		CIRunIDs:         ciRunIDs,
-		ConfigPath:       configPath,
-		CIRunStatus:      r.CiRunStatus,
-		StartedAt:        r.StartedAt.UTC(),
-		FinishedAt:       utcPtr(r.FinishedAt),
-		Message:          r.Message,
-		ResultSha:        r.ResultSha,
-		ReleaseRequestID: r.ReleaseRequestID,
-		ReleaseState:     r.ReleaseState,
-		ReleaseDetail:    r.ReleaseDetail,
-		ReleaseStateAt:   utcPtr(r.ReleaseStateAt),
-		BaseRef:          r.BaseRef,
-		ReplaceHead:      r.ReplaceHead,
-		Changes:          changes,
-		Failure:          failure,
-	}
-}
-
-func parseStoredChanges(raw string) []pending.Change {
-	if strings.TrimSpace(raw) == "" {
-		return []pending.Change{}
-	}
-	var out []pending.Change
-	if err := json.Unmarshal([]byte(raw), &out); err != nil || out == nil {
-		return []pending.Change{}
-	}
-	return out
-}
-
 func appendUnique(slice []string, v string) []string {
 	for _, s := range slice {
 		if s == v {
@@ -1429,12 +1259,4 @@ func utcPtr(t *time.Time) *time.Time {
 	}
 	u := t.UTC()
 	return &u
-}
-
-func int32ToIntPtr(n *int32) *int {
-	if n == nil {
-		return nil
-	}
-	v := int(*n)
-	return &v
 }

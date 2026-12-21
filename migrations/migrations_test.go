@@ -116,8 +116,16 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 10 {
-		t.Fatalf("Apply applied %d migrations, want 10", applied)
+	if applied != 11 {
+		t.Fatalf("Apply applied %d migrations, want 11", applied)
+	}
+	// V0011 (qits-4336) drops mt_bump, which nothing wrote.
+	var bumps *string
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('mt_bump')::text").Scan(&bumps); err != nil {
+		t.Fatalf("to_regclass: %v", err)
+	}
+	if bumps != nil {
+		t.Fatalf("mt_bump still exists after V0011")
 	}
 	// V0010 (qits-4320) drops mt_bump_dependency, which nothing wrote.
 	var bumpDeps *string

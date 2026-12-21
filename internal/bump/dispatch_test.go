@@ -101,15 +101,12 @@ func (e *estate) produces(repo, lib string) {
 	}
 }
 
-// bumpRow records a bump in mt_bump.
-func (e *estate) bumpRow(repo, trigger, status string, started time.Time) {
+// dispatched records that the dispatch reached repo at: a main-only release
+// request it opened, carrying no changes so it holds nothing.
+func (e *estate) dispatched(repo string, at time.Time) {
 	e.t.Helper()
-	if _, err := e.pool.Exec(context.Background(), `insert into mt_bump
-		(id, repository, group_name, branch, environment, trigger, status, started_at)
-		values ($1, $2, 'internal', 'main', 'dev', $3, $4, $5)`,
-		uuid.NewString(), repo, trigger, status, started); err != nil {
-		e.t.Fatal(err)
-	}
+	e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "dispatched-" + repo + "-" + at.Format(time.RFC3339),
+		Repository: repo, Opened: true, Purpose: ptr("MAIN_ONLY"), OpenedAt: ptrTime(at)})
 }
 
 func (e *estate) memo(p store.UpsertReleaseRequestMemoParams) {
@@ -253,13 +250,6 @@ func TestStandingOutcomes(t *testing.T) {
 		{name: "the reserve takes the free slots", owe: true,
 			mutate:  func(_ *estate, d *bump.Dispatcher) { d.Cfg.BumpReservePerNode = 2; d.CIRoom = slots(2, 1) },
 			outcome: "CI_BUSY", summary: "the nodes take 3 more of 8 release request(s) at once (2 provisioned), 2 per node", capacity: iptr(8), free: iptr(0), ciQueued: iptr(2)},
-		{name: "a requested bump takes the free slot", owe: true,
-			mutate: func(e *estate, d *bump.Dispatcher) {
-				d.CIRoom = slots(1)
-				e.bumpRow("other", "SCHEDULED", "REQUESTED", noon.Add(-time.Hour))
-				e.bumpRow("other", "SCHEDULED", "RUNNING", noon.Add(-time.Hour))
-			},
-			outcome: "CI_BUSY", capacity: iptr(4), free: iptr(0), ciQueued: iptr(2)},
 		{name: "dispatch", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.CIRoom = slots(2) },
 			outcome: "DISPATCH", summary: "the next bump is app (2 of 4 release request(s) free for bumps, 0 per node kept",
 			capacity: iptr(4), free: iptr(2), ciQueued: iptr(2), picks: []string{"app"}},
@@ -362,9 +352,9 @@ func TestStandingOrderAndExclusions(t *testing.T) {
 	e.owes("d-never-owed")
 	e.owes("c-never-owed")
 	e.owes("b-dispatched-earlier")
-	e.bumpRow("b-dispatched-earlier", "SCHEDULED", "DONE", noon.Add(-48*time.Hour))
+	e.dispatched("b-dispatched-earlier", noon.Add(-48*time.Hour))
 	e.owes("a-dispatched-later")
-	e.bumpRow("a-dispatched-later", "SCHEDULED", "DONE", noon.Add(-time.Hour))
+	e.dispatched("a-dispatched-later", noon.Add(-time.Hour))
 	e.owes("owed-long", owedSince(noon.Add(-72*time.Hour)))
 	e.owes("owed-short", owedSince(noon.Add(-24*time.Hour)))
 	e.owes("z-reoffered", reofferedAt(noon.Add(-time.Minute)))

@@ -19,20 +19,17 @@ var entityDocs = entitydocs.Options{
 		"mt_artifact_component": entitydocs.Domain(
 			"getRepository", "listArtifacts", "listDependencyDependents", "listRepositoryDependents",
 		),
-		"mt_artifact_edge": entitydocs.Domain("getRepository"),
-		"mt_branch":        entitydocs.Domain("getRepository", "listRepositories"),
-		"mt_bump": entitydocs.Domain(
-			"getBump", "getBumpStanding", "listBumps", "listPendingBumps",
-		),
+		"mt_artifact_edge":     entitydocs.Domain("getRepository"),
+		"mt_branch":            entitydocs.Domain("getRepository", "listRepositories"),
 		"mt_finalized_release": entitydocs.Projection("qits-projects:ReleaseRequest"),
 		"mt_gitlink_pin":       entitydocs.Domain("listDependencyPins"),
 		"mt_gitlink_tree":      entitydocs.Domain("listDependencyPins"),
 		"mt_group": entitydocs.Domain(
-			"getBump", "getBumpStanding", "getRepository", "listBumps", "listPendingBumps", "listRepositories",
+			"getBumpStanding", "getRepository", "listRepositories",
 		),
 		"mt_latest": entitydocs.Domain(
-			"getBump", "getBumpStanding", "getRepository", "listArtifacts", "listBumps",
-			"listDependencies", "listDependencyDependents", "listPendingBumps",
+			"getBumpStanding", "getRepository", "listArtifacts",
+			"listDependencies", "listDependencyDependents",
 			"listRepositories", "listRepositoryDependents",
 		),
 		"mt_latest_adoption": entitydocs.Domain("listLatestAdoption"),
@@ -48,9 +45,9 @@ var entityDocs = entitydocs.Options{
 				"replaced wholesale by each consumer scan and read by PactAdoptions and UserflowTraces.",
 		),
 		"mt_pin": entitydocs.Domain(
-			"getAdoptionByRelease", "getBump", "getBumpStanding", "getRepository",
-			"getRepositoryArchiveBlockers", "listBumps", "listDependencies",
-			"listDependencyPins", "listImagePins", "listPendingBumps", "listRepositories",
+			"getAdoptionByRelease", "getBumpStanding", "getRepository",
+			"getRepositoryArchiveBlockers", "listDependencies",
+			"listDependencyPins", "listImagePins", "listRepositories",
 		),
 		"mt_provider_claim": entitydocs.Technical(
 			"A scan-derived index of the provider names each repository's release.yml serves " +
@@ -69,12 +66,12 @@ var entityDocs = entitydocs.Options{
 				"BumpDispatcher opened and for which pending change set.",
 		),
 		"mt_repository": entitydocs.Domain(
-			"getAdoptionByRelease", "getBump", "getBumpStanding", "getRepository",
+			"getAdoptionByRelease", "getBumpStanding", "getRepository",
 			"getRepositoryArchiveBlockers", "getRepositoryDownstream", "getSbomCheckReport",
-			"getScan", "listArtifactVersions", "listArtifacts", "listBumps", "listDependencies",
+			"getScan", "listArtifactVersions", "listArtifacts", "listDependencies",
 			"listDependencyDependents", "listDependencyPins",
 			"listDeployedPactInteractions", "listImagePins", "listLatestAdoption",
-			"listPendingBumps", "listRepositories", "listRepositoryDependents",
+			"listRepositories", "listRepositoryDependents",
 			"listUserflowTraces", "runSbomCheck",
 		),
 		"mt_sbom_check_run":      entitydocs.Domain("getSbomCheckReport", "runSbomCheck"),

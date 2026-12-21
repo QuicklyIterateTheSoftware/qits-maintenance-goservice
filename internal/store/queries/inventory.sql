@@ -339,32 +339,3 @@ VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (repository, version) DO UPDATE SET
     providers = EXCLUDED.providers,
     read_at = EXCLUDED.read_at;
-
--- name: ListBumpsFiltered :many
-SELECT *
-FROM mt_bump
-WHERE (sqlc.arg(repository)::text = '' OR repository = sqlc.arg(repository)::text)
-ORDER BY started_at DESC
-LIMIT sqlc.arg(row_limit)::int;
-
--- name: ListPendingBumps :many
-SELECT *
-FROM mt_bump
-WHERE status IN ('REQUESTED', 'RUNNING')
-   OR (
-       status = 'SUCCEEDED'
-       AND COALESCE(mode, 'GROUP') = 'GROUP'
-       AND (
-           (release_request_id IS NULL AND result_sha IS NOT NULL)
-           OR (
-               release_request_id IS NOT NULL
-               AND release_request_id NOT IN ('converged', 'refused')
-               AND (
-                   release_state IS NULL
-                   OR release_state IN ('PENDING', 'READY', 'REJECTED', 'FAILED', 'CONFLICTED')
-               )
-           )
-       )
-   )
-ORDER BY started_at DESC
-LIMIT sqlc.arg(row_limit)::int;

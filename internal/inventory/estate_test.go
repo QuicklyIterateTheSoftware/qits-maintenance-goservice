@@ -572,8 +572,6 @@ func TestDeployedPactsFailurePropagates(t *testing.T) {
 func TestStoreFailuresPropagate(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	seedEstate(t, pool)
-	exec(t, pool, `INSERT INTO mt_bump (id, repository, group_name, branch, environment, trigger, status, started_at)
-		VALUES ('7b0e3a0c-1d6c-4a3e-9a51-0f4f3c7e1a01', 'prov', 'dependencies', 'maintenance/dependencies', 'dev', 'SCAN', 'RUNNING', $1)`, estateNow)
 	ctx := context.Background()
 	calls := map[string]func(inventory.Service) error{
 		"Repositories": func(s inventory.Service) error { _, err := s.Repositories(ctx); return err },
@@ -581,12 +579,6 @@ func TestStoreFailuresPropagate(t *testing.T) {
 		"Dependencies": func(s inventory.Service) error { _, err := s.Dependencies(ctx, "*", ""); return err },
 		"Pins":         func(s inventory.Service) error { _, err := s.Pins(ctx); return err },
 		"Images":       func(s inventory.Service) error { _, err := s.Images(ctx); return err },
-		"Bumps":        func(s inventory.Service) error { _, err := s.Bumps(ctx, "", 0); return err },
-		"PendingBumps": func(s inventory.Service) error { _, err := s.PendingBumps(ctx, 0); return err },
-		"Bump": func(s inventory.Service) error {
-			_, err := s.Bump(ctx, "7b0e3a0c-1d6c-4a3e-9a51-0f4f3c7e1a01")
-			return err
-		},
 	}
 	cases := []struct{ call, query string }{
 		{"Repositories", "ListRepositories"},
@@ -618,9 +610,6 @@ func TestStoreFailuresPropagate(t *testing.T) {
 		{"Images", "ListExternalDockerImages"},
 		{"Images", "ListMainPinsByKind"},
 		{"Images", "ListKeptReleases"},
-		{"Bumps", "ListBumpsFiltered"},
-		{"PendingBumps", "ListPendingBumps"},
-		{"Bump", "GetBump"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.call+"/"+tc.query, func(t *testing.T) {

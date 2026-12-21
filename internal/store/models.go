@@ -64,46 +64,6 @@ type MtBranch struct {
 	UpdatedAt  time.Time
 }
 
-type MtBump struct {
-	ID                        string
-	Repository                string
-	GroupName                 string
-	Branch                    string
-	Environment               string
-	Trigger                   string
-	Mode                      string
-	CiEventID                 *string
-	CiRunID                   *string
-	CiRunStatus               *string
-	Status                    string
-	Changes                   *string
-	StartedAt                 time.Time
-	FinishedAt                *time.Time
-	Message                   *string
-	ReleaseRequestID          *string
-	ReleaseRequestQualifiedID *string
-	ReleaseState              *string
-	ReleaseDetail             *string
-	ReleaseStateAt            *time.Time
-	ResultSha                 *string
-	WorkItem                  *string
-	AutomationKind            *string
-	FoldSha                   *string
-	PreviousFoldSha           *string
-	FoldRef                   *string
-	AutomationOnly            *bool
-	AutomationExtras          *string
-	BaseRef                   *string
-	ReplaceHead               *string
-	FailedStepIndex           *int32
-	FailedStepImage           *string
-	FailedStepExit            *int32
-	FailureExcerpt            *string
-	DispatchAttempts          *int32
-	DispatchRetryAt           *time.Time
-	ChangelogPendingSince     *time.Time
-}
-
 type MtDependencyEdge struct {
 	UpstreamRepository   string
 	DownstreamRepository string

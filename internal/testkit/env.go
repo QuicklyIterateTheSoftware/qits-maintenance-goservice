@@ -420,7 +420,6 @@ func (e *Env) Reset(t testing.TB) {
 			mt_artifact_component,
 			mt_artifact_dependent_summary,
 			mt_artifact,
-			mt_bump,
 			mt_branch,
 			mt_dependency_edge,
 			mt_deployment_file,

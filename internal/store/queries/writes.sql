@@ -281,12 +281,6 @@ WHERE UPPER(kind) = ANY(sqlc.arg(kinds)::text[])
   AND (sqlc.arg(repository)::text = '' OR repository = sqlc.arg(repository)::text)
 ORDER BY ecosystem ASC, name ASC;
 
--- name: ListActiveBumps :many
-SELECT id, repository, group_name, status, mode, started_at
-FROM mt_bump
-WHERE status IN ('REQUESTED', 'RUNNING')
-ORDER BY started_at ASC;
-
 -- name: ListAllProducers :many
 -- Newest mt_artifact per (ecosystem, name) -> canonical producing repository (including contracts, for BumpOrder).
 WITH repo_ranked AS (
@@ -351,15 +345,12 @@ WHERE request_id = $1;
 
 -- name: ListLastDispatchedByRepository :many
 -- When the dispatch last reached each repository: the main-only release
--- requests it opened (mt_release_request), and the scheduled bumps of before
--- qits-release ran them (mt_bump). An ask onto an open request is not a reach.
-SELECT repository, MAX(at)::timestamptz AS last_started_at
-FROM (
-    SELECT repository, started_at AS at FROM mt_bump WHERE trigger = 'SCHEDULED'
-    UNION ALL
-    SELECT repository, opened_at AS at FROM mt_release_request
-    WHERE opened = TRUE AND purpose = 'MAIN_ONLY' AND opened_at IS NOT NULL
-) reached
+-- requests it opened (mt_release_request). An ask onto an open request is not
+-- a reach. The scheduled bumps of before qits-release ran them went with
+-- their table (qits-4336).
+SELECT repository, MAX(opened_at)::timestamptz AS last_started_at
+FROM mt_release_request
+WHERE opened = TRUE AND purpose = 'MAIN_ONLY' AND opened_at IS NOT NULL
 GROUP BY repository;
 
 

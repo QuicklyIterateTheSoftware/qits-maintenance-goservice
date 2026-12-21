@@ -103,9 +103,8 @@ func exec(t *testing.T, env *testkit.Env, sql string, args ...any) {
 }
 
 // seed records one scanned repository pinning an internal library and an
-// external image, a released artifact with an SBOM, a finished bump that
-// recorded a dependency change, and a finished scan.
-func seed(t *testing.T, env *testkit.Env) (bumpID, scanID string) {
+// external image, a released artifact with an SBOM, and a finished scan.
+func seed(t *testing.T, env *testkit.Env) (scanID string) {
 	t.Helper()
 	exec(t, env, `
 		INSERT INTO mt_repository (name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, dependency_bumps)
@@ -134,26 +133,16 @@ func seed(t *testing.T, env *testkit.Env) (bumpID, scanID string) {
 		t.Fatal(err)
 	}
 
-	bumpID = uuid.NewString()
-	changes, _ := json.Marshal([]map[string]any{{
-		"ecosystem": "maven", "manifestPath": "pom.xml", "name": artifactNm, "from": "2026.901.1", "to": "2026.902.1",
-	}})
-	exec(t, env, `
-		INSERT INTO mt_bump (id, repository, group_name, mode, branch, environment, trigger, status, changes,
-			started_at, finished_at, result_sha)
-		VALUES ($1, $2, 'dependencies', 'GROUPED', 'maintenance/dependencies', 'dev', 'SCHEDULED', 'SUCCEEDED', $3, $4, $5, $6)`,
-		bumpID, repoName, string(changes), scannedAt, scannedAt.Add(time.Minute), bumpSHA)
-
 	scanID = uuid.NewString()
 	exec(t, env, `
 		INSERT INTO mt_scan (id, scope, repository, trigger, status, started_at, finished_at)
 		VALUES ($1, 'INTERNAL', $2, 'MANUAL', 'SUCCEEDED', $3, $4)`, scanID, repoName, scannedAt, scannedAt.Add(30*time.Second))
-	return bumpID, scanID
+	return scanID
 }
 
 func TestRoutesAnswerWithSeededData(t *testing.T) {
 	env := testkit.Start(t)
-	bumpID, scanID := seed(t, env)
+	scanID := seed(t, env)
 	reader := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:agent")}
 	writer := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:desk")}
 
@@ -184,11 +173,6 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 		{"/maintenance/api/dependencies?kind=EXTERNAL", 200, "eclipse-temurin"},
 		{"/maintenance/api/pins", 200, repoName},
 		{"/maintenance/api/pins/images", 200, "eclipse-temurin"},
-		{"/maintenance/api/bumps", 200, bumpID},
-		{"/maintenance/api/bumps?repository=" + repoName + "&limit=1", 200, bumpID},
-		{"/maintenance/api/bumps?limit=garbage", 200, bumpID},
-		{"/maintenance/api/bumps/pending?limit=-1", 200, ""},
-		{"/maintenance/api/bumps/" + bumpID, 200, bumpSHA},
 		{"/maintenance/api/bumps/standing", 200, ""},
 		{"/maintenance/api/deployed-pacts?provider=" + repoName, 200, repoName},
 		{"/maintenance/api/deployed-pacts/interactions?provider=" + repoName, 200, repoName},
@@ -335,8 +319,10 @@ func TestBadInput(t *testing.T) {
 		{"unknown dependency kind", reader, "GET", "/maintenance/api/dependencies?kind=sideways", "", 400, "kind must be INTERNAL or EXTERNAL, not 'sideways'"},
 		{"pins of an empty inventory", reader, "GET", "/maintenance/api/pins", "", 503, "inventory is empty"},
 		{"images of an empty inventory", reader, "GET", "/maintenance/api/pins/images", "", 503, "inventory is empty"},
-		{"unknown bump", reader, "GET", "/maintenance/api/bumps/" + unknownID, "", 404, ""},
-		{"bump that is not a uuid", reader, "GET", "/maintenance/api/bumps/nope", "", 404, ""},
+		// Retired with the bump table (qits-4336): qits-release runs the bumps, nothing wrote it.
+		{"bumps are retired", reader, "GET", "/maintenance/api/bumps", "", 404, ""},
+		{"pending bumps are retired", reader, "GET", "/maintenance/api/bumps/pending", "", 404, ""},
+		{"a bump is retired", reader, "GET", "/maintenance/api/bumps/" + unknownID, "", 404, ""},
 		{"deployed pacts without a provider", reader, "GET", "/maintenance/api/deployed-pacts", "", 400, "provider"},
 		{"interactions without a provider", reader, "GET", "/maintenance/api/deployed-pacts/interactions", "", 400, "provider"},
 		{"traces without a consumer", reader, "GET", "/maintenance/api/userflows/traces", "", 400, "consumer"},
@@ -439,9 +425,6 @@ func TestInternalErrors(t *testing.T) {
 		{"GET", "/maintenance/api/dependencies", "", 500},
 		{"GET", "/maintenance/api/pins", "", 500},
 		{"GET", "/maintenance/api/pins/images", "", 500},
-		{"GET", "/maintenance/api/bumps", "", 500},
-		{"GET", "/maintenance/api/bumps/pending", "", 500},
-		{"GET", "/maintenance/api/bumps/" + unknownID, "", 500},
 		{"POST", "/maintenance/api/artifacts/ingest", `{"ecosystem":"maven","name":"g:a","version":"1"}`, 500},
 		{"GET", "/maintenance/api/deployed-pacts?provider=x", "", 500},
 		{"GET", "/maintenance/api/deployed-pacts/interactions?provider=x", "", 500},

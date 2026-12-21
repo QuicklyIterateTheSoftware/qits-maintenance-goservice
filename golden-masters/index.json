@@ -4,38 +4,6 @@
   "publishesRecorded": true,
   "states": [
     {
-      "name": "a bump that changed nothing",
-      "slug": "a-bump-that-changed-nothing",
-      "params": {
-        "bumpId": "00000000-0000-4000-8000-000000000001"
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{bumpId}",
-          "status": 200,
-          "file": "a-bump-that-changed-nothing/getBump.json",
-          "frozen": {
-            "ids": [
-              "$.id",
-              "$.releaseRequestId"
-            ],
-            "instants": [
-              "$.startedAt",
-              "$.finishedAt"
-            ],
-            "strings": [
-              "$.branch",
-              "$.message"
-            ],
-            "listFilteredTo": null
-          }
-        }
-      ]
-    },
-    {
       "name": "a catalogue-wide scan",
       "slug": "a-catalogue-wide-scan",
       "params": {
@@ -103,37 +71,6 @@
             "ids": [],
             "instants": [],
             "strings": [],
-            "listFilteredTo": null
-          }
-        }
-      ]
-    },
-    {
-      "name": "a failed bump",
-      "slug": "a-failed-bump",
-      "params": {
-        "bumpId": "00000000-0000-4000-8000-000000000001"
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{bumpId}",
-          "status": 200,
-          "file": "a-failed-bump/getBump.json",
-          "frozen": {
-            "ids": [
-              "$.id",
-              "$.releaseRequestId"
-            ],
-            "instants": [
-              "$.startedAt",
-              "$.finishedAt"
-            ],
-            "strings": [
-              "$.branch"
-            ],
             "listFilteredTo": null
           }
         }
@@ -477,23 +414,6 @@
           }
         },
         {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "query": {
-            "limit": "20",
-            "repository": "{repoName}"
-          },
-          "status": 200,
-          "file": "a-repository-with-nothing-pinned/listBumps.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        },
-        {
           "operationId": "listRepositoryDependents",
           "method": "GET",
           "path": "/maintenance/api/repositories/{repoName}/dependents",
@@ -544,32 +464,6 @@
             ],
             "instants": [],
             "strings": [],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "query": {
-            "limit": "20",
-            "repository": "{repoName}"
-          },
-          "status": 200,
-          "file": "a-repository-with-pins-and-bumps/listBumps.json",
-          "frozen": {
-            "ids": [
-              "$[*].id",
-              "$[*].releaseRequestId"
-            ],
-            "instants": [
-              "$[*].startedAt",
-              "$[*].finishedAt"
-            ],
-            "strings": [
-              "$[*].branch",
-              "$[*].message"
-            ],
             "listFilteredTo": null
           }
         },
@@ -1162,30 +1056,6 @@
       ]
     },
     {
-      "name": "no pending bumps",
-      "slug": "no-pending-bumps",
-      "params": {},
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "listPendingBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/pending",
-          "query": {
-            "limit": "20"
-          },
-          "status": 200,
-          "file": "no-pending-bumps/listPendingBumps.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": "$.bumps"
-          }
-        }
-      ]
-    },
-    {
       "name": "no released artifacts",
       "slug": "no-released-artifacts",
       "params": {},
@@ -1254,31 +1124,6 @@
       ]
     },
     {
-      "name": "no such bump",
-      "slug": "no-such-bump",
-      "params": {
-        "bumpId": "00000000-0000-4000-8000-000000000001"
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{bumpId}",
-          "status": 404,
-          "file": "no-such-bump/getBump.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [
-              "$.message"
-            ],
-            "listFilteredTo": null
-          }
-        }
-      ]
-    },
-    {
       "name": "no such repository",
       "slug": "no-such-repository",
       "params": {
@@ -1305,23 +1150,6 @@
           "path": "/maintenance/api/repositories/{repoName}/downstream",
           "status": 200,
           "file": "no-such-repository/getRepositoryDownstream.json",
-          "frozen": {
-            "ids": [],
-            "instants": [],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "query": {
-            "limit": "20",
-            "repository": "{repoName}"
-          },
-          "status": 200,
-          "file": "no-such-repository/listBumps.json",
           "frozen": {
             "ids": [],
             "instants": [],
@@ -1361,87 +1189,6 @@
             "instants": [],
             "strings": [],
             "listFilteredTo": null
-          }
-        }
-      ]
-    },
-    {
-      "name": "pending bumps",
-      "slug": "pending-bumps",
-      "params": {
-        "awaitingReleaseBumpId": "00000000-0000-4000-8000-000000000001",
-        "convergedBumpId": "00000000-0000-4000-8000-000000000002",
-        "failedBumpId": "00000000-0000-4000-8000-000000000003",
-        "releaseOwedBumpId": "00000000-0000-4000-8000-000000000004",
-        "releasedBumpId": "00000000-0000-4000-8000-000000000005",
-        "requestedBumpId": "00000000-0000-4000-8000-000000000006",
-        "runningBumpId": "00000000-0000-4000-8000-000000000007"
-      },
-      "dependsOn": [],
-      "operations": [
-        {
-          "operationId": "getBump",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/{releasedBumpId}",
-          "status": 200,
-          "file": "pending-bumps/getBump.json",
-          "frozen": {
-            "ids": [
-              "$.id",
-              "$.releaseRequestId"
-            ],
-            "instants": [
-              "$.startedAt",
-              "$.finishedAt",
-              "$.releaseStateAt"
-            ],
-            "strings": [],
-            "listFilteredTo": null
-          }
-        },
-        {
-          "operationId": "listBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps",
-          "query": {
-            "limit": "20",
-            "repository": "contract-service"
-          },
-          "status": 200,
-          "file": "pending-bumps/listBumps.json",
-          "frozen": {
-            "ids": [
-              "$[*].id"
-            ],
-            "instants": [
-              "$[*].startedAt",
-              "$[*].finishedAt"
-            ],
-            "strings": [],
-            "listFilteredTo": "$"
-          }
-        },
-        {
-          "operationId": "listPendingBumps",
-          "method": "GET",
-          "path": "/maintenance/api/bumps/pending",
-          "query": {
-            "limit": "20"
-          },
-          "status": 200,
-          "file": "pending-bumps/listPendingBumps.json",
-          "frozen": {
-            "ids": [
-              "$.bumps[*].id",
-              "$.bumps[*].releaseRequestId"
-            ],
-            "instants": [
-              "$.bumps[*].startedAt",
-              "$.bumps[*].finishedAt",
-              "$.bumps[*].releaseStateAt"
-            ],
-            "strings": [],
-            "listFilteredTo": "$.bumps"
           }
         }
       ]
