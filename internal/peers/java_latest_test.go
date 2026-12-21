@@ -16,7 +16,7 @@ func TestJavaLatestResolver_AnUpperCaseModulePathIsEscaped(t *testing.T) {
 	p := newPeer(t, map[string]reply{
 		"GET /go/github.com/!burnt!sushi/toml/@v/list": {body: "v1.2.0\nv1.3.2\n"},
 	})
-	got, src, err := p.client().LookupLatest(ctx, "go", "EXTERNAL", "github.com/BurntSushi/toml")
+	got, src, err := p.client().LookupLatest(ctx, "go", "EXTERNAL", "github.com/BurntSushi/toml", "")
 	if err != nil || got != "v1.3.2" || src != p.srv.URL+"/go/github.com/!burnt!sushi/toml/@v/list" {
 		t.Fatalf("LookupLatest = %q %q %v", got, src, err)
 	}
@@ -40,7 +40,7 @@ func TestJavaLatestResolver_AnInvalidGoModulePathIsNeverAsked(t *testing.T) {
 		"/qits.example.org/x",
 		"qits.example.org/.x",
 	} {
-		if got, _, err := c.LookupLatest(ctx, "go", "INTERNAL", name); err == nil {
+		if got, _, err := c.LookupLatest(ctx, "go", "INTERNAL", name, ""); err == nil {
 			t.Errorf("LookupLatest(%q) = %q; want refused", name, got)
 		}
 		if got, err := c.PresentVersions(ctx, "go", name); err == nil {
@@ -57,7 +57,7 @@ func TestJavaLatestResolver_AnInvalidGoModulePathIsNeverAsked(t *testing.T) {
 // aRefusedNameIsPrintedSafelyInTheErrorColumn
 func TestJavaLatestResolver_ARefusedNameIsPrintedSafely(t *testing.T) {
 	p := newPeer(t, map[string]reply{})
-	_, _, err := p.client().LookupLatest(ctx, "go", "INTERNAL", "qits.example.org/x\n2026-12-04 INFO forged\r\x1b[31mred")
+	_, _, err := p.client().LookupLatest(ctx, "go", "INTERNAL", "qits.example.org/x\n2026-12-04 INFO forged\r\x1b[31mred", "")
 	if err == nil {
 		t.Fatal("want refused")
 	}

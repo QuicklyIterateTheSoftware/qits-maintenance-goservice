@@ -273,12 +273,15 @@ SET withdrawn_at = $2, withdrawn_reason = $3, updated_at = $4
 WHERE request_id = $1 AND withdrawn_at IS NULL;
 
 -- name: ListDistinctPinsForLatestRefresh :many
--- Distinct (ecosystem, name, kind) to refresh against registries (bounded to requested kinds).
-SELECT DISTINCT ecosystem, name, kind
+-- Distinct (ecosystem, name, kind) to refresh against registries (bounded to requested kinds),
+-- with the version of every pin on it: a Docker latest is ranked only among the tags in the
+-- variant most of its pins carry (qits-4344).
+SELECT ecosystem, name, kind, array_agg(version ORDER BY version)::text[] AS pinned_versions
 FROM mt_pin
 WHERE UPPER(kind) = ANY(sqlc.arg(kinds)::text[])
   AND LOWER(ecosystem) IN ('maven', 'npm', 'docker', 'go')
   AND (sqlc.arg(repository)::text = '' OR repository = sqlc.arg(repository)::text)
+GROUP BY ecosystem, name, kind
 ORDER BY ecosystem ASC, name ASC;
 
 -- name: ListActiveBumps :many

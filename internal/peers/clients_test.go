@@ -249,7 +249,7 @@ func TestTransportFailuresSurface(t *testing.T) {
 		case "go":
 			name = "example.com/x"
 		}
-		if _, src, err := c.LookupLatest(ctx, eco, "EXTERNAL", name); err == nil || src == "" {
+		if _, src, err := c.LookupLatest(ctx, eco, "EXTERNAL", name, ""); err == nil || src == "" {
 			t.Errorf("LookupLatest(%s): src %q err %v", eco, src, err)
 		}
 	}
@@ -581,9 +581,37 @@ func TestLookupLatestPerEcosystem(t *testing.T) {
 		{version.EcosystemDocker, "EXTERNAL", "hub/library/postgres", "16.1", "/v2/hub/library/postgres/tags/list"},
 		{version.EcosystemGo, "EXTERNAL", "example.com/mod", "v1.3.0", "/go/example.com/mod/@v/list"},
 	} {
-		got, src, err := c.LookupLatest(ctx, tc.eco, tc.kind, tc.name)
+		got, src, err := c.LookupLatest(ctx, tc.eco, tc.kind, tc.name, "")
 		if err != nil || got != tc.want || src != p.srv.URL+tc.src {
 			t.Errorf("LookupLatest(%s %s) = %q %q %v, want %q", tc.eco, tc.name, got, src, err, tc.want)
+		}
+	}
+}
+
+// A Docker latest is ranked only among the tags in the variant asked for, and
+// an image with no tag in it answers no latest rather than another variant's;
+// the variant means nothing to the other ecosystems (qits-4344).
+func TestLookupLatestDockerVariant(t *testing.T) {
+	p := newPeer(t, map[string]reply{
+		"GET /v2/hub/moby/buildkit/tags/list":             {body: `{"tags":["v0.32.0","v0.33.0","v0.33.0-rootless","v0.32.0-rootless"]}`},
+		"GET /v2/hub/library/maven/tags/list":             {body: `{"tags":["3.9-eclipse-temurin-25","3.9-eclipse-temurin-25-alpine","3.9.12-eclipse-temurin-25","3.9-eclipse-temurin-21"]}`},
+		"GET /central/org/example/lib/maven-metadata.xml": {body: `<metadata><versioning><versions><version>1.0</version><version>1.10</version></versions></versioning></metadata>`},
+		"GET /npmjs/@scope%2Fpkg":                         {body: `{"versions":{"1.0.0":{},"2.0.0":{}}}`},
+		"GET /go/example.com/mod/@v/list":                 {body: "v1.0.0\nv1.3.0\n"},
+	})
+	c := p.client()
+	for _, tc := range []struct{ eco, name, variant, want, src string }{
+		{version.EcosystemDocker, "moby/buildkit", "", "v0.33.0", "/v2/hub/moby/buildkit/tags/list"},
+		{version.EcosystemDocker, "moby/buildkit", "-rootless", "v0.33.0-rootless", "/v2/hub/moby/buildkit/tags/list"},
+		{version.EcosystemDocker, "maven", "-eclipse-temurin-25", "3.9.12-eclipse-temurin-25", "/v2/hub/library/maven/tags/list"},
+		{version.EcosystemDocker, "maven", "", "", "/v2/hub/library/maven/tags/list"},
+		{version.EcosystemMaven, "org.example:lib", "-alpine", "1.10", "/central/org/example/lib/maven-metadata.xml"},
+		{version.EcosystemNPM, "@scope/pkg", "-alpine", "2.0.0", "/npmjs/@scope%2Fpkg"},
+		{version.EcosystemGo, "example.com/mod", "-alpine", "v1.3.0", "/go/example.com/mod/@v/list"},
+	} {
+		got, src, err := c.LookupLatest(ctx, tc.eco, "EXTERNAL", tc.name, tc.variant)
+		if err != nil || got != tc.want || src != p.srv.URL+tc.src {
+			t.Errorf("LookupLatest(%s %s %q) = %q %q %v, want %q", tc.eco, tc.name, tc.variant, got, src, err, tc.want)
 		}
 	}
 }
@@ -598,7 +626,7 @@ func TestLookupLatestNothingKnown(t *testing.T) {
 	})
 	c := p.client()
 	for _, q := range [][2]string{{"maven", "a:b"}, {"npm", "x"}, {"docker", "x"}, {"go", "example.com/x"}, {"maven", "a:c"}, {"gitlink", "x"}} {
-		got, _, err := c.LookupLatest(ctx, q[0], "EXTERNAL", q[1])
+		got, _, err := c.LookupLatest(ctx, q[0], "EXTERNAL", q[1], "")
 		if err != nil || got != "" {
 			t.Errorf("LookupLatest(%v) = %q, %v; want nothing", q, got, err)
 		}
@@ -621,7 +649,7 @@ func TestLookupLatestRegistryFailures(t *testing.T) {
 		{"maven", "a:m"}, {"npm", "m"}, {"docker", "m"},
 		{"maven", "no-colon"},
 	} {
-		if _, _, err := c.LookupLatest(ctx, q[0], "EXTERNAL", q[1]); err == nil {
+		if _, _, err := c.LookupLatest(ctx, q[0], "EXTERNAL", q[1], ""); err == nil {
 			t.Errorf("LookupLatest(%v): no error", q)
 		}
 	}
