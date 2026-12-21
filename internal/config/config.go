@@ -29,6 +29,10 @@ type Config struct {
 	DeploymentsURL string
 	SystemURL      string
 	ArtifactsURL   string
+	// DaemonRepository is the qits-artifacts repository of type daemon-binaries
+	// whose browse listing the SBOM check reads for a daemon's stored versions
+	// (qits-4321; the retired Java service hard-coded "daemons").
+	DaemonRepository string
 	// ObservabilityURL is qits-observability, whose memory report the
 	// memory-limit decisions read (qits-3831).
 	ObservabilityURL string
@@ -131,6 +135,8 @@ func Load() (Config, error) {
 		DeploymentsURL: peer("QITS_MAINTENANCE_TARGETS_DEPLOYMENTS_URL", "deployments", ""),
 		SystemURL:      peer("QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "system", ""),
 		ArtifactsURL:   peer("QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL", "registry", ""),
+
+		DaemonRepository: envOr("QITS_MAINTENANCE_ARTIFACTS_DAEMON_REPOSITORY", "daemons"),
 
 		ObservabilityURL: peer("QITS_MAINTENANCE_TARGETS_OBSERVABILITY_URL", "observability", ""),
 

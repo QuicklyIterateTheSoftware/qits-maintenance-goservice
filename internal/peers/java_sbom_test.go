@@ -5,6 +5,7 @@ package peers
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
@@ -65,6 +66,79 @@ func TestJavaArtifactPresence_AFourOhFourIsNothingLeftAndAnythingElseFails(t *te
 		if got, err := c.PresentVersions(ctx, q[0], q[1]); err == nil {
 			t.Errorf("PresentVersions(%v) = %v; want the run to fail", q, got)
 		}
+	}
+}
+
+// aDaemonReadsTheBrowseListingNotTheBinary (qits-4321): one GET of the qits-artifacts
+// browse listing, never the per-version binary, whose read would keep it alive.
+func TestJavaArtifactPresence_ADaemonReadsTheBrowseListingNotTheBinary(t *testing.T) {
+	p := newPeer(t, map[string]reply{
+		"GET /artifacts/api/repositories/daemons/daemons/qits-platform-access-cli/versions": {body: `{"versions":[{"version":"2026.1001.1","digest":"abc"}]}`},
+	})
+	c := p.client()
+	c.Cfg.DaemonRepository = "daemons"
+	got, err := c.PresentVersions(ctx, "daemon", "qits-platform-access-cli")
+	if err != nil || len(got) != 1 || !got["2026.1001.1"] {
+		t.Fatalf("PresentVersions = %v, %v", got, err)
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.got) != 1 || p.got[0].method != "GET" || p.got[0].uri != "/artifacts/api/repositories/daemons/daemons/qits-platform-access-cli/versions" {
+		t.Fatalf("asked %v; want exactly one GET of the listing", p.got)
+	}
+	if strings.HasPrefix(p.got[0].uri, "/artifacts/daemons/") {
+		t.Error("the binary was fetched")
+	}
+}
+
+// A daemon listing that answers 404 is nothing left; anything else that is not a
+// versions array fails the run; an empty array is empty; a name that cannot be
+// addressed is refused without a request (qits-4321).
+func TestJavaArtifactPresence_ADaemonListingFourOhFourIsNothingLeftAndAnythingElseFails(t *testing.T) {
+	const base = "GET /artifacts/api/repositories/bins/daemons/"
+	p := newPeer(t, map[string]reply{
+		base + "gone/versions":  {status: 404},
+		base + "empty/versions": {body: `{"versions":[]}`},
+		base + "down/versions":  {status: 500},
+		base + "bare/versions":  {body: `{}`},
+		base + "null/versions":  {body: `{"versions":null}`},
+		base + "html/versions":  {body: `<html/>`},
+	})
+	c := p.client()
+	c.Cfg.DaemonRepository = "bins"
+	for _, name := range []string{"gone", "empty"} {
+		if got, err := c.PresentVersions(ctx, "daemon", name); err != nil || len(got) != 0 {
+			t.Errorf("PresentVersions(%s) = %v, %v; want nothing left", name, got, err)
+		}
+	}
+	for _, name := range []string{"down", "bare", "null", "html"} {
+		if got, err := c.PresentVersions(ctx, "daemon", name); err == nil {
+			t.Errorf("PresentVersions(%s) = %v; want the run to fail", name, got)
+		}
+	}
+	p.mu.Lock()
+	asked := len(p.got)
+	p.mu.Unlock()
+	for _, name := range []string{"", "a/../b", `a\b`, "a?b", "a#b", "a%2f", "a\nb"} {
+		_, err := c.PresentVersions(ctx, "daemon", name)
+		if err == nil {
+			t.Errorf("PresentVersions(%q): want refused", name)
+			continue
+		}
+		for _, r := range err.Error() {
+			if r < 0x20 || r > 0x7e {
+				t.Errorf("error holds %q: %q", r, err.Error())
+			}
+		}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.got) != asked {
+		t.Errorf("a refused name was asked: %v", p.got[asked:])
+	}
+	unconfigured := &Client{HTTP: p.srv.Client()}
+	if _, err := unconfigured.PresentVersions(ctx, "daemon", "x"); err == nil {
+		t.Error("no qits-artifacts URL: want an error")
 	}
 }
 

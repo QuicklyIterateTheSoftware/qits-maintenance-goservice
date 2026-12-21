@@ -689,3 +689,26 @@ func TestDomainErrorUnwrapsToItsKind(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A daemon released without an SBOM is reported and ticketed once qits-artifacts'
+// browse listing says it still holds that version, and skipped once it does not
+// (qits-4321: the presence probe used to answer nothing for daemons, so every daemon
+// row was skipped).
+func TestRunFilesAMissingDaemonVersionThatIsStillStored(t *testing.T) {
+	r := newRig(t)
+	r.seed(art{eco: "daemon", name: "qits-ci-daemon", ver: "2026.1220.1", status: "MISSING", project: sp("qits"), age: 72 * time.Hour})
+	r.seed(art{eco: "daemon", name: "qits-ci-daemon", ver: "2026.1101.1", status: "MISSING", project: sp("qits"), age: 72 * time.Hour})
+	r.presence.present["daemon qits-ci-daemon"] = []string{"2026.1220.1"}
+
+	rep := r.run()
+
+	if len(rep.Entries) != 1 || rep.Entries[0].Ecosystem != "daemon" || rep.Entries[0].Version != "2026.1220.1" || rep.Entries[0].Reason != "MISSING" {
+		t.Fatalf("entries = %+v", rep.Entries)
+	}
+	if len(r.tickets.creates) != 1 || r.tickets.creates[0] != "Missing SBOM for daemon qits-ci-daemon" {
+		t.Fatalf("creates = %v", r.tickets.creates)
+	}
+	if len(rep.Tickets) != 1 || strings.Join(rep.Tickets[0].Versions, ",") != "2026.1220.1" {
+		t.Fatalf("tickets = %+v", rep.Tickets)
+	}
+}

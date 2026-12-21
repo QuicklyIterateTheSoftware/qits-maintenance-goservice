@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strings"
@@ -552,9 +553,63 @@ func (c *Client) listRegistryVersions(ctx context.Context, eco, kind, name strin
 		}
 		return out, u, nil
 
+	case "daemon":
+		return c.listDaemonVersions(ctx, name)
+
 	default:
 		return nil, "", nil
 	}
+}
+
+// listDaemonVersions reads the versions qits-artifacts still stores for a daemon from
+// its browse listing, GET /artifacts/api/repositories/<repo>/daemons/<name>/versions,
+// as the retired Java ArtifactPresence.daemon did (qits-4321). It never fetches the
+// binary: that read moves accessed_at and would keep the version alive against GC.
+//
+// A 404 is nothing left, as in Java; on this provider it can only mean the repository
+// is wrong (an unknown daemon answers an empty list), so it is also logged. Any other
+// failure, or an answer without a versions array, fails the caller's run. Daemons have
+// no INTERNAL/EXTERNAL split, so kind does not matter. LookupLatest reaches this only
+// through the scan's latest refresh, and no pin has ecosystem daemon, so the scan path
+// is unchanged.
+func (c *Client) listDaemonVersions(ctx context.Context, name string) ([]string, string, error) {
+	if c.Cfg.ArtifactsURL == "" {
+		return nil, "", errors.New("qits-artifacts URL is not configured")
+	}
+	if strings.TrimSpace(name) == "" || strings.ContainsAny(name, "/\\?#%") || strings.IndexFunc(name, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return nil, "", fmt.Errorf("'%s' is not a daemon name this service can address; nothing was asked", Printable(name))
+	}
+	repo := c.Cfg.DaemonRepository
+	if repo == "" {
+		repo = "daemons"
+	}
+	u := c.Cfg.ArtifactsURL + "/artifacts/api/repositories/" + url.PathEscape(repo) + "/daemons/" + url.PathEscape(name) + "/versions"
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return nil, u, err
+	}
+	if status == http.StatusNotFound {
+		slog.Warn("the qits-artifacts daemon listing answered 404: the daemon repository is likely misconfigured (QITS_MAINTENANCE_ARTIFACTS_DAEMON_REPOSITORY)", "url", u)
+		return nil, u, nil
+	}
+	if status < 200 || status >= 300 {
+		return nil, u, fmt.Errorf("qits-artifacts daemon listing HTTP %d", status)
+	}
+	var doc struct {
+		Versions *[]struct {
+			Version string `json:"version"`
+		} `json:"versions"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Versions == nil {
+		return nil, u, fmt.Errorf("the daemon version listing of '%s' carries no versions array", Printable(name))
+	}
+	out := make([]string, 0, len(*doc.Versions))
+	for _, v := range *doc.Versions {
+		if t := strings.TrimSpace(v.Version); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out, u, nil
 }
 
 // --- sbomcheck.TicketClient --------------------------------------------------
