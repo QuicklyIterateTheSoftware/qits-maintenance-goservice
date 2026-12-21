@@ -27,6 +27,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
 )
 
 var reFullSHA = regexp.MustCompile(`^[0-9a-fA-F]{40}$`)
@@ -131,6 +132,10 @@ func Register(mux Mux, d Deps) {
 			writeError(w, http.StatusBadRequest, "ecosystem and name query parameters are required")
 			return
 		}
+		if !knownDependencyEcosystem(eco) {
+			writeError(w, http.StatusBadRequest, "unknown ecosystem '"+eco+"'")
+			return
+		}
 		all := strings.EqualFold(r.URL.Query().Get("all"), "true")
 		resp, err := d.Graph.Dependents(r.Context(), eco, name, all)
 		if err != nil {
@@ -161,6 +166,12 @@ func Register(mux Mux, d Deps) {
 			writeError(w, http.StatusBadRequest, "type and name query parameters are required")
 			return
 		}
+		if !sbom.Addressable(typ) {
+			writeError(w, http.StatusBadRequest, "unknown ecosystem '"+typ+"'")
+			return
+		}
+		// A Go module is listed by its module path or by its declared name, as an ingest names it.
+		name = d.Sbom.ArtifactName(strings.ToLower(typ), name)
 		items, err := d.Graph.ArtifactVersions(r.Context(), typ, name)
 		if err != nil {
 			logError(d.Log, "list artifact versions failed", err)
@@ -497,6 +508,12 @@ func Register(mux Mux, d Deps) {
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}))
+}
+
+// knownDependencyEcosystem reports whether eco names an ecosystem a dependency
+// can be asked about: every SBOM-addressable artifact type plus gitlink.
+func knownDependencyEcosystem(eco string) bool {
+	return sbom.Addressable(eco) || strings.EqualFold(strings.TrimSpace(eco), version.EcosystemGitlink)
 }
 
 func writeDeployedPactsError(w http.ResponseWriter, log *slog.Logger, msg string, err error) {

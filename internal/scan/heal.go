@@ -2,7 +2,6 @@ package scan
 
 import (
 	"context"
-	"path"
 	"sync"
 
 	"github.com/google/uuid"
@@ -34,60 +33,17 @@ func (s Service) RecordRelease(ctx context.Context, project, repo, tagVersion st
 		return err
 	}
 
-	var parsedPins []manifest.ParsedPin
 	gitlinks := make(map[string]string)
 	for _, te := range tree {
 		if te.Type == "commit" && te.Sha != "" {
 			gitlinks[te.Path] = te.Sha
 		}
 	}
-	var rootProps map[string]manifest.PomProp
-	if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, "pom.xml"); err == nil && ok {
-		var p []manifest.ParsedPin
-		p, rootProps = manifest.ParsePom("pom.xml", content, s.Ownership, nil)
-		parsedPins = append(parsedPins, p...)
-	}
-	for _, te := range tree {
-		if te.Type != "blob" || NotAManifest(te.Path) {
-			continue
-		}
-		base := path.Base(te.Path)
-		switch {
-		case base == "pom.xml" && te.Path != "pom.xml":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, te.Path); err == nil && ok {
-				p, _ := manifest.ParsePom(te.Path, content, s.Ownership, rootProps)
-				parsedPins = append(parsedPins, p...)
-			}
-		case base == "package.json":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, te.Path); err == nil && ok {
-				lockPath := path.Join(path.Dir(te.Path), "package-lock.json")
-				lockContent, _, _ := s.GitHost.ReadBlob(ctx, project, repo, sha, lockPath)
-				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
-			}
-		case IsDockerfile(base):
-			if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, te.Path); err == nil && ok {
-				parsedPins = append(parsedPins, manifest.ParseDockerfile(te.Path, content, s.Ownership)...)
-			}
-		case base == "go.mod":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, te.Path); err == nil && ok {
-				parsedPins = append(parsedPins, manifest.ParseGoMod(te.Path, content, s.Ownership)...)
-			}
-		case te.Path == ".gitmodules":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, sha, te.Path); err == nil && ok {
-				for _, gm := range manifest.ParseGitmodules(content) {
-					if gsha, exists := gitlinks[gm.Path]; exists {
-						parsedPins = append(parsedPins, manifest.ParsedPin{
-							ManifestPath: ".gitmodules",
-							Ecosystem:    version.EcosystemGitlink,
-							Name:         gm.Name,
-							Version:      gsha,
-							Kind:         pending.KindInternal,
-							Location:     "submodule:" + gm.Path,
-						})
-					}
-				}
-			}
-		}
+	// A manifest the tag lists but githost does not serve fails the record
+	// rather than storing a release with fewer pins than it carries.
+	parsedPins, err := s.readManifests(ctx, project, repo, sha, tree, gitlinks)
+	if err != nil {
+		return err
 	}
 
 	relID, err := s.Q.UpsertRelease(ctx, store.UpsertReleaseParams{

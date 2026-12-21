@@ -179,7 +179,7 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 	origin := sbom.ReleaseOrigin{
 		ProjectID: optStr(p.ProjectID),
 		Section:   optStr(p.Section),
-		RunID:     optStr(p.RunID),
+		RunID:     optUUID(p.RunID),
 	}
 	if sbom.Addressable(typ) {
 		_, _ = d.Sbom.Announced(ctx, typ, name, ver, optStr(canonicalRepo), occurred, origin)
@@ -366,6 +366,20 @@ func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, source
 		SourceUrl: optStr(sourceURL),
 		Error:     nil,
 	})
+}
+
+// optUUID keeps a run id only when it is a UUID: mt_artifact.run_id is a uuid
+// column, and a run id that is not one would fail the whole insert and lose
+// the artifact row with it. The id is dropped, the release is still recorded.
+func optUUID(s string) *string {
+	t := optStr(s)
+	if t == nil {
+		return nil
+	}
+	if _, err := uuid.Parse(*t); err != nil {
+		return nil
+	}
+	return t
 }
 
 func optStr(s string) *string {

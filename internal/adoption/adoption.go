@@ -221,7 +221,7 @@ func (s Service) Latest(ctx context.Context, project string) (LatestDTO, error) 
 	if err != nil {
 		return LatestDTO{}, err
 	}
-	if s.CacheEnabled {
+	if s.CacheEnabled && s.projectKnown(ctx, project) {
 		if raw, err := json.Marshal(dto); err == nil {
 			_ = s.Q.UpsertLatestAdoption(ctx, store.UpsertLatestAdoptionParams{
 				Project:          project,
@@ -232,6 +232,25 @@ func (s Service) Latest(ctx context.Context, project string) (LatestDTO, error) 
 		}
 	}
 	return dto, nil
+}
+
+// projectKnown reports whether the inventory knows project ("" is the whole
+// estate). A project nobody scanned is answered but never kept, so a read of
+// an arbitrary ?project= cannot grow mt_latest_adoption.
+func (s Service) projectKnown(ctx context.Context, project string) bool {
+	if project == "" {
+		return true
+	}
+	repos, err := s.Q.ListRepositories(ctx)
+	if err != nil {
+		return false
+	}
+	for _, r := range repos {
+		if r.Project != nil && *r.Project == project {
+			return true
+		}
+	}
+	return false
 }
 
 // RefreshAll recomputes and persists mt_latest_adoption in PostgreSQL for "" (all)

@@ -6,6 +6,7 @@ package scan
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"path"
 	"strings"
@@ -163,6 +164,12 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 		}
 		for _, r := range rows {
 			latest, src, err := s.Registries.LookupLatest(ctx, r.Ecosystem, r.Kind, r.Name)
+			if err == nil && s.unfinalized(ctx, r.Ecosystem, r.Kind, r.Name, latest) {
+				// The registry holds a version whose release request has not
+				// finalized: the latest stays where the adoption left it, and
+				// the finalize moves it (bus.handleReleaseFinalized).
+				continue
+			}
 			now := s.now()
 			var latPtr, srcPtr, errPtr *string
 			if err != nil {
@@ -195,6 +202,28 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 	}
 	_, _ = s.Q.BumpAdoptionGeneration(ctx)
 	return nil
+}
+
+// unfinalized says that latest is an INTERNAL version a release published
+// whose request has not finalized yet. The registry holds every published
+// version, finalized or not, so the scan must not move the latest to it: that
+// would hand consumers a release its request may still reject. A Go registry
+// lists v0.YYYYMMDD.N, which the release recorded in its calver spelling.
+func (s Service) unfinalized(ctx context.Context, eco, kind, name, latest string) bool {
+	latest = strings.TrimSpace(latest)
+	if latest == "" || !strings.EqualFold(kind, pending.KindInternal) {
+		return false
+	}
+	versions := []string{latest}
+	if calver, ok := version.CalverFromGo(latest); ok {
+		versions = append(versions, calver)
+	}
+	held, err := s.Q.IsUnfinalizedPublishedVersion(ctx, store.IsUnfinalizedPublishedVersionParams{
+		Ecosystem: strings.ToLower(strings.TrimSpace(eco)),
+		Name:      name,
+		Versions:  versions,
+	})
+	return err == nil && held
 }
 
 // unlistedMessage is the message on a row a full scan marks ABSENT.
@@ -317,7 +346,6 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		return
 	}
 
-	var parsedPins []manifest.ParsedPin
 	var pactProviders []string
 	providerClaims := []string{entry.Name}
 	var maintCfg manifest.MaintenanceFile
@@ -340,55 +368,26 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry) {
 		}
 	}
 
-	// Parse manifests from tree.
-	var rootProps map[string]manifest.PomProp
-	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, "pom.xml"); err == nil && ok {
-		var p []manifest.ParsedPin
-		p, rootProps = manifest.ParsePom("pom.xml", content, s.Ownership, nil)
-		parsedPins = append(parsedPins, p...)
-	}
-
-	for _, te := range tree {
-		if te.Type != "blob" || NotAManifest(te.Path) {
-			continue
-		}
-		base := path.Base(te.Path)
-		switch {
-		case base == "pom.xml" && te.Path != "pom.xml":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
-				p, _ := manifest.ParsePom(te.Path, content, s.Ownership, rootProps)
-				parsedPins = append(parsedPins, p...)
-			}
-		case base == "package.json":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
-				lockPath := path.Join(path.Dir(te.Path), "package-lock.json")
-				lockContent, _, _ := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, lockPath)
-				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
-			}
-		case IsDockerfile(base):
-			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
-				parsedPins = append(parsedPins, manifest.ParseDockerfile(te.Path, content, s.Ownership)...)
-			}
-		case base == "go.mod":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
-				parsedPins = append(parsedPins, manifest.ParseGoMod(te.Path, content, s.Ownership)...)
-			}
-		case te.Path == ".gitmodules":
-			if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path); err == nil && ok {
-				for _, gm := range manifest.ParseGitmodules(content) {
-					if sha, exists := gitlinks[gm.Path]; exists {
-						parsedPins = append(parsedPins, manifest.ParsedPin{
-							ManifestPath: ".gitmodules",
-							Ecosystem:    version.EcosystemGitlink,
-							Name:         gm.Name,
-							Version:      sha,
-							Kind:         pending.KindInternal,
-							Location:     "submodule:" + gm.Path,
-						})
-					}
-				}
-			}
-		}
+	// Parse manifests from tree. A manifest the tree lists but githost does
+	// not serve leaves the repository UNREACHABLE with its pins as they were:
+	// replacing them with what could be read would drop pins (and the GC keeps
+	// read from them) for a blip on one blob.
+	parsedPins, err := s.readManifests(ctx, entry.Project, entry.Name, headSha, tree, gitlinks)
+	if err != nil {
+		msg := err.Error()
+		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
+			Name:            entry.Name,
+			Project:         optStr(entry.Project),
+			CatalogID:       optStr(entry.CatalogID),
+			Archetype:       optStr(entry.Archetype),
+			MainBranch:      optStr(branch),
+			LastScanAt:      &now,
+			HeadSha:         optStr(headSha),
+			Status:          "UNREACHABLE",
+			Message:         &msg,
+			DependencyBumps: true,
+		})
+		return
 	}
 
 	depBumps := true
@@ -597,6 +596,90 @@ func (s Service) markReleasesOnMain(ctx context.Context, entry CatalogEntry, hea
 			}
 		}
 	}
+}
+
+// readManifests reads every manifest the tree lists at ref and parses its pins.
+// A listed manifest that githost fails to serve, or answers absent, is an
+// error naming every such path; a root pom.xml or package-lock.json the tree
+// does not list is simply absent.
+func (s Service) readManifests(ctx context.Context, project, repo, ref string, tree []TreeEntry, gitlinks map[string]string) ([]manifest.ParsedPin, error) {
+	listed := make(map[string]bool, len(tree))
+	for _, te := range tree {
+		if te.Type == "blob" {
+			listed[te.Path] = true
+		}
+	}
+	var unserved []string
+	read := func(p string) (string, bool) {
+		content, ok, err := s.GitHost.ReadBlob(ctx, project, repo, ref, p)
+		switch {
+		case err != nil:
+			unserved = append(unserved, p+" ("+err.Error()+")")
+			return "", false
+		case !ok:
+			if listed[p] {
+				unserved = append(unserved, p+" (listed but not served)")
+			}
+			return "", false
+		}
+		return content, true
+	}
+
+	var parsedPins []manifest.ParsedPin
+	var rootProps map[string]manifest.PomProp
+	if content, ok := read("pom.xml"); ok {
+		var p []manifest.ParsedPin
+		p, rootProps = manifest.ParsePom("pom.xml", content, s.Ownership, nil)
+		parsedPins = append(parsedPins, p...)
+	}
+	for _, te := range tree {
+		if te.Type != "blob" || NotAManifest(te.Path) {
+			continue
+		}
+		base := path.Base(te.Path)
+		switch {
+		case base == "pom.xml" && te.Path != "pom.xml":
+			if content, ok := read(te.Path); ok {
+				p, _ := manifest.ParsePom(te.Path, content, s.Ownership, rootProps)
+				parsedPins = append(parsedPins, p...)
+			}
+		case base == "package.json":
+			if content, ok := read(te.Path); ok {
+				lockContent := ""
+				if lockPath := path.Join(path.Dir(te.Path), "package-lock.json"); listed[lockPath] {
+					lockContent, _ = read(lockPath)
+				}
+				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
+			}
+		case IsDockerfile(base):
+			if content, ok := read(te.Path); ok {
+				parsedPins = append(parsedPins, manifest.ParseDockerfile(te.Path, content, s.Ownership)...)
+			}
+		case base == "go.mod":
+			if content, ok := read(te.Path); ok {
+				parsedPins = append(parsedPins, manifest.ParseGoMod(te.Path, content, s.Ownership)...)
+			}
+		case te.Path == ".gitmodules":
+			if content, ok := read(te.Path); ok {
+				for _, gm := range manifest.ParseGitmodules(content) {
+					if sha, exists := gitlinks[gm.Path]; exists {
+						parsedPins = append(parsedPins, manifest.ParsedPin{
+							ManifestPath: ".gitmodules",
+							Ecosystem:    version.EcosystemGitlink,
+							Name:         gm.Name,
+							Version:      sha,
+							Kind:         pending.KindInternal,
+							Location:     "submodule:" + gm.Path,
+						})
+					}
+				}
+			}
+		}
+	}
+	if len(unserved) > 0 {
+		return nil, fmt.Errorf("githost did not serve %s", strings.Join(unserved, ", "))
+	}
+	return parsedPins, nil
 }
 
 func optStr(s string) *string {

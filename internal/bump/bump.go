@@ -191,7 +191,7 @@ func Standing(candidates []Candidate, producers map[string]string) []OrderedStan
 		}
 	}
 	blockers := computeBlockers(candidates, owed, producers)
-	inClosedKnot := closedKnotMembers(candidates, blockers, held)
+	inClosedKnot, _ := knots(candidates, blockers, held)
 
 	out := make([]OrderedStanding, 0, len(candidates))
 	for _, c := range candidates {
@@ -239,59 +239,66 @@ func computeBlockers(candidates []Candidate, owed map[string]bool, producers map
 	return out
 }
 
-func closedKnotMembers(candidates []Candidate, blockers map[string][]string, held map[string]bool) map[string]bool {
-	ready := make(map[string]bool)
+// knots finds the knots among the owed candidates: a free candidate is in a
+// knot when it waits, through other owed candidates, on itself, and no held
+// candidate is on that ring (a ring through a held one waits on its release).
+// members are every candidate on such a ring; breakable are the members that
+// wait on nothing outside their ring, so bumping one of them first ignores no
+// release but the ring's own. A candidate that merely consumes a knot is on
+// no ring, and a member that also waits on another release leaves the break
+// to a partner that does not.
+func knots(candidates []Candidate, blockers map[string][]string, held map[string]bool) (members, breakable map[string]bool) {
+	reach := make(map[string]map[string]bool, len(candidates))
 	for _, c := range candidates {
-		if !c.Held && len(blockers[c.Repository]) == 0 {
-			ready[c.Repository] = true
-		}
-	}
-	// A free blocked node is in a closed knot iff every node reachable along blockers
-	// is neither held nor ready and can reach back to itself (or into a cycle with no escape).
-	freeBlocked := make(map[string]bool)
-	for _, c := range candidates {
-		if !c.Held && len(blockers[c.Repository]) > 0 {
-			freeBlocked[c.Repository] = true
-		}
-	}
-	out := make(map[string]bool)
-	for node := range freeBlocked {
-		// BFS over blockers; if any reachable node is held or ready, it escapes the knot.
-		visited := map[string]bool{node: true}
-		queue := []string{node}
-		escapes := false
+		seen := make(map[string]bool)
+		queue := append([]string(nil), blockers[c.Repository]...)
 		for len(queue) > 0 {
 			cur := queue[0]
 			queue = queue[1:]
-			for _, next := range blockers[cur] {
-				if held[next] || ready[next] {
-					escapes = true
-					break
-				}
-				if !visited[next] {
-					visited[next] = true
-					queue = append(queue, next)
-				}
+			if seen[cur] {
+				continue
 			}
-			if escapes {
-				break
-			}
+			seen[cur] = true
+			queue = append(queue, blockers[cur]...)
 		}
-		if !escapes {
-			out[node] = true
-		}
+		reach[c.Repository] = seen
 	}
-	return out
+	members = make(map[string]bool)
+	breakable = make(map[string]bool)
+	for _, c := range candidates {
+		x := c.Repository
+		if c.Held || !reach[x][x] {
+			continue
+		}
+		ring := make(map[string]bool)
+		heldOnRing := false
+		for y := range reach[x] {
+			if reach[y][x] {
+				ring[y] = true
+				heldOnRing = heldOnRing || held[y]
+			}
+		}
+		if heldOnRing {
+			continue
+		}
+		members[x] = true
+		inside := true
+		for _, b := range blockers[x] {
+			inside = inside && ring[b]
+		}
+		breakable[x] = inside
+	}
+	return members, breakable
 }
 
 func findCycleBreak(candidates, freeBlocked []Candidate, blockers map[string][]string, held map[string]bool) (Pick, bool) {
 	// The knot is judged against every candidate: a free candidate that waits
-	// on a READY one is merely blocked, not part of a closed knot.
-	knot := closedKnotMembers(candidates, blockers, held)
+	// on a READY one is merely blocked, not part of a knot.
+	_, breakable := knots(candidates, blockers, held)
 	var best *Candidate
 	for i := range freeBlocked {
 		c := &freeBlocked[i]
-		if !knot[c.Repository] {
+		if !breakable[c.Repository] {
 			continue
 		}
 		if best == nil || len(blockers[c.Repository]) < len(blockers[best.Repository]) {

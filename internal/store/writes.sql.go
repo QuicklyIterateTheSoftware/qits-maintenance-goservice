@@ -487,6 +487,34 @@ func (q *Queries) InsertSbomTicketVersion(ctx context.Context, arg InsertSbomTic
 	return err
 }
 
+const isUnfinalizedPublishedVersion = `-- name: IsUnfinalizedPublishedVersion :one
+SELECT (
+    EXISTS (
+        SELECT 1 FROM mt_published_artifact
+        WHERE ecosystem = $1::text AND name = $2::text AND version = ANY($3::text[]) AND adopted_at IS NULL
+    ) AND NOT EXISTS (
+        SELECT 1 FROM mt_published_artifact
+        WHERE ecosystem = $1::text AND name = $2::text AND version = ANY($3::text[]) AND adopted_at IS NOT NULL
+    )
+)::boolean AS unfinalized
+`
+
+type IsUnfinalizedPublishedVersionParams struct {
+	Ecosystem string
+	Name      string
+	Versions  []string
+}
+
+// A version a release published whose request has not finalized: published
+// and not adopted under any repository spelling. The registry already holds
+// it, but nothing may adopt it yet.
+func (q *Queries) IsUnfinalizedPublishedVersion(ctx context.Context, arg IsUnfinalizedPublishedVersionParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isUnfinalizedPublishedVersion, arg.Ecosystem, arg.Name, arg.Versions)
+	var unfinalized bool
+	err := row.Scan(&unfinalized)
+	return unfinalized, err
+}
+
 const listActiveBumps = `-- name: ListActiveBumps :many
 SELECT id, repository, group_name, status, mode, started_at
 FROM mt_bump
@@ -649,9 +677,13 @@ func (q *Queries) ListDistinctPinsForLatestRefresh(ctx context.Context, arg List
 }
 
 const listLastDispatchedByRepository = `-- name: ListLastDispatchedByRepository :many
-SELECT repository, MAX(started_at)::timestamptz AS last_started_at
-FROM mt_bump
-WHERE trigger = 'SCHEDULED'
+SELECT repository, MAX(at)::timestamptz AS last_started_at
+FROM (
+    SELECT repository, started_at AS at FROM mt_bump WHERE trigger = 'SCHEDULED'
+    UNION ALL
+    SELECT repository, opened_at AS at FROM mt_release_request
+    WHERE opened = TRUE AND purpose = 'MAIN_ONLY' AND opened_at IS NOT NULL
+) reached
 GROUP BY repository
 `
 
@@ -660,6 +692,9 @@ type ListLastDispatchedByRepositoryRow struct {
 	LastStartedAt time.Time
 }
 
+// When the dispatch last reached each repository: the main-only release
+// requests it opened (mt_release_request), and the scheduled bumps of before
+// qits-release ran them (mt_bump). An ask onto an open request is not a reach.
 func (q *Queries) ListLastDispatchedByRepository(ctx context.Context) ([]ListLastDispatchedByRepositoryRow, error) {
 	rows, err := q.db.Query(ctx, listLastDispatchedByRepository)
 	if err != nil {

@@ -667,6 +667,64 @@ func (c *Client) ReadCIRoom(ctx context.Context) bump.CIRoomReading {
 	return bump.CIRoomReading{Readable: true, Targets: targets}
 }
 
+// openRequestStates are qits-release's open states (requests.OpenStates): a
+// request in any of them may still fold, so it holds its repository. FAILED
+// is a release that did not happen and is re-armed by the next fold (Java
+// UNRELEASED); RELEASED is judged by its publish and deployment instead.
+var openRequestStates = map[string]bool{
+	"QUEUED": true, "PENDING": true, "FOLDED": true, "CONFLICTED": true, "SOURCE_MISSING": true,
+	"REJECTED": true, "READY": true, "FAILED": true,
+}
+
+// listedRequestRow is one request of qits-release's listing. A RELEASED
+// request's publish and deployment are read off its pipeline (the PUBLISH
+// phase) and its qualityGates (the publish and deployment gates); the flat
+// publishStatus/deployStatus and placed are read too.
+type listedRequestRow struct {
+	ID            string `json:"id"`
+	State         string `json:"state"`
+	Placed        bool   `json:"placed"`
+	PublishStatus string `json:"publishStatus"`
+	DeployStatus  string `json:"deployStatus"`
+	// Placement.TargetID is the target holding the request's work volume
+	// (or running its step): a request with one is placed on a node.
+	Placement *struct {
+		TargetID *string `json:"targetId"`
+	} `json:"placement"`
+	QualityGates []struct {
+		Kind  string `json:"kind"`
+		State string `json:"state"`
+	} `json:"qualityGates"`
+	Pipeline *struct {
+		Phases []struct {
+			Phase string `json:"phase"`
+			State string `json:"state"`
+		} `json:"phases"`
+	} `json:"pipeline"`
+}
+
+// failed reports whether the release's publish or deployment failed: such a
+// release goes no further, so it no longer holds its repository.
+func (r listedRequestRow) failed() bool {
+	if strings.EqualFold(r.PublishStatus, "FAILED") || strings.EqualFold(r.DeployStatus, "FAILED") {
+		return true
+	}
+	for _, g := range r.QualityGates {
+		kind := strings.ToLower(g.Kind)
+		if (kind == "publish" || kind == "deployment") && strings.EqualFold(g.State, "FAILED") {
+			return true
+		}
+	}
+	if r.Pipeline != nil {
+		for _, ph := range r.Pipeline.Phases {
+			if strings.EqualFold(ph.Phase, "PUBLISH") && strings.EqualFold(ph.State, "FAILED") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // ListRequests reads GET /release/api/repositories/{repoId}/release-requests.
 func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestListing {
 	if c.Cfg.ReleaseURL == "" {
@@ -677,22 +735,10 @@ func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestLi
 	if err != nil || status < 200 || status >= 300 {
 		return bump.RequestListing{Readable: false}
 	}
-	var raw []struct {
-		ID            string `json:"id"`
-		State         string `json:"state"`
-		Placed        bool   `json:"placed"`
-		PublishStatus string `json:"publishStatus"`
-		DeployStatus  string `json:"deployStatus"`
-	}
+	var raw []listedRequestRow
 	if err := json.Unmarshal(body, &raw); err != nil {
 		var wrapped struct {
-			Requests []struct {
-				ID            string `json:"id"`
-				State         string `json:"state"`
-				Placed        bool   `json:"placed"`
-				PublishStatus string `json:"publishStatus"`
-				DeployStatus  string `json:"deployStatus"`
-			} `json:"requests"`
+			Requests []listedRequestRow `json:"requests"`
 		}
 		if err2 := json.Unmarshal(body, &wrapped); err2 != nil {
 			return bump.RequestListing{Readable: false}
@@ -702,14 +748,12 @@ func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestLi
 	out := make([]bump.ListedRequest, 0, len(raw))
 	for _, r := range raw {
 		st := strings.ToUpper(r.State)
-		isOpen := st == "PENDING" || st == "FOLDED" || st == "READY" || st == "CONFLICTED" || st == "REJECTED"
-		isInFlight := st == "RELEASED" && !strings.EqualFold(r.PublishStatus, "FAILED") && !strings.EqualFold(r.DeployStatus, "FAILED")
 		out = append(out, bump.ListedRequest{
 			ID:       r.ID,
 			State:    st,
-			Open:     isOpen,
-			InFlight: isInFlight,
-			Placed:   r.Placed,
+			Open:     openRequestStates[st],
+			InFlight: st == "RELEASED" && !r.failed(),
+			Placed:   r.Placed || (r.Placement != nil && r.Placement.TargetID != nil && strings.TrimSpace(*r.Placement.TargetID) != ""),
 		})
 	}
 	return bump.RequestListing{Readable: true, Requests: out}

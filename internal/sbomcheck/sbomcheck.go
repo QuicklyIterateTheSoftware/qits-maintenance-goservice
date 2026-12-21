@@ -247,9 +247,22 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 					grp[0].row.Ecosystem, grp[0].row.Name, grp[0].proj, err))
 			}
 		}
+		// A version still PENDING (requeued, or inside the grace) is neither ingested
+		// nor collected yet, so a ticket that reported it stays open.
+		inFlight := make(map[string]bool)
+		for i := range candidates {
+			c := candidates[i]
+			k := strings.ToLower(c.Ecosystem) + " " + c.Name
+			if strings.EqualFold(c.SbomStatus, "PENDING") && present[k][c.Version] {
+				inFlight[k+" "+c.Version] = true
+			}
+		}
 		for _, tk := range openBefore {
 			gk := tk.ProjectID + "\x00" + tk.Ecosystem + "\x00" + tk.Name
 			if _, stillOpen := groups[gk]; stillOpen {
+				continue
+			}
+			if s.reportsInFlight(ctx, tk, inFlight) {
 				continue
 			}
 			if err := s.closeTicket(ctx, tk, now); err != nil {
@@ -392,6 +405,24 @@ func (s *Service) fileGroup(ctx context.Context, proj, eco, name string, grp []c
 		})
 	}
 	return nil
+}
+
+// reportsInFlight reports whether one of the versions tk was told about is still in flight.
+func (s *Service) reportsInFlight(ctx context.Context, tk store.MtSbomTicket, inFlight map[string]bool) bool {
+	if len(inFlight) == 0 {
+		return false
+	}
+	vers, err := s.Q.ListSbomTicketVersions(ctx, tk.ID)
+	if err != nil {
+		return false
+	}
+	k := strings.ToLower(tk.Ecosystem) + " " + tk.Name
+	for _, v := range vers {
+		if inFlight[k+" "+v.Version] {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) closeTicket(ctx context.Context, tk store.MtSbomTicket, now time.Time) error {

@@ -203,6 +203,20 @@ FROM mt_published_artifact
 WHERE repository = $1 AND version = $2 AND adopted_at IS NULL
 ORDER BY ecosystem ASC, name ASC;
 
+-- name: IsUnfinalizedPublishedVersion :one
+-- A version a release published whose request has not finalized: published
+-- and not adopted under any repository spelling. The registry already holds
+-- it, but nothing may adopt it yet.
+SELECT (
+    EXISTS (
+        SELECT 1 FROM mt_published_artifact
+        WHERE ecosystem = sqlc.arg(ecosystem)::text AND name = sqlc.arg(name)::text AND version = ANY(sqlc.arg(versions)::text[]) AND adopted_at IS NULL
+    ) AND NOT EXISTS (
+        SELECT 1 FROM mt_published_artifact
+        WHERE ecosystem = sqlc.arg(ecosystem)::text AND name = sqlc.arg(name)::text AND version = ANY(sqlc.arg(versions)::text[]) AND adopted_at IS NOT NULL
+    )
+)::boolean AS unfinalized;
+
 -- name: MarkPublishedArtifactAdopted :exec
 UPDATE mt_published_artifact
 SET adopted_at = $2
@@ -320,9 +334,16 @@ FROM mt_release_request
 WHERE request_id = $1;
 
 -- name: ListLastDispatchedByRepository :many
-SELECT repository, MAX(started_at)::timestamptz AS last_started_at
-FROM mt_bump
-WHERE trigger = 'SCHEDULED'
+-- When the dispatch last reached each repository: the main-only release
+-- requests it opened (mt_release_request), and the scheduled bumps of before
+-- qits-release ran them (mt_bump). An ask onto an open request is not a reach.
+SELECT repository, MAX(at)::timestamptz AS last_started_at
+FROM (
+    SELECT repository, started_at AS at FROM mt_bump WHERE trigger = 'SCHEDULED'
+    UNION ALL
+    SELECT repository, opened_at AS at FROM mt_release_request
+    WHERE opened = TRUE AND purpose = 'MAIN_ONLY' AND opened_at IS NOT NULL
+) reached
 GROUP BY repository;
 
 
