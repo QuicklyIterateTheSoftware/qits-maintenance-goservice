@@ -16,7 +16,7 @@ import (
 
 func TestMain(m *testing.M) { testkit.Main(m) }
 
-func strPtr(s string) *string     { return &s }
+func strPtr(s string) *string        { return &s }
 func timePtr(t time.Time) *time.Time { return &t }
 
 func TestInventoryRepositoriesDependenciesPinsAndBumps(t *testing.T) {

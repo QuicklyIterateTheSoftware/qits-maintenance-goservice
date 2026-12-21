@@ -68,13 +68,13 @@ type ReleaseOrigin struct {
 
 // Service manages SBOM ingestion and derived graph refreshes.
 type Service struct {
-	Q               *store.Queries
-	Graph           graph.Service
-	Fetcher         Fetcher
-	Submit          func(label string, fn func(context.Context))
-	GoModulePrefix  string
-	Clock           func() time.Time
-	Log             *slog.Logger
+	Q              *store.Queries
+	Graph          graph.Service
+	Fetcher        Fetcher
+	Submit         func(label string, fn func(context.Context))
+	GoModulePrefix string
+	Clock          func() time.Time
+	Log            *slog.Logger
 }
 
 func (s Service) now() time.Time {

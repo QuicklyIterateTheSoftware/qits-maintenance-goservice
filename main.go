@@ -45,12 +45,24 @@ import (
 
 const Publisher = "qits-maintenance-goservice"
 
+// Seams for tests; production keeps these values.
+var (
+	// onListening is handed to run by start.
+	onListening func(plain, secure net.Addr)
+	// sbomSweepEvery is how often pending SBOMs are swept.
+	sbomSweepEvery = 2 * time.Minute
+	// memoryLimitFirstCheck is how long after boot the first full memory-limit check runs.
+	memoryLimitFirstCheck = 5 * time.Minute
+	// tlsShutdownDelay is the ShutdownDelay with a TLS listener; zero is tlsserve's default.
+	tlsShutdownDelay time.Duration
+)
+
 func main() { os.Exit(start()) }
 
 func start() int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	stopHangups := ignoreHangups(slog.Default())
-	err := run(ctx, nil)
+	err := run(ctx, onListening)
 	stopHangups()
 	stop()
 	if err != nil {
@@ -334,7 +346,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 			plain.Close()
 			return err
 		}
-		opts.Source, opts.TLSListener, opts.ShutdownDelay, secure = certificate, tl, 0, tl.Addr()
+		opts.Source, opts.TLSListener, opts.ShutdownDelay, secure = certificate, tl, tlsShutdownDelay, tl.Addr()
 	}
 	log.Info("qits-maintenance-goservice listening",
 		"addr", plain.Addr().String(),
@@ -356,7 +368,7 @@ func runSchedules(ctx context.Context, cfg config.Config, adopt adoption.Service
 		bumpEvery = 15 * time.Second
 	}
 	adoptTicker := time.NewTicker(adoptEvery)
-	sbomTicker := time.NewTicker(2 * time.Minute)
+	sbomTicker := time.NewTicker(sbomSweepEvery)
 	bumpTicker := time.NewTicker(bumpEvery)
 	defer adoptTicker.Stop()
 	defer sbomTicker.Stop()
@@ -408,7 +420,7 @@ func runMemoryLimitSchedules(ctx context.Context, cfg config.Config, t *memtrigg
 			}
 		})
 	}
-	first := time.NewTimer(5 * time.Minute)
+	first := time.NewTimer(memoryLimitFirstCheck)
 	fullTicker := time.NewTicker(every)
 	followTicker := time.NewTicker(follow)
 	defer first.Stop()
