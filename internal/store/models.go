@@ -264,17 +264,6 @@ type MtRelease struct {
 	OnMain     bool
 }
 
-type MtReleaseLedgerOwed struct {
-	Repository string
-	Version    string
-	Project    string
-	Sha        string
-	OccurredAt time.Time
-	Attempts   int32
-	LastError  *string
-	OwedAt     time.Time
-}
-
 type MtReleasePactProvider struct {
 	ID         string
 	Repository string

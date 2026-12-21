@@ -57,41 +57,24 @@ func TestInTxNeedsAHandleThatCanBegin(t *testing.T) {
 	}
 }
 
-func TestReleaseLedgerOwedLifecycle(t *testing.T) {
+// A release happened once: a replayed or healed upsert keeps the earliest time
+// any writer saw (qits-4316), so the live ledger corrects a row the heal
+// stamped later and never moves one forward.
+func TestUpsertReleaseKeepsTheEarliestTime(t *testing.T) {
 	ctx, _, q := open(t)
-	owe := func(at int, sha string) {
-		ok(t, q.OweReleaseLedger(ctx, store.OweReleaseLedgerParams{
-			Repository: "qits-o", Version: "1", Project: "qits", Sha: sha, OccurredAt: t0.AddDate(0, 0, at), OwedAt: t0,
-		}))
+	upsert := func(at time.Time) {
+		_, err := q.UpsertRelease(ctx, store.UpsertReleaseParams{ID: uid(), Repository: "qits-l", Version: "1", Sha: "s", OccurredAt: at})
+		ok(t, err)
 	}
-	owe(1, "a")
-	owe(0, "b") // a replay keeps the earliest time
-	owe(2, "c")
-	rows, err := q.ListReleaseLedgerOwed(ctx)
-	ok(t, err)
-	eq(t, "owed", len(rows), 1)
-	eq(t, "sha", rows[0].Sha, "c")
-	eqTime(t, "occurred", rows[0].OccurredAt, t0)
-	msg := "tree 503"
-	ok(t, q.FailReleaseLedgerOwed(ctx, store.FailReleaseLedgerOwedParams{Repository: "qits-o", Version: "1", LastError: &msg}))
-	rows, err = q.ListReleaseLedgerOwed(ctx)
-	ok(t, err)
-	eq(t, "attempts", rows[0].Attempts, int32(1))
-	eqp(t, "last error", rows[0].LastError, msg)
-	ok(t, q.SettleReleaseLedgerOwed(ctx, store.SettleReleaseLedgerOwedParams{Repository: "qits-o", Version: "1"}))
-	rows, err = q.ListReleaseLedgerOwed(ctx)
-	ok(t, err)
-	eq(t, "owed after settle", len(rows), 0)
-}
-
-func TestLowerReleaseOccurredAtOnlyMovesBack(t *testing.T) {
-	ctx, _, q := open(t)
-	_, err := q.UpsertRelease(ctx, store.UpsertReleaseParams{ID: uid(), Repository: "qits-l", Version: "1", Sha: "s", OccurredAt: t0})
-	ok(t, err)
-	n, err := q.LowerReleaseOccurredAt(ctx, store.LowerReleaseOccurredAtParams{Repository: "qits-l", Version: "1", OccurredAt: t0.Add(time.Hour)})
-	ok(t, err)
-	eq(t, "later moves nothing", n, int64(0))
-	n, err = q.LowerReleaseOccurredAt(ctx, store.LowerReleaseOccurredAtParams{Repository: "qits-l", Version: "1", OccurredAt: t0.Add(-time.Hour)})
-	ok(t, err)
-	eq(t, "earlier moves the row", n, int64(1))
+	occurred := func() time.Time {
+		rels, err := q.ListReleasesByRepository(ctx, "qits-l")
+		ok(t, err)
+		eq(t, "releases", len(rels), 1)
+		return rels[0].OccurredAt
+	}
+	upsert(t0)
+	upsert(t0.Add(time.Hour))
+	eqTime(t, "a later time moves nothing", occurred(), t0)
+	upsert(t0.Add(-time.Hour))
+	eqTime(t, "an earlier time moves the row back", occurred(), t0.Add(-time.Hour))
 }

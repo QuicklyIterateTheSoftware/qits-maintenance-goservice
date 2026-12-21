@@ -115,8 +115,16 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 7 {
-		t.Fatalf("Apply applied %d migrations, want 7", applied)
+	if applied != 8 {
+		t.Fatalf("Apply applied %d migrations, want 8", applied)
+	}
+	// V0008 (qits-4326) drops the one-off backfill's table V0007 made.
+	var owed *string
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('mt_release_ledger_owed')::text").Scan(&owed); err != nil {
+		t.Fatalf("to_regclass: %v", err)
+	}
+	if owed != nil {
+		t.Fatalf("mt_release_ledger_owed still exists after V0008")
 	}
 }
 

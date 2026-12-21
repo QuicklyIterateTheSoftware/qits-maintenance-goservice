@@ -51,9 +51,6 @@ type Deps struct {
 	// OnDeploy hands a DeploymentActive to the memory-limit trigger
 	// (qits-3831). It must not block: the check calls other services.
 	OnDeploy func(application string, finishedAt time.Time)
-	// Backfill, when set, adds the one-off release-ledger backfill consumer
-	// (qits-4316). TODO(qits-4326): remove with it.
-	Backfill *LedgerBackfill
 	Log      *slog.Logger
 }
 
@@ -111,16 +108,6 @@ func Listeners(d Deps) []eventstream.Listener {
 				return nil
 			},
 		},
-	}
-	if d.Backfill != nil {
-		list = append(list, eventstream.Listener{
-			ConsumerID:      ConsumerReleaseLedgerBackfill,
-			Names:           []string{"SCMRelease"},
-			ReplayFromEpoch: true,
-			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				return settleOrOwe(d, f, d.Backfill.handle(ctx, f))
-			},
-		})
 	}
 	if d.Certificate != nil {
 		list = append(list, eventstream.Listener{

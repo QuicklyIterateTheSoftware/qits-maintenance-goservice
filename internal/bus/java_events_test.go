@@ -70,15 +70,14 @@ func TestJavaForeignEventContract_TheConsumerIdsAreStorageKeysAndAreSpelledOut(t
 		ConsumerCertificates:        "maintenance-certificates",
 		ConsumerMemoryLimit:         "maintenance-memory-limit",
 		// qits-4316: Go's own, with no Java ancestor.
-		ConsumerReleaseLedger:         "maintenance-release-ledger",
-		ConsumerReleaseLedgerBackfill: "maintenance-release-ledger-backfill",
+		ConsumerReleaseLedger: "maintenance-release-ledger",
 	} {
 		if got != want {
 			t.Errorf("consumer id %q, want %q", got, want)
 		}
 	}
 	seen := map[string]bool{}
-	for _, l := range Listeners(Deps{Certificate: holder(t), Backfill: &LedgerBackfill{}}) {
+	for _, l := range Listeners(Deps{Certificate: holder(t)}) {
 		if seen[l.ConsumerID] {
 			t.Errorf("two listeners claim %s", l.ConsumerID)
 		}

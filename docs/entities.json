@@ -756,16 +756,6 @@
       ]
     },
     {
-      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReleaseLedgerOwed",
-      "table": "mt_release_ledger_owed",
-      "marking": "technical",
-      "reason": "The releases the one-off ledger backfill still owes a tree read (qits-4316); dropped with the backfill (qits-4326).",
-      "projectionOf": null,
-      "knownGap": null,
-      "dtos": [],
-      "operations": []
-    },
-    {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReleasePactProvider",
       "table": "mt_release_pact_providers",
       "marking": "technical",
