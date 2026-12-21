@@ -295,8 +295,9 @@ func TestFinalizedRecordsTheReleaseAndAdoptsItsPublishedArtifacts(t *testing.T) 
 	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mt_finalized_release WHERE repository = 'cat-1' AND version = '2026.1220.1'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("finalized rows = %d, %v", n, err)
 	}
+	// The lower waiting version is covered by the finalization too (qits-4319).
 	want := []published{
-		{"cat-1", "docker", "qits/img", "2026.1219.1", false},
+		{"cat-1", "docker", "qits/img", "2026.1219.1", true},
 		{"cat-1", "docker", "qits/img", "2026.1220.1", true},
 		{"cat-1", "npm", "@qits/ui", "2026.1220.1", true},
 	}

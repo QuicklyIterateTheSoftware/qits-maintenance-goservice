@@ -219,21 +219,22 @@ func TestReleasesAndPublishedArtifacts(t *testing.T) {
 	rp, _ = q.ListReleasePinsByReleaseIDs(ctx, []string{rid})
 	eq(t, "pins after delete", len(rp), 0)
 
-	has, err := q.HasFinalizedRelease(ctx, store.HasFinalizedReleaseParams{Repository: "lib", Version: "1.0"})
+	fins, err := q.ListFinalizedVersions(ctx, "lib")
 	ok(t, err)
-	eq(t, "finalized before", has, false)
+	eq(t, "finalized before", len(fins), 0)
 	fr := store.UpsertFinalizedReleaseParams{ID: uid(), Repository: "lib", Version: "1.0", FinalizedAt: t0}
 	ok(t, q.UpsertFinalizedRelease(ctx, fr))
 	ok(t, q.UpsertFinalizedRelease(ctx, fr))
-	has, _ = q.HasFinalizedRelease(ctx, store.HasFinalizedReleaseParams{Repository: "lib", Version: "1.0"})
-	eq(t, "finalized after", has, true)
+	ok(t, q.UpsertFinalizedRelease(ctx, store.UpsertFinalizedReleaseParams{ID: uid(), Repository: "other", Version: "2.0", FinalizedAt: t0}))
+	fins, _ = q.ListFinalizedVersions(ctx, "lib")
+	eq(t, "finalized after", len(fins) == 1 && fins[0] == "1.0", true)
 
 	pa := store.UpsertPublishedArtifactParams{ID: uid(), Repository: "lib", Ecosystem: "maven", Name: "g:a", Version: "1.0", PublishedAt: t0}
 	ok(t, q.UpsertPublishedArtifact(ctx, pa))
 	pa2 := pa
 	pa2.ID, pa2.Name = uid(), "g:b"
 	ok(t, q.UpsertPublishedArtifact(ctx, pa2))
-	un, err := q.ListUnadoptedPublishedByRelease(ctx, store.ListUnadoptedPublishedByReleaseParams{Repository: "lib", Version: "1.0"})
+	un, err := q.ListUnadoptedPublishedByRepository(ctx, "lib")
 	ok(t, err)
 	if len(un) != 2 || un[0].Name != "g:a" {
 		t.Fatalf("unadopted = %+v", un)
@@ -242,7 +243,7 @@ func TestReleasesAndPublishedArtifacts(t *testing.T) {
 	// Re-upsert with a different adopted_at keeps the first.
 	pa.AdoptedAt = tp(t0.Add(time.Hour))
 	ok(t, q.UpsertPublishedArtifact(ctx, pa))
-	un, _ = q.ListUnadoptedPublishedByRelease(ctx, store.ListUnadoptedPublishedByReleaseParams{Repository: "lib", Version: "1.0"})
+	un, _ = q.ListUnadoptedPublishedByRepository(ctx, "lib")
 	if len(un) != 1 || un[0].Name != "g:b" {
 		t.Fatalf("unadopted after = %+v", un)
 	}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -230,11 +231,14 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 	// Record published artifact for finalization adoption gate (non-daemon ecosystems).
 	if eco, ok := pending.KnownEcosystem(typ); ok && eco != version.EcosystemGitlink && repoRaw != "" {
 		var adoptedAt *time.Time
-		hasFin, err := d.Q.HasFinalizedRelease(ctx, store.HasFinalizedReleaseParams{Repository: repoRaw, Version: ver})
+		finalized, err := d.Q.ListFinalizedVersions(ctx, repoRaw)
 		if err != nil {
-			return fmt.Errorf("read finalization of %s %s: %w", repoRaw, ver, err)
+			return fmt.Errorf("read the finalizations of %s: %w", repoRaw, err)
 		}
-		if hasFin {
+		// A release at or below a version its repository already finalized
+		// is covered by that finalization and adopted at once; one above
+		// every finalization waits for its own.
+		if slices.ContainsFunc(finalized, func(fin string) bool { return atOrBelow(eco, ver, fin) }) {
 			adoptedAt = &now
 			if err := advanceLatestForward(ctx, d, eco, name, ver, "event:"+f.ID, now); err != nil {
 				return err
@@ -283,26 +287,12 @@ func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) er
 		}); err != nil {
 			return fmt.Errorf("record finalized release %s %s: %w", repoID, ver, err)
 		}
-		rows, err := d.Q.ListUnadoptedPublishedByRelease(ctx, store.ListUnadoptedPublishedByReleaseParams{
-			Repository: repoID,
-			Version:    ver,
-		})
+		waiting, err := d.Q.ListUnadoptedPublishedByRepository(ctx, repoID)
 		if err != nil {
-			return fmt.Errorf("list waiting artifacts of %s %s: %w", repoID, ver, err)
+			return fmt.Errorf("list waiting artifacts of %s: %w", repoID, err)
 		}
-		// Advance the latest before marking the row adopted: a redelivery
-		// after a failure in between finds the row still waiting and
-		// finishes it, while the latest only ever moves forward.
-		for _, r := range rows {
-			if err := advanceLatestForward(ctx, d, r.Ecosystem, r.Name, r.Version, "event:"+f.ID, now); err != nil {
-				return err
-			}
-			if err := d.Q.MarkPublishedArtifactAdopted(ctx, store.MarkPublishedArtifactAdoptedParams{
-				ID:        r.ID,
-				AdoptedAt: &now,
-			}); err != nil {
-				return fmt.Errorf("adopt %s %s %s: %w", r.Ecosystem, r.Name, r.Version, err)
-			}
+		if err := adoptUpTo(ctx, d, waiting, ver, "event:"+f.ID, now); err != nil {
+			return err
 		}
 		if _, err := d.Q.BumpAdoptionGeneration(ctx); err != nil {
 			return fmt.Errorf("bump adoption generation: %w", err)
@@ -452,6 +442,64 @@ func retire(ctx context.Context, d Deps, names []string, status string) error {
 		return fmt.Errorf("bump adoption generation: %w", err)
 	}
 	return nil
+}
+
+// adoptUpTo adopts, of a repository's waiting artifacts, those at or below
+// the finalized version in their own ecosystem's order. The latest of each
+// package moves to the highest of them, and every one of them is marked
+// adopted: a lower one is superseded and covered by the same finalization, and
+// left waiting it would keep its version unfinalized for the scan gate
+// (IsUnfinalizedPublishedVersion) for good. A package's latest is advanced
+// before its rows are marked, so a redelivery after a failure in between finds
+// them still waiting and finishes, while the latest only moves forward.
+func adoptUpTo(ctx context.Context, d Deps, waiting []store.MtPublishedArtifact, finalized, sourceURL string, now time.Time) error {
+	type pkg struct{ ecosystem, name string }
+	var order []pkg
+	covered := map[pkg][]store.MtPublishedArtifact{}
+	for _, r := range waiting {
+		if !atOrBelow(r.Ecosystem, r.Version, finalized) {
+			continue
+		}
+		k := pkg{r.Ecosystem, r.Name}
+		if _, seen := covered[k]; !seen {
+			order = append(order, k)
+		}
+		covered[k] = append(covered[k], r)
+	}
+	for _, k := range order {
+		rows := covered[k]
+		highest := rows[0].Version
+		for _, r := range rows[1:] {
+			if version.Newer(k.ecosystem, highest, r.Version) {
+				highest = r.Version
+			}
+		}
+		if err := advanceLatestForward(ctx, d, k.ecosystem, k.name, highest, sourceURL, now); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if err := d.Q.MarkPublishedArtifactAdopted(ctx, store.MarkPublishedArtifactAdoptedParams{
+				ID:        r.ID,
+				AdoptedAt: &now,
+			}); err != nil {
+				return fmt.Errorf("adopt %s %s %s: %w", r.Ecosystem, r.Name, r.Version, err)
+			}
+		}
+	}
+	return nil
+}
+
+// atOrBelow reports whether v is at or below ceiling in the ecosystem's
+// order. A version either side the ecosystem cannot rank only matches its
+// exact spelling.
+func atOrBelow(ecosystem, v, ceiling string) bool {
+	if v == ceiling {
+		return true
+	}
+	if !version.Readable(ecosystem, v) || !version.Readable(ecosystem, ceiling) {
+		return false
+	}
+	return version.Compare(ecosystem, v, ceiling) <= 0
 }
 
 // advanceLatestForward moves the latest of a package to newVer unless it

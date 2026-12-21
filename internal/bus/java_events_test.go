@@ -324,6 +324,19 @@ func TestJavaSoftwareReleaseListener_AReleaseAboveWhatItsRepositoryFinalizedWait
 	}
 }
 
+// SoftwareReleaseListenerTest.aReleaseAtOrBelowWhatItsRepositoryFinalizedIsAdoptedAtOnce.
+func TestJavaSoftwareReleaseListener_AReleaseAtOrBelowWhatItsRepositoryFinalizedIsAdoptedAtOnce(t *testing.T) {
+	d, pool := releaseDeps(t)
+	cJFinalize(t, pool, "cat-1", "2026.1101.1", "2026.1220.1")
+	handlerOf(t, d, ConsumerInternalLatest)(cJRelease("maven", "eu.wohlben.qits:qits-lib", "2026.1201.1", "cat-1"))
+	if got := publishedRows(t, pool); len(got) != 1 || !got[0].adopted {
+		t.Errorf("published = %+v, want one adopted row", got)
+	}
+	if v, _ := latest(t, pool, "maven", "eu.wohlben.qits:qits-lib"); v != "2026.1201.1" {
+		t.Errorf("latest = %q, want 2026.1201.1", v)
+	}
+}
+
 // ReleaseFinalizedListenerTest.aStateOtherThanFinalizedAdoptsNothing.
 func TestJavaReleaseFinalizedListener_AStateOtherThanFinalizedAdoptsNothing(t *testing.T) {
 	d, pool := releaseDeps(t)
