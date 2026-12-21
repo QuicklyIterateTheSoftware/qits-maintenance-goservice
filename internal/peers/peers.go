@@ -546,7 +546,13 @@ func (c *Client) listRegistryVersions(ctx context.Context, eco, kind, name strin
 		if !StaysUnderBase(rel) {
 			return nil, "", fmt.Errorf("'%s' would leave the Go registry's base path; nothing was asked", Printable(name))
 		}
-		u := c.Cfg.GoRegistryURL + rel
+		// External modules are pulled through the golang mirror; the hosted go
+		// registry holds only the platform's own modules (qits-4349).
+		base := c.Cfg.GoMirrorURL
+		if isInternal {
+			base = c.Cfg.GoRegistryURL
+		}
+		u := base + rel
 		status, body, err := c.get(ctx, u)
 		if err != nil {
 			return nil, u, err

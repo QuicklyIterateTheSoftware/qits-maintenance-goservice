@@ -27,7 +27,7 @@ func TestJavaPeerTarget_EveryTargetIsAnEdgeHost(t *testing.T) {
 		"projects": c.ProjectsURL, "release": c.ReleaseURL, "githost": c.GithostURL,
 		"deployments": c.DeploymentsURL, "system": c.SystemURL, "artifacts": c.ArtifactsURL,
 		"observability": c.ObservabilityURL, "maven": c.MavenRegistryURL, "npm": c.NPMRegistryURL,
-		"oci": c.OCIRegistryURL, "go": c.GoRegistryURL, "mirror-maven": c.MavenMirrorURL, "mirror-npm": c.NPMMirrorURL,
+		"oci": c.OCIRegistryURL, "go": c.GoRegistryURL, "mirror-maven": c.MavenMirrorURL, "mirror-npm": c.NPMMirrorURL, "mirror-go": c.GoMirrorURL,
 	} {
 		if got == "" {
 			t.Errorf("%s is not configured", name)

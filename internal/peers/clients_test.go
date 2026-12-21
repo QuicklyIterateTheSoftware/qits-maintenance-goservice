@@ -88,6 +88,7 @@ func allAt(base string) config.Config {
 		SystemURL: base, ArtifactsURL: base, ObservabilityURL: base,
 		MavenRegistryURL: base + "/maven", NPMRegistryURL: base + "/npm", OCIRegistryURL: base + "/v2",
 		GoRegistryURL: base + "/go", MavenMirrorURL: base + "/central", NPMMirrorURL: base + "/npmjs",
+		GoMirrorURL: base + "/golang",
 	}
 }
 
@@ -567,7 +568,7 @@ func TestLookupLatestPerEcosystem(t *testing.T) {
 		"GET /v2/hub/library/alpine/tags/list":            {body: `{"tags":["3.19","3.20","latest"]}`},
 		"GET /v2/hub/moby/buildkit/tags/list":             {body: `{"tags":["v0.12.0","v0.13.1"]}`},
 		"GET /v2/hub/library/postgres/tags/list":          {body: `{"tags":["15.2","16.1"]}`},
-		"GET /go/example.com/mod/@v/list":                 {body: "v1.0.0\n\nv1.3.0\n"},
+		"GET /golang/example.com/mod/@v/list":             {body: "v1.0.0\n\nv1.3.0\n"},
 	})
 	c := p.client()
 	for _, tc := range []struct{ eco, kind, name, want, src string }{
@@ -579,7 +580,7 @@ func TestLookupLatestPerEcosystem(t *testing.T) {
 		{version.EcosystemDocker, "EXTERNAL", "alpine", "3.20", "/v2/hub/library/alpine/tags/list"},
 		{version.EcosystemDocker, "EXTERNAL", "moby/buildkit", "v0.13.1", "/v2/hub/moby/buildkit/tags/list"},
 		{version.EcosystemDocker, "EXTERNAL", "hub/library/postgres", "16.1", "/v2/hub/library/postgres/tags/list"},
-		{version.EcosystemGo, "EXTERNAL", "example.com/mod", "v1.3.0", "/go/example.com/mod/@v/list"},
+		{version.EcosystemGo, "EXTERNAL", "example.com/mod", "v1.3.0", "/golang/example.com/mod/@v/list"},
 	} {
 		got, src, err := c.LookupLatest(ctx, tc.eco, tc.kind, tc.name, "")
 		if err != nil || got != tc.want || src != p.srv.URL+tc.src {
@@ -597,7 +598,7 @@ func TestLookupLatestDockerVariant(t *testing.T) {
 		"GET /v2/hub/library/maven/tags/list":             {body: `{"tags":["3.9-eclipse-temurin-25","3.9-eclipse-temurin-25-alpine","3.9.12-eclipse-temurin-25","3.9-eclipse-temurin-21"]}`},
 		"GET /central/org/example/lib/maven-metadata.xml": {body: `<metadata><versioning><versions><version>1.0</version><version>1.10</version></versions></versioning></metadata>`},
 		"GET /npmjs/@scope%2Fpkg":                         {body: `{"versions":{"1.0.0":{},"2.0.0":{}}}`},
-		"GET /go/example.com/mod/@v/list":                 {body: "v1.0.0\nv1.3.0\n"},
+		"GET /golang/example.com/mod/@v/list":             {body: "v1.0.0\nv1.3.0\n"},
 	})
 	c := p.client()
 	for _, tc := range []struct{ eco, name, variant, want, src string }{
@@ -607,7 +608,7 @@ func TestLookupLatestDockerVariant(t *testing.T) {
 		{version.EcosystemDocker, "maven", "", "", "/v2/hub/library/maven/tags/list"},
 		{version.EcosystemMaven, "org.example:lib", "-alpine", "1.10", "/central/org/example/lib/maven-metadata.xml"},
 		{version.EcosystemNPM, "@scope/pkg", "-alpine", "2.0.0", "/npmjs/@scope%2Fpkg"},
-		{version.EcosystemGo, "example.com/mod", "-alpine", "v1.3.0", "/go/example.com/mod/@v/list"},
+		{version.EcosystemGo, "example.com/mod", "-alpine", "v1.3.0", "/golang/example.com/mod/@v/list"},
 	} {
 		got, src, err := c.LookupLatest(ctx, tc.eco, "EXTERNAL", tc.name, tc.variant)
 		if err != nil || got != tc.want || src != p.srv.URL+tc.src {
@@ -621,7 +622,7 @@ func TestLookupLatestNothingKnown(t *testing.T) {
 		"GET /central/a/b/maven-metadata.xml": {status: 404},
 		"GET /npmjs/x":                        {status: 404},
 		"GET /v2/hub/library/x/tags/list":     {status: 404},
-		"GET /go/example.com/x/@v/list":       {status: 404},
+		"GET /golang/example.com/x/@v/list":   {status: 404},
 		"GET /central/a/c/maven-metadata.xml": {body: `<metadata/>`},
 	})
 	c := p.client()
@@ -638,7 +639,7 @@ func TestLookupLatestRegistryFailures(t *testing.T) {
 		"GET /central/a/b/maven-metadata.xml": {status: 500},
 		"GET /npmjs/x":                        {status: 500},
 		"GET /v2/x/tags/list":                 {status: 500},
-		"GET /go/example.com/x/@v/list":       {status: 500},
+		"GET /golang/example.com/x/@v/list":   {status: 500},
 		"GET /central/a/m/maven-metadata.xml": {body: `<metadata><versioning>`},
 		"GET /npmjs/m":                        {body: `{`},
 		"GET /v2/m/tags/list":                 {body: `{`},
