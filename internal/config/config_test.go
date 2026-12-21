@@ -136,8 +136,8 @@ func TestLoadDomainDerivesPeers(t *testing.T) {
 		"npm":    {c.NPMRegistryURL, "https://registry.qits.example.test/artifacts/npm/npm"},
 		"oci":    {c.OCIRegistryURL, "https://registry.qits.example.test/v2"},
 		"go":     {c.GoRegistryURL, "https://registry.qits.example.test/artifacts/go/go"},
-		"mmaven": {c.MavenMirrorURL, "https://mirror.qits.example.test/artifacts/maven/central"},
-		"mnpm":   {c.NPMMirrorURL, "https://mirror.qits.example.test/npm/npmjs"},
+		"mmaven": {c.MavenMirrorURL, "https://registry.qits.example.test/artifacts/maven/central"},
+		"mnpm":   {c.NPMMirrorURL, "https://registry.qits.example.test/artifacts/npm/npmjs"},
 	} {
 		if p[0] != p[1] {
 			t.Errorf("%s = %q, want %q", name, p[0], p[1])

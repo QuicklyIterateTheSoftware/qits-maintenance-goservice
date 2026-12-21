@@ -83,7 +83,7 @@ func TestJavaMaintenanceApi_EveryEcosystemIsParsedAndTheLocationIsWhereTheVersio
 		"docker alpine @ Dockerfile FROM:alpine",
 		"docker postgres @ Dockerfile FROM:postgres",
 		"docker qits/base @ Dockerfile FROM:qits/base",
-		"gitlink qits-sub @ .gitmodules submodule:sub",
+		"gitlink qits-sub @ sub submodule:sub",
 		"go github.com/google/uuid @ go.mod require:github.com/google/uuid",
 		"go qits.wohlben.eu/qits-lib @ go.mod require:qits.wohlben.eu/qits-lib",
 		"maven eu.wohlben.qits:qits-lib @ pom.xml property:qits.lib.version",

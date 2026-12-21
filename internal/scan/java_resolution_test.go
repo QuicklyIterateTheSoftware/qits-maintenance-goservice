@@ -72,7 +72,7 @@ func TestJavaManifestScanner_AHostThatReportsNoShaProducesNoGitlinkPin(t *testin
 		files:    map[string]string{".gitmodules": "[submodule \"qits-sub\"]\n\tpath = sub\n\turl = ../qits-sub.git\n[submodule \"qits-ok\"]\n\tpath = ok\n\turl = ../qits-ok.git\n"},
 		gitlinks: map[string]string{"sub": "", "ok": "sha-ok"},
 	})
-	if got, want := dJPins(t, pool), []string{".gitmodules gitlink qits-ok sha-ok"}; !reflect.DeepEqual(got, want) {
+	if got, want := dJPins(t, pool), []string{"ok gitlink qits-ok sha-ok"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("pins = %v, want %v", got, want)
 	}
 }

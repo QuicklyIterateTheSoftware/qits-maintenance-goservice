@@ -574,11 +574,12 @@ func (q *Queries) ListAllProducers(ctx context.Context) ([]ListAllProducersRow, 
 }
 
 const listDistinctPinsForLatestRefresh = `-- name: ListDistinctPinsForLatestRefresh :many
-SELECT DISTINCT ecosystem, name, kind
+SELECT ecosystem, name, kind, array_agg(version ORDER BY version)::text[] AS pinned_versions
 FROM mt_pin
 WHERE UPPER(kind) = ANY($1::text[])
   AND LOWER(ecosystem) IN ('maven', 'npm', 'docker', 'go')
   AND ($2::text = '' OR repository = $2::text)
+GROUP BY ecosystem, name, kind
 ORDER BY ecosystem ASC, name ASC
 `
 
@@ -588,12 +589,15 @@ type ListDistinctPinsForLatestRefreshParams struct {
 }
 
 type ListDistinctPinsForLatestRefreshRow struct {
-	Ecosystem string
-	Name      string
-	Kind      string
+	Ecosystem      string
+	Name           string
+	Kind           string
+	PinnedVersions []string
 }
 
-// Distinct (ecosystem, name, kind) to refresh against registries (bounded to requested kinds).
+// Distinct (ecosystem, name, kind) to refresh against registries (bounded to requested kinds),
+// with the version of every pin on it: a Docker latest is ranked only among the tags in the
+// variant most of its pins carry (qits-4344).
 func (q *Queries) ListDistinctPinsForLatestRefresh(ctx context.Context, arg ListDistinctPinsForLatestRefreshParams) ([]ListDistinctPinsForLatestRefreshRow, error) {
 	rows, err := q.db.Query(ctx, listDistinctPinsForLatestRefresh, arg.Kinds, arg.Repository)
 	if err != nil {
@@ -603,7 +607,12 @@ func (q *Queries) ListDistinctPinsForLatestRefresh(ctx context.Context, arg List
 	var items []ListDistinctPinsForLatestRefreshRow
 	for rows.Next() {
 		var i ListDistinctPinsForLatestRefreshRow
-		if err := rows.Scan(&i.Ecosystem, &i.Name, &i.Kind); err != nil {
+		if err := rows.Scan(
+			&i.Ecosystem,
+			&i.Name,
+			&i.Kind,
+			&i.PinnedVersions,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

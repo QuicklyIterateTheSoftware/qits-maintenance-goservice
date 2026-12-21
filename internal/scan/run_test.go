@@ -194,15 +194,21 @@ func TestScanStoresEveryManifestKindGroupsAndPactEdges(t *testing.T) {
 	}
 }
 
-// fakeRegistry answers LookupLatest per name; it records the kinds it was asked.
+// fakeRegistry answers LookupLatest per name; it records the kinds it was asked,
+// and the variant each name was asked in.
 type fakeRegistry struct {
-	answers map[string][2]string
-	errs    map[string]error
-	asked   []string
+	answers  map[string][2]string
+	errs     map[string]error
+	asked    []string
+	variants map[string]string
 }
 
-func (f *fakeRegistry) LookupLatest(_ context.Context, eco, kind, name string) (string, string, error) {
+func (f *fakeRegistry) LookupLatest(_ context.Context, eco, kind, name, variant string) (string, string, error) {
 	f.asked = append(f.asked, kind+" "+eco+" "+name)
+	if f.variants == nil {
+		f.variants = map[string]string{}
+	}
+	f.variants[name] = variant
 	if err := f.errs[name]; err != nil {
 		return "", "", err
 	}
@@ -377,5 +383,34 @@ func TestDeploymentFileListedButMissingWritesNoRow(t *testing.T) {
 	rows, err := store.New(pool).ListDeploymentFiles(context.Background())
 	if err != nil || len(rows) != 0 {
 		t.Errorf("rows = %+v (%v), want none", rows, err)
+	}
+}
+
+// The scan asks the registry for a Docker image's latest in the variant most of
+// its pins carry, and for every other ecosystem in none (qits-4344).
+func TestScanAsksForTheDockerLatestInThePinsVariant(t *testing.T) {
+	files := map[string]string{
+		"a/Dockerfile": "FROM maven:3.9-eclipse-temurin-25 AS build\nFROM moby/buildkit:v0.33.0\n",
+		"b/Dockerfile": "FROM maven:3.9-eclipse-temurin-25\n",
+		"c/Dockerfile": "FROM maven:3.9-eclipse-temurin-25-alpine\n",
+		"go.mod":       "module x\nrequire github.com/google/uuid v1.6.0\n",
+	}
+	pool := testkit.OpenDB(t)
+	reg := &fakeRegistry{answers: map[string][2]string{
+		"maven":         {"3.9.12-eclipse-temurin-25", "m"},
+		"moby/buildkit": {"", "b"},
+	}}
+	svc := svcFor(pool, &fakeRepo{shas: map[string]string{"main": "s"}, files: files}, listed("qits-x")...)
+	svc.Registries = reg
+	if _, err := svc.Request(context.Background(), "ALL", "", "MANUAL"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"maven": "-eclipse-temurin-25", "moby/buildkit": "", "github.com/google/uuid": ""}
+	if !reflect.DeepEqual(reg.variants, want) {
+		t.Errorf("variants asked = %v, want %v", reg.variants, want)
+	}
+	got := strings1(t, pool, `SELECT name || '|' || COALESCE(latest,'<nil>') FROM mt_latest ORDER BY name`)
+	if wantRows := []string{"github.com/google/uuid|<nil>", "maven|3.9.12-eclipse-temurin-25", "moby/buildkit|<nil>"}; !reflect.DeepEqual(got, wantRows) {
+		t.Errorf("mt_latest = %v, want %v", got, wantRows)
 	}
 }

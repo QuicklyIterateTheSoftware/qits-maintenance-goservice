@@ -404,3 +404,54 @@ func Highest(ecosystem string, published []string) (string, bool) {
 	}
 	return "", false
 }
+
+// reDockerVersionPrefix is the leading numeric version of a Docker tag, with an
+// optional v: what is left after it is the tag's variant.
+var reDockerVersionPrefix = regexp.MustCompile(`^[vV]?\d+(?:\.\d+)*`)
+
+// DockerVariant is the variant a Docker tag carries after its version, lowercased:
+// "" for a plain tag (v0.33.0, 3.20), "-rootless" for v0.33.0-rootless,
+// "-eclipse-temurin-25" for 3.9-eclipse-temurin-25. A leading v does not make a
+// variant of its own, so v0.33.0 and 0.33.0 share "". A tag with no leading
+// version (latest) is all variant. A prerelease-looking suffix (-rc1) is simply
+// another variant (qits-4344).
+func DockerVariant(tag string) string {
+	t := strings.TrimSpace(tag)
+	return strings.ToLower(t[len(reDockerVersionPrefix.FindString(t)):])
+}
+
+// HighestInVariant is Highest for a Docker repository's tags, ranking only the
+// tags in variant: a suffixed tag (v0.33.0-rootless) ranks above its bare one
+// in Maven ordering, so ranking every tag together drifts the latest onto
+// another variant (qits-4344). Other ecosystems have no variants, and it is
+// Highest for them.
+func HighestInVariant(ecosystem string, published []string, variant string) (string, bool) {
+	if !strings.EqualFold(ecosystem, EcosystemDocker) {
+		return Highest(ecosystem, published)
+	}
+	want := strings.ToLower(strings.TrimSpace(variant))
+	same := make([]string, 0, len(published))
+	for _, tag := range published {
+		if DockerVariant(tag) == want {
+			same = append(same, tag)
+		}
+	}
+	return Highest(ecosystem, same)
+}
+
+// MajorityDockerVariant is the variant most of an image's pinned tags carry;
+// a tie goes to the lexicographically smallest variant, so the answer is
+// deterministic. No pins is the plain variant "".
+func MajorityDockerVariant(pinned []string) string {
+	counts := map[string]int{}
+	for _, v := range pinned {
+		counts[DockerVariant(v)]++
+	}
+	best, bestN := "", 0
+	for variant, n := range counts {
+		if n > bestN || (n == bestN && variant < best) {
+			best, bestN = variant, n
+		}
+	}
+	return best
+}

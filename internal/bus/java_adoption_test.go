@@ -236,7 +236,7 @@ func TestJavaAdoptionJourney_ARedeliveryOfEveryFrameChangesNothingAboutTheAnswer
 		('qits-x-service', 'qits', 'cat-3', 'SERVICE', 'OK', true)`)
 	exec(`INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location) VALUES
 		($1, 'qits-x-frontend', 'package.json', 'npm', '@qits/ui', '2026.1220.1', 'INTERNAL', 'dep'),
-		($2, 'qits-x-service', '.gitmodules', 'gitlink', 'qits-x-frontend', 'f00d', 'INTERNAL', 'submodule:webui')`, ids.New(), ids.New())
+		($2, 'qits-x-service', 'webui', 'gitlink', 'qits-x-frontend', 'f00d', 'INTERNAL', 'submodule:webui')`, ids.New(), ids.New())
 
 	at := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
 	libRelease := scmReleaseFrame("qits", "cat-1", "qits-ui-jslib", "2026.1220.1", "aaaa", at)

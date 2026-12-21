@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"reflect"
 	"testing"
 	"time"
 
@@ -309,7 +310,7 @@ func TestDispatcherQueries(t *testing.T) {
 
 	for _, p := range []store.InsertPinParams{
 		{ID: uid(), Repository: "r1", ManifestPath: "pom.xml", Ecosystem: "maven", Name: "g:a", Version: "1", Kind: "EXTERNAL", Location: "l"},
-		{ID: uid(), Repository: "r2", ManifestPath: "pom.xml", Ecosystem: "maven", Name: "g:a", Version: "1", Kind: "EXTERNAL", Location: "l"},
+		{ID: uid(), Repository: "r2", ManifestPath: "pom.xml", Ecosystem: "maven", Name: "g:a", Version: "0.9", Kind: "EXTERNAL", Location: "l"},
 		{ID: uid(), Repository: "r2", ManifestPath: "package.json", Ecosystem: "npm", Name: "left", Version: "1", Kind: "INTERNAL", Location: "l"},
 		{ID: uid(), Repository: "r2", ManifestPath: "x", Ecosystem: "gitlink", Name: "sub", Version: "1", Kind: "INTERNAL", Location: "l"},
 	} {
@@ -320,9 +321,14 @@ func TestDispatcherQueries(t *testing.T) {
 	if len(all) != 2 || all[0].Name != "g:a" || all[1].Name != "left" {
 		t.Fatalf("distinct pins = %+v", all)
 	}
+	// Every pin's version comes along, so the scan can pick a Docker image's
+	// variant from its pins (qits-4344).
+	if !reflect.DeepEqual(all[0].PinnedVersions, []string{"0.9", "1"}) || !reflect.DeepEqual(all[1].PinnedVersions, []string{"1"}) {
+		t.Fatalf("pinned versions = %v, %v", all[0].PinnedVersions, all[1].PinnedVersions)
+	}
 	one, err := q.ListDistinctPinsForLatestRefresh(ctx, store.ListDistinctPinsForLatestRefreshParams{Kinds: []string{"EXTERNAL"}, Repository: "r1"})
 	ok(t, err)
-	if len(one) != 1 || one[0].Kind != "EXTERNAL" {
+	if len(one) != 1 || one[0].Kind != "EXTERNAL" || !reflect.DeepEqual(one[0].PinnedVersions, []string{"1"}) {
 		t.Fatalf("scoped pins = %+v", one)
 	}
 
