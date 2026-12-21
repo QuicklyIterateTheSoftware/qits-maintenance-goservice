@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
@@ -37,6 +38,10 @@ const maxBodyBytes = 32 << 20 // 32 MiB cap for jars / SBOMs
 type Client struct {
 	HTTP *http.Client
 	Cfg  config.Config
+
+	// published caches registry listings for Published (published.go).
+	publishedOnce sync.Once
+	published     *publishedCache
 }
 
 // New constructs a Client using tokens for service-to-service auth.

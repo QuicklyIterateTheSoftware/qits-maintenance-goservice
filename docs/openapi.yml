@@ -767,6 +767,9 @@ components:
           type: string
         pending:
           type: boolean
+        held:
+          type: boolean
+          description: The pin is behind and maintenance.yml's hold list matches its name, so no bump moves it.
         group:
           type: string
         location:

@@ -86,6 +86,25 @@ WHERE UPPER(p.kind) IN ('INTERNAL', 'EXTERNAL')
   )
 ORDER BY p.repository ASC, p.manifest_path ASC, p.name ASC;
 
+-- name: ListActionablePropertyPins :many
+-- Every actionable Maven pin versioned by a declared property, behind or not:
+-- a shared property moves only to a version every reader of it has
+-- published, so resolving one needs its up-to-date readers beside the behind
+-- ones ListActionableBehindPins returns (qits-4318).
+SELECT
+    p.repository,
+    p.manifest_path,
+    p.ecosystem,
+    p.name,
+    p.version,
+    p.kind,
+    p.location
+FROM mt_pin p
+WHERE UPPER(p.kind) IN ('INTERNAL', 'EXTERNAL')
+  AND LOWER(p.ecosystem) = 'maven'
+  AND p.location LIKE 'property:%'
+ORDER BY p.repository ASC, p.manifest_path ASC, p.name ASC;
+
 -- name: ListExistingPactSiblingRepos :many
 -- Repositories that already pin at least one eu.wohlben.qits:*-pacts-<repo> jar (for PactAdoptions rule 4).
 SELECT

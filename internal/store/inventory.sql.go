@@ -107,6 +107,64 @@ func (q *Queries) ListActionableBehindPins(ctx context.Context) ([]ListActionabl
 	return items, nil
 }
 
+const listActionablePropertyPins = `-- name: ListActionablePropertyPins :many
+SELECT
+    p.repository,
+    p.manifest_path,
+    p.ecosystem,
+    p.name,
+    p.version,
+    p.kind,
+    p.location
+FROM mt_pin p
+WHERE UPPER(p.kind) IN ('INTERNAL', 'EXTERNAL')
+  AND LOWER(p.ecosystem) = 'maven'
+  AND p.location LIKE 'property:%'
+ORDER BY p.repository ASC, p.manifest_path ASC, p.name ASC
+`
+
+type ListActionablePropertyPinsRow struct {
+	Repository   string
+	ManifestPath string
+	Ecosystem    string
+	Name         string
+	Version      string
+	Kind         string
+	Location     string
+}
+
+// Every actionable Maven pin versioned by a declared property, behind or not:
+// a shared property moves only to a version every reader of it has
+// published, so resolving one needs its up-to-date readers beside the behind
+// ones ListActionableBehindPins returns (qits-4318).
+func (q *Queries) ListActionablePropertyPins(ctx context.Context) ([]ListActionablePropertyPinsRow, error) {
+	rows, err := q.db.Query(ctx, listActionablePropertyPins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActionablePropertyPinsRow
+	for rows.Next() {
+		var i ListActionablePropertyPinsRow
+		if err := rows.Scan(
+			&i.Repository,
+			&i.ManifestPath,
+			&i.Ecosystem,
+			&i.Name,
+			&i.Version,
+			&i.Kind,
+			&i.Location,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAllBranches = `-- name: ListAllBranches :many
 SELECT id, repository, group_name, branch, head_sha, state, updated_at
 FROM mt_branch

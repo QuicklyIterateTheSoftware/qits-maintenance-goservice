@@ -600,9 +600,55 @@ func sharedProperties(pins []Pin) map[string][]Pin {
 	return out
 }
 
-// Of computes all grouped pending changes for a repository.
-func Of(pins []Pin, latest map[string]Latest, groups []Group, published PublishedVersions) []Pending {
-	res := Resolve(pins, latest, nil, published)
+// WithPropertyReaders appends to pins every property-versioned reader not
+// already among them (same manifest, name and location). A caller that loads
+// only behind pins needs the up-to-date readers of a shared property too:
+// Resolve moves a shared property only to a version every reader of it has
+// published, and an up-to-date reader is one of them.
+func WithPropertyReaders(pins []Pin, readers []Pin) []Pin {
+	if len(readers) == 0 {
+		return pins
+	}
+	have := make(map[string]bool, len(pins))
+	key := func(p Pin) string { return p.ManifestPath + "\x00" + p.Name + "\x00" + p.Location }
+	for _, p := range pins {
+		have[key(p)] = true
+	}
+	out := append([]Pin(nil), pins...)
+	for _, r := range readers {
+		if sharedKey(r) == "" || have[key(r)] {
+			continue
+		}
+		have[key(r)] = true
+		out = append(out, r)
+	}
+	return out
+}
+
+// HoldsFrom returns the predicate maintenance.yml's hold: globs make: a
+// dependency name is held when it matches any glob, in the group-glob syntax
+// (GlobMatchAny). No globs hold nothing.
+func HoldsFrom(globs []string) func(name string) bool {
+	if len(globs) == 0 {
+		return func(string) bool { return false }
+	}
+	patterns := append([]string(nil), globs...)
+	return func(name string) bool { return GlobMatchAny(patterns, name) }
+}
+
+// HoldsFromJSON decodes the JSON string array stored in mt_repository.holds
+// and returns its HoldsFrom predicate; an empty or unreadable value holds
+// nothing.
+func HoldsFromJSON(raw string) func(name string) bool {
+	return HoldsFrom(ParsePatterns(raw))
+}
+
+// Of computes all grouped pending changes for a repository: what Resolve
+// plans under holds and published (both may be nil), claimed by groups. A
+// held change, a blocked shared property and an unclaimed change are not
+// pending.
+func Of(pins []Pin, latest map[string]Latest, groups []Group, holds func(name string) bool, published PublishedVersions) []Pending {
+	res := Resolve(pins, latest, holds, published)
 	var out []Pending
 	for _, pl := range res.Planned {
 		g, ok := GroupOf(pl.Pin, groups)
@@ -614,13 +660,14 @@ func Of(pins []Pin, latest map[string]Latest, groups []Group, published Publishe
 	return out
 }
 
-// CountByGroup returns the number of pending changes for every declared group.
-func CountByGroup(pins []Pin, latest map[string]Latest, groups []Group) map[string]int {
+// CountByGroup returns the number of pending changes (Of) for every declared
+// group.
+func CountByGroup(pins []Pin, latest map[string]Latest, groups []Group, holds func(name string) bool, published PublishedVersions) map[string]int {
 	counts := make(map[string]int, len(groups))
 	for _, g := range groups {
 		counts[g.Name] = 0
 	}
-	for _, entry := range Of(pins, latest, groups, nil) {
+	for _, entry := range Of(pins, latest, groups, holds, published) {
 		counts[entry.Group]++
 	}
 	return counts

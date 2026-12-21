@@ -19,6 +19,7 @@
       "latest": null,
       "latestError": null,
       "pending": false,
+      "held": false,
       "group": null,
       "location": "dependency:@qits/contract-service-golden-masters",
       "scope": "DIRECT"
@@ -33,6 +34,7 @@
       "latest": null,
       "latestError": null,
       "pending": false,
+      "held": false,
       "group": null,
       "location": "dependency:eu.wohlben.qits:contract-service-golden-masters",
       "scope": "DIRECT"

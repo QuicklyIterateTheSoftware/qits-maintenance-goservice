@@ -52,7 +52,7 @@ func TestJavaPendingChanges_AKindThisBuildDoesNotKnowIsReadAsUnresolved(t *testi
 	if g, ok := GroupOf(pin, groups); ok {
 		t.Errorf("an unknown kind was claimed by %q", g)
 	}
-	if got := CountByGroup([]Pin{pin}, latest, groups); !reflect.DeepEqual(got, map[string]int{"dependencies": 0, "external": 0}) {
+	if got := CountByGroup([]Pin{pin}, latest, groups, nil, nil); !reflect.DeepEqual(got, map[string]int{"dependencies": 0, "external": 0}) {
 		t.Errorf("counts = %v", got)
 	}
 }

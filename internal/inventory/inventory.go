@@ -128,9 +128,12 @@ type PinDTO struct {
 	Latest       *string `json:"latest"`
 	LatestError  *string `json:"latestError"`
 	Pending      bool    `json:"pending"`
-	Group        *string `json:"group"`
-	Location     *string `json:"location"`
-	Scope        string  `json:"scope"`
+	// Held: the pin is behind and maintenance.yml holds its name, so no bump
+	// moves it (qits-4318).
+	Held     bool    `json:"held"`
+	Group    *string `json:"group"`
+	Location *string `json:"location"`
+	Scope    string  `json:"scope"`
 }
 
 type RepositoryDetailDTO struct {
@@ -242,8 +245,25 @@ type Service struct {
 	Deployed      DeployedReader
 	DeployedPacts DeployedPactsSource
 	Heal          ReleaseLedgerHealer
-	Clock         func() time.Time
-	Log           *slog.Logger
+	// Published reads the registries' published versions, so the pending
+	// counts resolve shared Maven properties and pact adoptions as bump does
+	// (qits-4318). Nil makes no lookups.
+	Published PublishedSource
+	Clock     func() time.Time
+	Log       *slog.Logger
+}
+
+// PublishedSource binds the registries' published-version listing to a
+// context (peers.Client.Published).
+type PublishedSource interface {
+	Published(ctx context.Context) pending.PublishedVersions
+}
+
+func (s Service) published(ctx context.Context) pending.PublishedVersions {
+	if s.Published == nil {
+		return nil
+	}
+	return s.Published.Published(ctx)
 }
 
 func (s Service) now() time.Time {
@@ -272,6 +292,10 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 		return nil, err
 	}
 	behindRows, err := s.Q.ListActionableBehindPins(ctx)
+	if err != nil {
+		return nil, err
+	}
+	propertyRows, err := s.Q.ListActionablePropertyPins(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -313,6 +337,25 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 			Name:      r.Name,
 			Latest:    deref(r.Latest),
 			SourceURL: deref(r.SourceUrl),
+		}
+	}
+	// The up-to-date readers of a shared property, as bump reads them: the
+	// property moves only to a version every reader has published.
+	readersByRepo := make(map[string][]pending.Pin)
+	for _, r := range propertyRows {
+		readersByRepo[r.Repository] = append(readersByRepo[r.Repository], pending.Pin{
+			Repository:   r.Repository,
+			ManifestPath: r.ManifestPath,
+			Ecosystem:    r.Ecosystem,
+			Name:         r.Name,
+			Version:      r.Version,
+			Kind:         r.Kind,
+			Location:     r.Location,
+		})
+	}
+	for repo, readers := range readersByRepo {
+		if len(behindByRepo[repo]) > 0 {
+			behindByRepo[repo] = pending.WithPropertyReaders(behindByRepo[repo], readers)
 		}
 	}
 
@@ -366,10 +409,11 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 		}
 	}
 
+	published := s.published(ctx)
 	out := make([]RepositoryDTO, 0, len(repos))
 	for _, r := range repos {
 		gs := groupsByRepo[r.Name]
-		gDTOs, totalPending := buildGroupDTOs(gs, branchesByRepo[r.Name], behindByRepo[r.Name], latestIndex)
+		gDTOs, totalPending := buildGroupDTOs(gs, branchesByRepo[r.Name], behindByRepo[r.Name], latestIndex, pending.HoldsFromJSON(r.Holds), published)
 		out = append(out, RepositoryDTO{
 			Name:       r.Name,
 			Project:    r.Project,
@@ -472,7 +516,8 @@ func (s Service) Repository(ctx context.Context, name string) (RepositoryDetailD
 		}
 	}
 
-	groupDTOs, totalPending := buildGroupDTOs(groupRows, branches, pinsForGroups, latestIndex)
+	holds := pending.HoldsFromJSON(row.Holds)
+	groupDTOs, totalPending := buildGroupDTOs(groupRows, branches, pinsForGroups, latestIndex, holds, s.published(ctx))
 	domainGroups := toDomainGroups(groupRows)
 
 	pinDTOs := make([]PinDTO, 0, len(pinRows))
@@ -499,6 +544,7 @@ func (s Service) Repository(ctx context.Context, name string) (RepositoryDetailD
 			Latest:       pr.Latest,
 			LatestError:  pr.LatestError,
 			Pending:      isPending,
+			Held:         isPending && holds(pr.Name),
 			Group:        grpPtr,
 			Location:     locPtr,
 			Scope:        "DIRECT",
@@ -1310,9 +1356,9 @@ func toDomainGroups(rows []store.MtGroup) []pending.Group {
 	return out
 }
 
-func buildGroupDTOs(groupRows []store.MtGroup, branches map[string]branchInfo, pins []pending.Pin, latest map[string]pending.Latest) ([]GroupDTO, int) {
+func buildGroupDTOs(groupRows []store.MtGroup, branches map[string]branchInfo, pins []pending.Pin, latest map[string]pending.Latest, holds func(string) bool, published pending.PublishedVersions) ([]GroupDTO, int) {
 	domainGroups := toDomainGroups(groupRows)
-	counts := pending.CountByGroup(pins, latest, domainGroups)
+	counts := pending.CountByGroup(pins, latest, domainGroups, holds, published)
 	out := make([]GroupDTO, 0, len(groupRows))
 	total := 0
 	for _, g := range groupRows {

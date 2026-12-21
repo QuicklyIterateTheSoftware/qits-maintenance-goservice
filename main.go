@@ -242,6 +242,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Deployed:      peerClient,
 		DeployedPacts: deployedPactsSvc,
 		Heal:          scan.NewHealer(scanSvc),
+		Published:     peerClient,
 		Log:           log,
 	}
 	bumpDispatcher := &bump.Dispatcher{
@@ -251,7 +252,10 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Releases: peerClient,
 		Main:     peers.ScanRepoAdapter{C: peerClient},
 		Rescan:   scanSvc,
-		Log:      log,
+		// The same client, so bump and the inventory share one 60s cache of
+		// registry listings (qits-4318).
+		Published: peerClient,
+		Log:       log,
 	}
 
 	memoryLimits := memlimit.Service{

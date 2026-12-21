@@ -388,11 +388,21 @@ type Dispatcher struct {
 	// Rescan asks for a scan of a repository whose main moved past the commit
 	// its pins were read at.
 	Rescan Rescanner
+	// Published reads the registries' published versions for shared Maven
+	// properties and pact adoptions (qits-4318). Nil makes no lookups: each
+	// property reader then moves on its own.
+	Published PublishedSource
 
 	mu        sync.Mutex
 	listings  map[string]seenListing
 	refused   map[string]time.Time
 	rescanned map[string]rescan
+}
+
+// PublishedSource binds the registries' published-version listing to a
+// context (peers.Client.Published).
+type PublishedSource interface {
+	Published(ctx context.Context) pending.PublishedVersions
 }
 
 // MainReader reads a branch's head commit from the git host.
@@ -876,9 +886,17 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 	if err != nil {
 		return nil, nil, nil, err
 	}
+	propertyRows, err := d.Q.ListActionablePropertyPins(ctx)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 	allGroups, err := d.Q.ListAllGroups(ctx)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	var published pending.PublishedVersions
+	if d.Published != nil {
+		published = d.Published.Published(ctx)
 	}
 	lastDispRows, _ := d.Q.ListLastDispatchedByRepository(ctx)
 	lastDisp := make(map[string]time.Time, len(lastDispRows))
@@ -926,6 +944,25 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 			Ecosystem: r.Ecosystem, Name: r.Name, Latest: lat, SourceURL: src,
 		}
 	}
+	// A shared property moves only to a version every reader of it has
+	// published, so a repository with a behind property reader also gets its
+	// up-to-date readers of it (they have no latest row here, so they are
+	// never behind on their own).
+	readersByRepo := make(map[string][]pending.Pin)
+	for _, r := range propertyRows {
+		if !strings.EqualFold(r.Kind, pending.KindInternal) {
+			continue
+		}
+		readersByRepo[r.Repository] = append(readersByRepo[r.Repository], pending.Pin{
+			Repository:   r.Repository,
+			ManifestPath: r.ManifestPath,
+			Ecosystem:    r.Ecosystem,
+			Name:         r.Name,
+			Version:      r.Version,
+			Kind:         r.Kind,
+			Location:     r.Location,
+		})
+	}
 
 	type assessedRow struct {
 		repo      store.MtRepository
@@ -950,7 +987,11 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 			}
 			continue
 		}
-		pend := pending.Of(pins, latestIndex, groupsByRepo[repo.Name], nil)
+		// A held dependency and a shared property with no common newer
+		// published version are not dispatched; if that is every change, the
+		// repository has nothing to dispatch.
+		pins = pending.WithPropertyReaders(pins, readersByRepo[repo.Name])
+		pend := pending.Of(pins, latestIndex, groupsByRepo[repo.Name], pending.HoldsFromJSON(repo.Holds), published)
 		var changes []pending.Change
 		groupName := "dependencies"
 		for _, p := range pend {

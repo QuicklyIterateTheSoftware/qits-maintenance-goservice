@@ -608,7 +608,7 @@ func TestOfAndCountByGroup(t *testing.T) {
 		{Name: "frontend", Patterns: []string{"react*"}},
 		{Name: "empty", Patterns: []string{"nothing-matches"}},
 	}
-	got := Of(pins, latest, groups, nil)
+	got := Of(pins, latest, groups, nil, nil)
 	want := []Pending{
 		{Group: "platform", Change: Change{Ecosystem: "maven", ManifestPath: "pom.xml", Name: "eu.wohlben.qits:x", From: strp("2026.1.1"), To: "2026.2.1"}},
 		{Group: "frontend", Change: Change{Ecosystem: "npm", ManifestPath: "package.json", Name: "react", From: strp("18.2.0"), To: "18.3.1"}},
@@ -616,8 +616,89 @@ func TestOfAndCountByGroup(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Of = %+v, want %+v", got, want)
 	}
-	counts := CountByGroup(pins, latest, groups)
+	counts := CountByGroup(pins, latest, groups, nil, nil)
 	if !reflect.DeepEqual(counts, map[string]int{"platform": 1, "frontend": 1, "empty": 0}) {
 		t.Errorf("CountByGroup = %v", counts)
+	}
+}
+
+func TestHoldsFrom(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		globs []string
+		dep   string
+		want  bool
+	}{
+		{"nil holds nothing", nil, "eu.wohlben.qits:x", false},
+		{"empty holds nothing", []string{}, "eu.wohlben.qits:x", false},
+		{"exact name", []string{"org.springframework:spring-core"}, "org.springframework:spring-core", true},
+		{"star glob", []string{"org.springframework:*"}, "org.springframework:spring-web", true},
+		{"star glob misses", []string{"org.springframework:*"}, "org.apache:commons", false},
+		{"question mark", []string{"react-dom?"}, "react-doms", true},
+		{"scope glob crosses the slash", []string{"@qits/*"}, "@qits/ui/kit", true},
+		{"any of several", []string{"a:*", "b:c"}, "b:c", true},
+		{"case-sensitive", []string{"React"}, "react", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := HoldsFrom(tc.globs)(tc.dep); got != tc.want {
+				t.Errorf("HoldsFrom(%v)(%q) = %v, want %v", tc.globs, tc.dep, got, tc.want)
+			}
+		})
+	}
+	t.Run("the stored JSON", func(t *testing.T) {
+		h := HoldsFromJSON(`["org.springframework:*"]`)
+		if !h("org.springframework:spring-core") || h("g:a") {
+			t.Error("the stored holds were not read")
+		}
+		for _, raw := range []string{"", "[]", "not json"} {
+			if HoldsFromJSON(raw)("g:a") {
+				t.Errorf("%q holds g:a", raw)
+			}
+		}
+	})
+}
+
+func TestOfWithHolds(t *testing.T) {
+	groups := []Group{{Name: "dependencies", Kind: KindInternal}}
+	held := mavenPin("org.springframework:spring-core", "6.0.0", "pom.xml", "")
+	free := mavenPin("eu.wohlben.qits:x", "2026.1.1", "pom.xml", "")
+	held.Kind, free.Kind = KindInternal, KindInternal
+	latest := latestOf(
+		Latest{Ecosystem: "maven", Name: held.Name, Latest: "6.1.0"},
+		Latest{Ecosystem: "maven", Name: free.Name, Latest: "2026.2.1"},
+	)
+	holds := HoldsFrom([]string{"org.springframework:*"})
+
+	got := Of([]Pin{held, free}, latest, groups, holds, nil)
+	if len(got) != 1 || got[0].Change.Name != free.Name {
+		t.Fatalf("Of = %+v, want only %s", got, free.Name)
+	}
+	if c := CountByGroup([]Pin{held, free}, latest, groups, holds, nil); c["dependencies"] != 1 {
+		t.Errorf("CountByGroup = %v", c)
+	}
+	if got := Of([]Pin{held}, latest, groups, holds, nil); len(got) != 0 {
+		t.Errorf("everything held, Of = %+v", got)
+	}
+}
+
+func TestOfHoldingOneReaderHoldsTheSharedProperty(t *testing.T) {
+	const loc = "property:qits.eventstream.version"
+	a := mavenPin("eu.wohlben.qits:eventstream-api", "2026.811.1", "pom.xml", loc)
+	b := mavenPin("eu.wohlben.qits:eventstream-client", "2026.811.1", "pom.xml", loc)
+	latest := latestOf(
+		Latest{Ecosystem: "maven", Name: a.Name, Latest: "2026.821.3"},
+		Latest{Ecosystem: "maven", Name: b.Name, Latest: "2026.821.3"},
+	)
+	groups := []Group{{Name: "platform", Patterns: []string{"eu.wohlben.qits:*"}}}
+	pub := &fakePublished{answers: map[string]PublishedLookup{
+		a.Name: {OK: true, Versions: []string{"2026.821.3"}},
+		b.Name: {OK: true, Versions: []string{"2026.821.3"}},
+	}}
+	if got := Of([]Pin{a, b}, latest, groups, nil, pub); len(got) != 1 || got[0].Change.To != "2026.821.3" {
+		t.Fatalf("unheld, Of = %+v, want one move of the property", got)
+	}
+	got := Of([]Pin{a, b}, latest, groups, HoldsFrom([]string{b.Name}), pub)
+	if len(got) != 0 {
+		t.Fatalf("Of = %+v, want the whole property held", got)
 	}
 }
