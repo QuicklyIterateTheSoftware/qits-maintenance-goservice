@@ -115,7 +115,7 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 5 {
-		t.Fatalf("Apply applied %d migrations, want 5", applied)
+	if applied != 6 {
+		t.Fatalf("Apply applied %d migrations, want 6", applied)
 	}
 }

@@ -261,6 +261,17 @@ erDiagram
     varchar sha "not null, length 64"
     varchar version "not null, length 255"
   }
+  %% mt_release_ledger_owed: qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReleaseLedgerOwed (service)
+  mt_release_ledger_owed {
+    varchar repository PK "not null, length 255"
+    varchar version PK "not null, length 255"
+    integer attempts "not null"
+    text last_error
+    timestamptz occurred_at "not null"
+    timestamptz owed_at "not null"
+    varchar project "not null, length 255"
+    varchar sha "not null, length 64"
+  }
   %% mt_release_pact_providers: qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReleasePactProvider (service)
   mt_release_pact_providers {
     uuid id PK "not null"
