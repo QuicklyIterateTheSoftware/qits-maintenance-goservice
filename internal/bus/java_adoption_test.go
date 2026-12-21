@@ -89,6 +89,109 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 		}
 	})
 
+	// FinalizedAdoptionTest.aFinalizationAdoptsTheHighestWaitingVersion: of
+	// the versions a repository published and nothing finalized, the
+	// finalization moves the latest to the highest at or below it. The lower
+	// ones are superseded by it and marked adopted too (qits-4319), so the
+	// scan gate stops treating them as unfinalized.
+	t.Run("aFinalizationAdoptsTheHighestWaitingVersion", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		rel := handlerOf(t, d, ConsumerInternalLatest)
+		for _, v := range []string{"2026.1220.1", "2026.1220.3", "2026.1220.2", "2026.1220.4"} {
+			rel(aJRelease(v))
+		}
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.3"))
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "2026.1220.3" {
+			t.Fatalf("latest = %q, want the highest waiting version at or below the finalization", v)
+		}
+		for _, v := range []string{"2026.1220.1", "2026.1220.2", "2026.1220.3"} {
+			if aJAdoptedAt(t, pool, v) == nil {
+				t.Errorf("%s is still waiting", v)
+			}
+		}
+		if at := aJAdoptedAt(t, pool, "2026.1220.4"); at != nil {
+			t.Errorf("2026.1220.4, above the finalization, was adopted at %v", at)
+		}
+	})
+
+	// FinalizedAdoptionTest.anArtifactPublishedAtAnObsoleteVersionIsAdoptedWhenALaterVersionFinalizes:
+	// a request made obsolete never finalizes, and its artifact is covered by
+	// the next one that does.
+	t.Run("anArtifactPublishedAtAnObsoleteVersionIsAdoptedWhenALaterVersionFinalizes", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))
+		fin := handlerOf(t, d, ConsumerReleaseFinalized)
+		fin(aJFinalize("OBSOLETE", "cat-1", "2026.1220.1"))
+		if at := aJAdoptedAt(t, pool, "2026.1220.1"); at != nil {
+			t.Fatalf("an obsolete request adopted at %v", at)
+		}
+		fin(aJFinalize("FINALIZED", "cat-1", "2026.1221.1"))
+		if aJAdoptedAt(t, pool, "2026.1220.1") == nil {
+			t.Fatal("the obsoleted version is still waiting after a later finalization")
+		}
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "2026.1220.1" {
+			t.Fatalf("latest = %q", v)
+		}
+	})
+
+	// FinalizedAdoptionTest.aFinalizationAdoptsTheHighestWaitingVersionPerPackageAtOrBelowIt:
+	// each package of the repository is judged on its own, in its own
+	// ecosystem's order.
+	t.Run("aFinalizationAdoptsTheHighestWaitingVersionPerPackageAtOrBelowIt", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		rel := handlerOf(t, d, ConsumerInternalLatest)
+		rel(cJRelease("npm", "@qits/ui", "2026.1220.2", "cat-1"))
+		rel(cJRelease("npm", "@qits/ui", "2026.1220.10", "cat-1"))
+		rel(cJRelease("maven", "eu.wohlben.qits:lib", "2026.1220.9", "cat-1"))
+		rel(cJRelease("maven", "eu.wohlben.qits:lib", "2026.1220.11", "cat-1"))
+		rel(cJRelease("npm", "@qits/other", "2026.1220.3", "cat-2"))
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.10"))
+		for eco, want := range map[string][2]string{
+			"npm":   {"@qits/ui", "2026.1220.10"},
+			"maven": {"eu.wohlben.qits:lib", "2026.1220.9"},
+		} {
+			if v, _ := latest(t, pool, eco, want[0]); v != want[1] {
+				t.Errorf("%s %s latest = %q, want %q", eco, want[0], v, want[1])
+			}
+		}
+		if v, _ := latest(t, pool, "npm", "@qits/other"); v != "" {
+			t.Errorf("another repository's package moved to %q", v)
+		}
+		adopted := map[string]bool{}
+		for _, r := range publishedRows(t, pool) {
+			adopted[r.name+"@"+r.version] = r.adopted
+		}
+		for key, want := range map[string]bool{
+			"@qits/ui@2026.1220.2": true, "@qits/ui@2026.1220.10": true,
+			"eu.wohlben.qits:lib@2026.1220.9": true, "eu.wohlben.qits:lib@2026.1220.11": false,
+			"@qits/other@2026.1220.3": false,
+		} {
+			if adopted[key] != want {
+				t.Errorf("%s adopted = %v, want %v", key, adopted[key], want)
+			}
+		}
+	})
+
+	// FinalizedAdoptionTest.anArtifactPublishedAtOrBelowAnExistingFinalizationIsAdoptedOnTheSpot.
+	t.Run("anArtifactPublishedAtOrBelowAnExistingFinalizationIsAdoptedOnTheSpot", func(t *testing.T) {
+		d, pool := releaseDeps(t)
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.5"))
+		rel := handlerOf(t, d, ConsumerInternalLatest)
+		rel(aJRelease("2026.1220.5"))
+		rel(aJRelease("2026.1220.4"))
+		rel(aJRelease("2026.1220.6"))
+		if aJAdoptedAt(t, pool, "2026.1220.5") == nil || aJAdoptedAt(t, pool, "2026.1220.4") == nil {
+			t.Error("a release at or below the finalization waits")
+		}
+		if at := aJAdoptedAt(t, pool, "2026.1220.6"); at != nil {
+			t.Errorf("a release above the finalization was adopted at %v", at)
+		}
+		// MaintenanceStoreTest.anAdoptionBelowTheCurrentLatestMovesNothing.
+		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "2026.1220.5" {
+			t.Errorf("latest = %q, want 2026.1220.5", v)
+		}
+	})
+
 	t.Run("aStateOtherThanFinalizedAdoptsNothing", func(t *testing.T) {
 		d, pool := releaseDeps(t)
 		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))

@@ -134,11 +134,12 @@ func TestJavaSoftwareReleaseListener_Origin(t *testing.T) {
 		origin string
 		want   cJArtifact
 	}{
+		// A slug the unknown repository cannot resolve is stored as none, never verbatim (qits-4319).
 		"project section and run reach the row": {`,"projectId":"qits","section":"main","runId":"` + run + `"`,
-			cJArtifact{"qits-unknown", "qits", "main", run, "PENDING"}},
+			cJArtifact{"qits-unknown", "", "main", run, "PENDING"}},
 		"without origin fields: none": {``, cJArtifact{"qits-unknown", "", "", "", "PENDING"}},
 		"a run id that is not a uuid is dropped": {`,"projectId":"qits","section":"main","runId":"run-42"`,
-			cJArtifact{"qits-unknown", "qits", "main", "", "PENDING"}},
+			cJArtifact{"qits-unknown", "", "main", "", "PENDING"}},
 		"a uuid project with an unknown repository is kept": {`,"projectId":"` + project + `"`,
 			cJArtifact{"qits-unknown", project, "", "", "PENDING"}},
 	} {
@@ -152,6 +153,48 @@ func TestJavaSoftwareReleaseListener_Origin(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Errorf("artifact = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+// SoftwareReleaseListenerTest: aDaemonReleaseNamingItsProjectBySlugIsStoredUnderTheUuid,
+// aSlugThatDoesNotResolveIsStoredWithNoProjectRatherThanVerbatim,
+// aUuidIsKeptEvenWhenTheRepositoryIsUnknown (qits-4319). A release's project
+// is resolved through its repository's row, whose project is the UUID.
+func TestJavaSoftwareReleaseListener_TheProjectIsItsUuidNeverASlug(t *testing.T) {
+	const project = "0f9d4a1c-1111-4c3e-9a55-0000000000aa"
+	const other = "7c1e2b3a-2222-4c3e-9a55-0000000000bb"
+	for name, tc := range map[string]struct {
+		repoProject string // "" seeds no repository row
+		origin      string
+		want        string
+	}{
+		"a daemon release naming its project by slug is stored under the uuid": {project, `,"projectId":"qits"`, project},
+		"a release naming no project takes its repository's":                   {project, ``, project},
+		"a slug that does not resolve is stored with no project":               {"", `,"projectId":"qits"`, ""},
+		"a repository whose own project is a slug resolves nothing":            {"qits", `,"projectId":"qits"`, ""},
+		"a uuid is kept even when the repository is unknown":                   {"", `,"projectId":"` + project + `"`, project},
+		"a uuid the release names wins over the repository's":                  {other, `,"projectId":"` + project + `"`, project},
+		"a uuid in capitals is stored in its canonical spelling":               {"", `,"projectId":"0F9D4A1C-1111-4C3E-9A55-0000000000AA"`, project},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, pool := releaseDeps(t)
+			if tc.repoProject != "" {
+				if _, err := pool.Exec(context.Background(), `
+					INSERT INTO mt_repository (name, project, catalog_id, archetype, status, dependency_bumps)
+					VALUES ('qits-x-daemon', $1, 'cat-1', 'DAEMON', 'OK', true)`, tc.repoProject); err != nil {
+					t.Fatal(err)
+				}
+			}
+			handlerOf(t, d, ConsumerInternalLatest)(eventstream.Frame{Name: "SoftwareRelease",
+				Payload: `{"packageType":"daemon","packageName":"qits-x-daemon","version":"2026.1220.1","repository":"qits-x-daemon"` + tc.origin + `}`})
+			got, ok := cJArtifactRow(t, pool, "daemon", "qits-x-daemon", "2026.1220.1")
+			if !ok {
+				t.Fatal("no artifact row")
+			}
+			if got.project != tc.want {
+				t.Errorf("project = %q, want %q", got.project, tc.want)
 			}
 		})
 	}
@@ -327,6 +370,19 @@ func TestJavaSoftwareReleaseListener_AReleaseAboveWhatItsRepositoryFinalizedWait
 	}
 }
 
+// SoftwareReleaseListenerTest.aReleaseAtOrBelowWhatItsRepositoryFinalizedIsAdoptedAtOnce.
+func TestJavaSoftwareReleaseListener_AReleaseAtOrBelowWhatItsRepositoryFinalizedIsAdoptedAtOnce(t *testing.T) {
+	d, pool := releaseDeps(t)
+	cJFinalize(t, pool, "cat-1", "2026.1101.1", "2026.1220.1")
+	handlerOf(t, d, ConsumerInternalLatest)(cJRelease("maven", "eu.wohlben.qits:qits-lib", "2026.1201.1", "cat-1"))
+	if got := publishedRows(t, pool); len(got) != 1 || !got[0].adopted {
+		t.Errorf("published = %+v, want one adopted row", got)
+	}
+	if v, _ := latest(t, pool, "maven", "eu.wohlben.qits:qits-lib"); v != "2026.1201.1" {
+		t.Errorf("latest = %q, want 2026.1201.1", v)
+	}
+}
+
 // ReleaseFinalizedListenerTest.aStateOtherThanFinalizedAdoptsNothing.
 func TestJavaReleaseFinalizedListener_AStateOtherThanFinalizedAdoptsNothing(t *testing.T) {
 	d, pool := releaseDeps(t)
@@ -379,5 +435,44 @@ func TestJavaRepositoryLifecycleListener_ArchivedWhenTheNewNameRowAlreadyExists(
 	}
 	if n := scansRequested(t, pool, "archived_qits-a"); n != 1 {
 		t.Errorf("scans of the new name = %d, want 1", n)
+	}
+}
+
+// RepositoryLifecycleListenerTest.repositoryUnarchivedRenamesBackMovesOutOfArchivedAndQueuesImmediateScan
+// (qits-4319): the archived_ row is retired and the restored name is scanned
+// at once, rather than on its next push or full scan. Go keys a row by its
+// name and lets the scan rebuild the restored one from the catalog instead of
+// renaming the row back (diverged by design).
+func TestJavaRepositoryLifecycleListener_UnarchivedRetiresTheArchivedRowAndScansTheRestoredName(t *testing.T) {
+	d, pool := lifecycleDeps(t, map[string]string{"archived_qits-a": "cat-1", "qits-other": "cat-2"})
+	if _, err := pool.Exec(context.Background(), `UPDATE mt_repository SET status = 'ARCHIVED' WHERE name = 'archived_qits-a'`); err != nil {
+		t.Fatal(err)
+	}
+	handlerOf(t, d, ConsumerRepositoryLifecycle)(eventstream.Frame{Name: "RepositoryUnarchived",
+		Payload: `{"projectId":"qits","repositoryId":"cat-1","oldName":"archived_qits-a","newName":"qits-a"}`})
+	assertRetired(t, pool, "archived_qits-a", "ABSENT")
+	assertRetired(t, pool, "qits-other", "OK")
+	if n := scansRequested(t, pool, "qits-a"); n != 1 {
+		t.Errorf("scans of the restored name = %d, want 1", n)
+	}
+}
+
+// qits-githost publishes RepositoryUnarchived and then RepositoryRenamed with
+// the same names; the pair, each delivered twice, leaves what one Unarchived
+// leaves, apart from the repeated scan requests.
+func TestRepositoryUnarchivedThenRenamedDeliveredTwiceConverges(t *testing.T) {
+	d, pool := lifecycleDeps(t, map[string]string{"archived_qits-a": "cat-1"})
+	handle := handlerOf(t, d, ConsumerRepositoryLifecycle)
+	payload := `{"repositoryId":"cat-1","oldName":"archived_qits-a","newName":"qits-a"}`
+	for range 2 {
+		handle(eventstream.Frame{Name: "RepositoryUnarchived", Payload: payload})
+		handle(eventstream.Frame{Name: "RepositoryRenamed", Payload: payload})
+	}
+	assertRetired(t, pool, "archived_qits-a", "ABSENT")
+	if n := cJCount(t, pool, `SELECT count(*) FROM mt_repository WHERE name = 'qits-a'`); n != 0 {
+		t.Errorf("rows of the restored name = %d, want none until its scan", n)
+	}
+	if n := scansRequested(t, pool, "qits-a"); n != 4 {
+		t.Errorf("scans of the restored name = %d, want one per delivery", n)
 	}
 }

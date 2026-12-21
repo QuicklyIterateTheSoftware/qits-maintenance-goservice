@@ -187,11 +187,12 @@ INSERT INTO mt_finalized_release (id, repository, version, finalized_at)
 VALUES ($1, $2, $3, $4)
 ON CONFLICT (repository, version) DO NOTHING;
 
--- name: HasFinalizedRelease :one
-SELECT EXISTS (
-    SELECT 1 FROM mt_finalized_release
-    WHERE repository = $1 AND version = $2
-)::boolean AS exists;
+-- name: ListFinalizedVersions :many
+-- Every version the repository finalized. The caller orders them in the
+-- package's ecosystem, which SQL cannot.
+SELECT version FROM mt_finalized_release
+WHERE repository = $1
+ORDER BY version ASC;
 
 -- name: UpsertPublishedArtifact :exec
 INSERT INTO mt_published_artifact (id, repository, ecosystem, name, version, published_at, adopted_at)
@@ -199,11 +200,14 @@ VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (repository, ecosystem, name, version) DO UPDATE SET
     adopted_at = COALESCE(mt_published_artifact.adopted_at, EXCLUDED.adopted_at);
 
--- name: ListUnadoptedPublishedByRelease :many
+-- name: ListUnadoptedPublishedByRepository :many
+-- Every artifact the repository published that no finalization adopted yet.
+-- The caller keeps those at or below the finalized version, in each package's
+-- ecosystem order.
 SELECT *
 FROM mt_published_artifact
-WHERE repository = $1 AND version = $2 AND adopted_at IS NULL
-ORDER BY ecosystem ASC, name ASC;
+WHERE repository = $1 AND adopted_at IS NULL
+ORDER BY ecosystem ASC, name ASC, version ASC;
 
 -- name: IsUnfinalizedPublishedVersion :one
 -- A version a release published whose request has not finalized: published

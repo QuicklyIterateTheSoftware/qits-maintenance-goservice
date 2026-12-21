@@ -237,25 +237,6 @@ func (q *Queries) GetSbomTicketByCoordinate(ctx context.Context, arg GetSbomTick
 	return i, err
 }
 
-const hasFinalizedRelease = `-- name: HasFinalizedRelease :one
-SELECT EXISTS (
-    SELECT 1 FROM mt_finalized_release
-    WHERE repository = $1 AND version = $2
-)::boolean AS exists
-`
-
-type HasFinalizedReleaseParams struct {
-	Repository string
-	Version    string
-}
-
-func (q *Queries) HasFinalizedRelease(ctx context.Context, arg HasFinalizedReleaseParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasFinalizedRelease, arg.Repository, arg.Version)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const insertArtifactComponent = `-- name: InsertArtifactComponent :exec
 INSERT INTO mt_artifact_component (
     id, artifact_id, bom_ref, purl, ecosystem, name, version, direct
@@ -693,6 +674,34 @@ func (q *Queries) ListDistinctPinsForLatestRefresh(ctx context.Context, arg List
 	return items, nil
 }
 
+const listFinalizedVersions = `-- name: ListFinalizedVersions :many
+SELECT version FROM mt_finalized_release
+WHERE repository = $1
+ORDER BY version ASC
+`
+
+// Every version the repository finalized. The caller orders them in the
+// package's ecosystem, which SQL cannot.
+func (q *Queries) ListFinalizedVersions(ctx context.Context, repository string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listFinalizedVersions, repository)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var version string
+		if err := rows.Scan(&version); err != nil {
+			return nil, err
+		}
+		items = append(items, version)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listLastDispatchedByRepository = `-- name: ListLastDispatchedByRepository :many
 SELECT repository, MAX(at)::timestamptz AS last_started_at
 FROM (
@@ -917,20 +926,18 @@ func (q *Queries) ListSbomTicketVersions(ctx context.Context, ticketRow string) 
 	return items, nil
 }
 
-const listUnadoptedPublishedByRelease = `-- name: ListUnadoptedPublishedByRelease :many
+const listUnadoptedPublishedByRepository = `-- name: ListUnadoptedPublishedByRepository :many
 SELECT id, repository, ecosystem, name, version, published_at, adopted_at
 FROM mt_published_artifact
-WHERE repository = $1 AND version = $2 AND adopted_at IS NULL
-ORDER BY ecosystem ASC, name ASC
+WHERE repository = $1 AND adopted_at IS NULL
+ORDER BY ecosystem ASC, name ASC, version ASC
 `
 
-type ListUnadoptedPublishedByReleaseParams struct {
-	Repository string
-	Version    string
-}
-
-func (q *Queries) ListUnadoptedPublishedByRelease(ctx context.Context, arg ListUnadoptedPublishedByReleaseParams) ([]MtPublishedArtifact, error) {
-	rows, err := q.db.Query(ctx, listUnadoptedPublishedByRelease, arg.Repository, arg.Version)
+// Every artifact the repository published that no finalization adopted yet.
+// The caller keeps those at or below the finalized version, in each package's
+// ecosystem order.
+func (q *Queries) ListUnadoptedPublishedByRepository(ctx context.Context, repository string) ([]MtPublishedArtifact, error) {
+	rows, err := q.db.Query(ctx, listUnadoptedPublishedByRepository, repository)
 	if err != nil {
 		return nil, err
 	}

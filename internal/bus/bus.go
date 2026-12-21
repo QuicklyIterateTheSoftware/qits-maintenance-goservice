@@ -6,12 +6,16 @@ package bus
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"qits.wohlben.eu/qits-eventstream-golib"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
@@ -60,28 +64,28 @@ func Listeners(d Deps) []eventstream.Listener {
 			ConsumerID: ConsumerInternalLatest,
 			Names:      []string{"SoftwareRelease"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				return handleSoftwareRelease(ctx, d, f)
+				return settleOrOwe(d, f, handleSoftwareRelease(ctx, d, f))
 			},
 		},
 		{
 			ConsumerID: ConsumerBranchTracking,
 			Names:      []string{"SCMPush", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				return handleScmEvent(ctx, d, f)
+				return settleOrOwe(d, f, handleScmEvent(ctx, d, f))
 			},
 		},
 		{
 			ConsumerID: ConsumerReleaseLedger,
 			Names:      []string{"SCMRelease"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				return handleReleaseLedger(ctx, d, f)
+				return settleOrOwe(d, f, handleReleaseLedger(ctx, d, f))
 			},
 		},
 		{
 			ConsumerID: ConsumerReleaseFinalized,
 			Names:      []string{"ReleaseRequestStateChanged"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				return handleReleaseFinalized(ctx, d, f)
+				return settleOrOwe(d, f, handleReleaseFinalized(ctx, d, f))
 			},
 		},
 		{
@@ -94,9 +98,9 @@ func Listeners(d Deps) []eventstream.Listener {
 		},
 		{
 			ConsumerID: ConsumerRepositoryLifecycle,
-			Names:      []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted"},
+			Names:      []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted", "RepositoryUnarchived"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				return handleRepositoryLifecycle(ctx, d, f)
+				return settleOrOwe(d, f, handleRepositoryLifecycle(ctx, d, f))
 			},
 		},
 		{
@@ -114,7 +118,7 @@ func Listeners(d Deps) []eventstream.Listener {
 			Names:           []string{"SCMRelease"},
 			ReplayFromEpoch: true,
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
-				return d.Backfill.handle(ctx, f)
+				return settleOrOwe(d, f, d.Backfill.handle(ctx, f))
 			},
 		})
 	}
@@ -158,6 +162,36 @@ func handleDeploymentActive(d Deps, f eventstream.Frame) {
 	d.OnDeploy(app, at.UTC())
 }
 
+// settleOrOwe decides what a handler's error means for its event. The claim
+// commits on the eventstream database while the handler writes to the
+// maintenance database, so the two cannot share a transaction: a handler
+// that fails returns its error, the claim rolls back and the event stays
+// owed for the next sweep, and every write it made is idempotent so the
+// redelivery converges. An error the database raised because the event's
+// own data is invalid (SQLSTATE class 22, data exception, or 23, integrity
+// violation) can never succeed, and owing it would block the listener at
+// that event for good, so it is logged and the event settled. Malformed
+// payloads never reach here: the handlers settle them themselves.
+func settleOrOwe(d Deps, f eventstream.Frame, err error) error {
+	if err == nil {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && (strings.HasPrefix(pgErr.Code, "22") || strings.HasPrefix(pgErr.Code, "23")) {
+		logger(d).Error("event settled: the database rejects its data",
+			"event", f.ID, "name", f.Name, "sqlstate", pgErr.Code, "err", err)
+		return nil
+	}
+	return err
+}
+
+func logger(d Deps) *slog.Logger {
+	if d.Log != nil {
+		return d.Log
+	}
+	return slog.Default()
+}
+
 func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
 		PackageType string `json:"packageType"`
@@ -188,31 +222,53 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 		occurred = now
 	}
 
-	// Resolve canonical repo name for mt_artifact when known.
+	// Resolve canonical repo name for mt_artifact when known. A repository
+	// this inventory does not hold keeps the spelling the event gave.
 	canonicalRepo := repoRaw
 	if repoRaw != "" {
-		if resolved, err := d.Q.ResolveCanonicalRepository(ctx, repoRaw); err == nil && resolved.Repository != "" {
-			canonicalRepo = resolved.Repository
+		resolved, err := d.Q.ResolveCanonicalRepository(ctx, repoRaw)
+		switch {
+		case err == nil:
+			if resolved.Repository != "" {
+				canonicalRepo = resolved.Repository
+			}
+		case !errors.Is(err, pgx.ErrNoRows):
+			return fmt.Errorf("resolve repository %s: %w", repoRaw, err)
 		}
 	}
 
+	project, err := projectOf(ctx, d, p.ProjectID, canonicalRepo)
+	if err != nil {
+		return err
+	}
 	origin := sbom.ReleaseOrigin{
-		ProjectID: optStr(p.ProjectID),
+		ProjectID: project,
 		Section:   optStr(p.Section),
 		RunID:     optUUID(p.RunID),
 	}
 	if sbom.Addressable(typ) {
-		_, _ = d.Sbom.Announced(ctx, typ, name, ver, optStr(canonicalRepo), occurred, origin)
+		if _, err := d.Sbom.Announced(ctx, typ, name, ver, optStr(canonicalRepo), occurred, origin); err != nil {
+			return fmt.Errorf("announce %s %s %s: %w", typ, name, ver, err)
+		}
 	}
 
 	// Record published artifact for finalization adoption gate (non-daemon ecosystems).
 	if eco, ok := pending.KnownEcosystem(typ); ok && eco != version.EcosystemGitlink && repoRaw != "" {
 		var adoptedAt *time.Time
-		if hasFin, err := d.Q.HasFinalizedRelease(ctx, store.HasFinalizedReleaseParams{Repository: repoRaw, Version: ver}); err == nil && hasFin {
-			adoptedAt = &now
-			advanceLatestForward(ctx, d, eco, name, ver, "event:"+f.ID, now)
+		finalized, err := d.Q.ListFinalizedVersions(ctx, repoRaw)
+		if err != nil {
+			return fmt.Errorf("read the finalizations of %s: %w", repoRaw, err)
 		}
-		_ = d.Q.UpsertPublishedArtifact(ctx, store.UpsertPublishedArtifactParams{
+		// A release at or below a version its repository already finalized
+		// is covered by that finalization and adopted at once; one above
+		// every finalization waits for its own.
+		if slices.ContainsFunc(finalized, func(fin string) bool { return atOrBelow(eco, ver, fin) }) {
+			adoptedAt = &now
+			if err := advanceLatestForward(ctx, d, eco, name, ver, "event:"+f.ID, now); err != nil {
+				return err
+			}
+		}
+		if err := d.Q.UpsertPublishedArtifact(ctx, store.UpsertPublishedArtifactParams{
 			ID:          uuid.NewString(),
 			Repository:  repoRaw,
 			Ecosystem:   eco,
@@ -220,9 +276,13 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 			Version:     ver,
 			PublishedAt: occurred,
 			AdoptedAt:   adoptedAt,
-		})
+		}); err != nil {
+			return fmt.Errorf("record published %s %s %s: %w", eco, name, ver, err)
+		}
 	}
-	_, _ = d.Q.BumpAdoptionGeneration(ctx)
+	if _, err := d.Q.BumpAdoptionGeneration(ctx); err != nil {
+		return fmt.Errorf("bump adoption generation: %w", err)
+	}
 	return nil
 }
 
@@ -239,38 +299,39 @@ func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) er
 	if !strings.EqualFold(strings.TrimSpace(p.State), "FINALIZED") {
 		return nil
 	}
+	repoID := strings.TrimSpace(p.RepoID)
+	ver := strings.TrimSpace(p.Version)
+	if repoID != "" && ver != "" {
+		now := time.Now().UTC()
+		if err := d.Q.UpsertFinalizedRelease(ctx, store.UpsertFinalizedReleaseParams{
+			ID:          uuid.NewString(),
+			Repository:  repoID,
+			Version:     ver,
+			FinalizedAt: now,
+		}); err != nil {
+			return fmt.Errorf("record finalized release %s %s: %w", repoID, ver, err)
+		}
+		waiting, err := d.Q.ListUnadoptedPublishedByRepository(ctx, repoID)
+		if err != nil {
+			return fmt.Errorf("list waiting artifacts of %s: %w", repoID, err)
+		}
+		if err := adoptUpTo(ctx, d, waiting, ver, "event:"+f.ID, now); err != nil {
+			return err
+		}
+		if _, err := d.Q.BumpAdoptionGeneration(ctx); err != nil {
+			return fmt.Errorf("bump adoption generation: %w", err)
+		}
+	}
 	// A finalize is what moves main: the release tag is merged into it then,
 	// and qits-githost publishes no SCMPush for that merge. Rescan the
 	// repository so its main pins (and the GC keeps read from them) follow.
+	// Requested last, after the durable writes, so a redelivery requests at
+	// most one more scan.
 	if name := strings.TrimSpace(p.RepoName); name != "" {
-		_, _ = d.Scan.Request(ctx, "INTERNAL", name, "EVENT")
-	}
-	repoID := strings.TrimSpace(p.RepoID)
-	ver := strings.TrimSpace(p.Version)
-	if repoID == "" || ver == "" {
-		return nil
-	}
-	now := time.Now().UTC()
-	_ = d.Q.UpsertFinalizedRelease(ctx, store.UpsertFinalizedReleaseParams{
-		ID:          uuid.NewString(),
-		Repository:  repoID,
-		Version:     ver,
-		FinalizedAt: now,
-	})
-	rows, err := d.Q.ListUnadoptedPublishedByRelease(ctx, store.ListUnadoptedPublishedByReleaseParams{
-		Repository: repoID,
-		Version:    ver,
-	})
-	if err == nil {
-		for _, r := range rows {
-			advanceLatestForward(ctx, d, r.Ecosystem, r.Name, r.Version, "event:"+f.ID, now)
-			_ = d.Q.MarkPublishedArtifactAdopted(ctx, store.MarkPublishedArtifactAdoptedParams{
-				ID:        r.ID,
-				AdoptedAt: &now,
-			})
+		if _, err := d.Scan.Request(ctx, "INTERNAL", name, "EVENT"); err != nil {
+			return fmt.Errorf("request a scan of %s: %w", name, err)
 		}
 	}
-	_, _ = d.Q.BumpAdoptionGeneration(ctx)
 	return nil
 }
 
@@ -292,18 +353,18 @@ func handleScmEvent(ctx context.Context, d Deps, f eventstream.Frame) error {
 	}
 	switch f.Name {
 	case "SCMRelease":
-		_, _ = d.Scan.Request(ctx, "INTERNAL", repo, "EVENT")
+		return requestScan(ctx, d, repo)
 	case "SCMPush":
 		if strings.TrimSpace(p.Branch) == "main" {
-			_, _ = d.Scan.Request(ctx, "INTERNAL", repo, "EVENT")
+			return requestScan(ctx, d, repo)
 		}
 	}
 	return nil
 }
 
-// handleRepositoryLifecycle reads qits-githost's payloads: RepositoryArchived
-// and RepositoryRenamed carry oldName and newName, RepositoryDeleted carries
-// repositoryId and, when the row had one, name.
+// handleRepositoryLifecycle reads qits-githost's payloads: RepositoryArchived,
+// RepositoryUnarchived and RepositoryRenamed carry oldName and newName,
+// RepositoryDeleted carries repositoryId and, when the row had one, name.
 func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
 		RepositoryID string `json:"repositoryId"`
@@ -317,52 +378,165 @@ func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame)
 	switch f.Name {
 	case "RepositoryArchived":
 		if old := strings.TrimSpace(p.OldName); old != "" {
-			retire(ctx, d, []string{old}, "ARCHIVED")
+			if err := retire(ctx, d, []string{old}, "ARCHIVED"); err != nil {
+				return err
+			}
 		}
 		if nw := strings.TrimSpace(p.NewName); nw != "" {
-			_, _ = d.Scan.Request(ctx, "INTERNAL", nw, "EVENT")
+			return requestScan(ctx, d, nw)
 		}
 	case "RepositoryDeleted":
 		var names []string
 		if name := strings.TrimSpace(p.Name); name != "" {
 			names = []string{name}
 		} else if id := strings.TrimSpace(p.RepositoryID); id != "" {
-			names, _ = d.Q.ListRepositoryNamesByCatalogID(ctx, id)
+			var err error
+			if names, err = d.Q.ListRepositoryNamesByCatalogID(ctx, id); err != nil {
+				return fmt.Errorf("list the rows of catalog repository %s: %w", id, err)
+			}
 		}
 		if len(names) > 0 {
-			retire(ctx, d, names, "ABSENT")
+			return retire(ctx, d, names, "ABSENT")
+		}
+	case "RepositoryUnarchived":
+		// Unarchiving renames archived_<x> back to <x>. The archived_ row is
+		// retired as ABSENT, like any name the catalog no longer lists, and
+		// the restored name is scanned at once: the scan rebuilds its row,
+		// pins and groups from the catalog, since a row is keyed by its name
+		// and is not renamed back. qits-githost publishes a RepositoryRenamed
+		// with the same names right after, which repeats both steps
+		// harmlessly.
+		if old := strings.TrimSpace(p.OldName); old != "" {
+			if err := retire(ctx, d, []string{old}, "ABSENT"); err != nil {
+				return err
+			}
+		}
+		if nw := strings.TrimSpace(p.NewName); nw != "" {
+			return requestScan(ctx, d, nw)
 		}
 	case "RepositoryRenamed":
 		if old := strings.TrimSpace(p.OldName); old != "" {
-			_ = d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: old, Status: "ABSENT"})
+			if err := d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: old, Status: "ABSENT"}); err != nil {
+				return fmt.Errorf("mark %s absent: %w", old, err)
+			}
 		}
 		if nw := strings.TrimSpace(p.NewName); nw != "" {
-			_, _ = d.Scan.Request(ctx, "INTERNAL", nw, "EVENT")
+			return requestScan(ctx, d, nw)
 		}
 	}
 	return nil
 }
 
-// retire gives each row the status and drops its pins and groups, as the
-// scan does for an archived or undeclared repository.
-func retire(ctx context.Context, d Deps, names []string, status string) {
-	for _, name := range names {
-		_ = d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: name, Status: status})
-		_ = d.Q.DeletePinsByRepository(ctx, name)
-		_ = d.Q.DeleteGroupsByRepository(ctx, name)
-		_ = d.Q.DeleteDeploymentFilesByRepository(ctx, name)
-		_ = d.Q.DeleteMemoryLimitStateByRepository(ctx, name)
+func requestScan(ctx context.Context, d Deps, repo string) error {
+	if _, err := d.Scan.Request(ctx, "INTERNAL", repo, "EVENT"); err != nil {
+		return fmt.Errorf("request a scan of %s: %w", repo, err)
 	}
-	_ = d.Graph.RefreshEdges(ctx)
-	_, _ = d.Q.BumpAdoptionGeneration(ctx)
+	return nil
 }
 
-func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, sourceURL string, now time.Time) {
-	existing, err := d.Q.GetLatest(ctx, store.GetLatestParams{Lower: eco, Name: name})
-	if err == nil && existing.Latest != nil && !version.Newer(eco, *existing.Latest, newVer) {
-		return
+// retire gives each row the status and drops its pins and groups, as the
+// scan does for an archived or undeclared repository. Every step is
+// idempotent, so a redelivery after a failure partway finishes the job.
+func retire(ctx context.Context, d Deps, names []string, status string) error {
+	for _, name := range names {
+		if err := d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: name, Status: status}); err != nil {
+			return fmt.Errorf("mark %s %s: %w", name, status, err)
+		}
+		for _, step := range []struct {
+			what string
+			drop func(context.Context, string) error
+		}{
+			{"pins", d.Q.DeletePinsByRepository},
+			{"groups", d.Q.DeleteGroupsByRepository},
+			{"deployment files", d.Q.DeleteDeploymentFilesByRepository},
+			{"memory-limit state", d.Q.DeleteMemoryLimitStateByRepository},
+		} {
+			if err := step.drop(ctx, name); err != nil {
+				return fmt.Errorf("drop the %s of %s: %w", step.what, name, err)
+			}
+		}
 	}
-	_ = d.Q.UpsertLatest(ctx, store.UpsertLatestParams{
+	if err := d.Graph.RefreshEdges(ctx); err != nil {
+		return fmt.Errorf("refresh dependency edges: %w", err)
+	}
+	if _, err := d.Q.BumpAdoptionGeneration(ctx); err != nil {
+		return fmt.Errorf("bump adoption generation: %w", err)
+	}
+	return nil
+}
+
+// adoptUpTo adopts, of a repository's waiting artifacts, those at or below
+// the finalized version in their own ecosystem's order. The latest of each
+// package moves to the highest of them, and every one of them is marked
+// adopted: a lower one is superseded and covered by the same finalization, and
+// left waiting it would keep its version unfinalized for the scan gate
+// (IsUnfinalizedPublishedVersion) for good. A package's latest is advanced
+// before its rows are marked, so a redelivery after a failure in between finds
+// them still waiting and finishes, while the latest only moves forward.
+func adoptUpTo(ctx context.Context, d Deps, waiting []store.MtPublishedArtifact, finalized, sourceURL string, now time.Time) error {
+	type pkg struct{ ecosystem, name string }
+	var order []pkg
+	covered := map[pkg][]store.MtPublishedArtifact{}
+	for _, r := range waiting {
+		if !atOrBelow(r.Ecosystem, r.Version, finalized) {
+			continue
+		}
+		k := pkg{r.Ecosystem, r.Name}
+		if _, seen := covered[k]; !seen {
+			order = append(order, k)
+		}
+		covered[k] = append(covered[k], r)
+	}
+	for _, k := range order {
+		rows := covered[k]
+		highest := rows[0].Version
+		for _, r := range rows[1:] {
+			if version.Newer(k.ecosystem, highest, r.Version) {
+				highest = r.Version
+			}
+		}
+		if err := advanceLatestForward(ctx, d, k.ecosystem, k.name, highest, sourceURL, now); err != nil {
+			return err
+		}
+		for _, r := range rows {
+			if err := d.Q.MarkPublishedArtifactAdopted(ctx, store.MarkPublishedArtifactAdoptedParams{
+				ID:        r.ID,
+				AdoptedAt: &now,
+			}); err != nil {
+				return fmt.Errorf("adopt %s %s %s: %w", r.Ecosystem, r.Name, r.Version, err)
+			}
+		}
+	}
+	return nil
+}
+
+// atOrBelow reports whether v is at or below ceiling in the ecosystem's
+// order. A version either side the ecosystem cannot rank only matches its
+// exact spelling.
+func atOrBelow(ecosystem, v, ceiling string) bool {
+	if v == ceiling {
+		return true
+	}
+	if !version.Readable(ecosystem, v) || !version.Readable(ecosystem, ceiling) {
+		return false
+	}
+	return version.Compare(ecosystem, v, ceiling) <= 0
+}
+
+// advanceLatestForward moves the latest of a package to newVer unless it
+// already holds that version or a newer one. It never moves backward, so a
+// redelivery writes nothing new.
+func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, sourceURL string, now time.Time) error {
+	existing, err := d.Q.GetLatest(ctx, store.GetLatestParams{Lower: eco, Name: name})
+	switch {
+	case err == nil:
+		if existing.Latest != nil && !version.Newer(eco, *existing.Latest, newVer) {
+			return nil
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return fmt.Errorf("read latest of %s %s: %w", eco, name, err)
+	}
+	if err := d.Q.UpsertLatest(ctx, store.UpsertLatestParams{
 		ID:        uuid.NewString(),
 		Ecosystem: eco,
 		Name:      name,
@@ -370,7 +544,54 @@ func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, source
 		CheckedAt: now,
 		SourceUrl: optStr(sourceURL),
 		Error:     nil,
-	})
+	}); err != nil {
+		return fmt.Errorf("advance latest of %s %s to %s: %w", eco, name, newVer, err)
+	}
+	return nil
+}
+
+// projectOf answers the project a release is stored under: always its UUID,
+// never a slug. mt_artifact.project_id keys the SBOM tickets, so a slug
+// release and a UUID release of one package would otherwise file two. A UUID
+// the event carries is kept, even for a repository this inventory does not
+// hold; anything else is resolved through the repository's own row, whose
+// project the catalog gives as a UUID. A project that does not resolve is
+// stored as none, and the SBOM check falls back to the repository then.
+func projectOf(ctx context.Context, d Deps, raw, repository string) (*string, error) {
+	if id, ok := canonicalUUID(raw); ok {
+		return &id, nil
+	}
+	if repository == "" {
+		return nil, nil
+	}
+	row, err := d.Q.GetRepository(ctx, repository)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("resolve the project of %s: %w", repository, err)
+	}
+	if row.Project == nil {
+		return nil, nil
+	}
+	if id, ok := canonicalUUID(*row.Project); ok {
+		return &id, nil
+	}
+	return nil, nil
+}
+
+// canonicalUUID reads s as a UUID in its 36-character form and answers it in
+// lower case.
+func canonicalUUID(s string) (string, bool) {
+	t := strings.TrimSpace(s)
+	if len(t) != 36 {
+		return "", false
+	}
+	id, err := uuid.Parse(t)
+	if err != nil {
+		return "", false
+	}
+	return id.String(), true
 }
 
 // optUUID keeps a run id only when it is a UUID: mt_artifact.run_id is a uuid

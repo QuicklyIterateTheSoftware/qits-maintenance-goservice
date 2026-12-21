@@ -103,13 +103,13 @@ func handleReleaseLedger(ctx context.Context, d Deps, f eventstream.Frame) error
 		return err
 	}
 	if rel.project == "" {
-		d.logger().Warn("a release names no project its tree can be read under; no release is recorded",
+		logger(d).Warn("a release names no project its tree can be read under; no release is recorded",
 			"event", f.ID, "repository", rel.repository, "version", rel.version)
 		return nil
 	}
 	err = d.Scan.RecordResolvedRelease(ctx, rel.project, rel.repository, rel.version, rel.sha, rel.at)
 	if errors.Is(err, scan.ErrNotHeld) {
-		d.logger().Warn("the git host does not hold the release; no release is recorded",
+		logger(d).Warn("the git host does not hold the release; no release is recorded",
 			"event", f.ID, "repository", rel.repository, "version", rel.version, "sha", rel.sha, "error", err)
 		return nil
 	}
@@ -118,13 +118,6 @@ func handleReleaseLedger(ctx context.Context, d Deps, f eventstream.Frame) error
 	}
 	_, err = d.Q.BumpAdoptionGeneration(ctx)
 	return err
-}
-
-func (d Deps) logger() *slog.Logger {
-	if d.Log != nil {
-		return d.Log
-	}
-	return slog.Default()
 }
 
 // LedgerBackfill records, once, the releases announced since the Go cutover
