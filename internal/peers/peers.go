@@ -211,6 +211,9 @@ func (c *Client) HeadSha(ctx context.Context, project, repo, branch string) (str
 	if err != nil {
 		return "", err
 	}
+	if status == http.StatusNotFound {
+		return "", fmt.Errorf("githost tree of %s at %s answered 404: %w", repo, branch, scan.ErrNotHeld)
+	}
 	if status < 200 || status >= 300 {
 		return "", fmt.Errorf("githost tree answered %d", status)
 	}
@@ -231,6 +234,9 @@ func (c *Client) ListTree(ctx context.Context, project, repo, ref string) ([]sca
 	status, body, err := c.get(ctx, u)
 	if err != nil {
 		return nil, err
+	}
+	if status == http.StatusNotFound {
+		return nil, fmt.Errorf("githost tree of %s at %s answered 404: %w", repo, ref, scan.ErrNotHeld)
 	}
 	if status < 200 || status >= 300 {
 		return nil, fmt.Errorf("githost tree answered %d", status)

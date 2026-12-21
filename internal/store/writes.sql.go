@@ -107,6 +107,23 @@ func (q *Queries) DeleteSbomTicketVersions(ctx context.Context, ticketRow string
 	return err
 }
 
+const failReleaseLedgerOwed = `-- name: FailReleaseLedgerOwed :exec
+UPDATE mt_release_ledger_owed
+SET attempts = attempts + 1, last_error = $3
+WHERE repository = $1 AND version = $2
+`
+
+type FailReleaseLedgerOwedParams struct {
+	Repository string
+	Version    string
+	LastError  *string
+}
+
+func (q *Queries) FailReleaseLedgerOwed(ctx context.Context, arg FailReleaseLedgerOwedParams) error {
+	_, err := q.db.Exec(ctx, failReleaseLedgerOwed, arg.Repository, arg.Version, arg.LastError)
+	return err
+}
+
 const getArtifact = `-- name: GetArtifact :one
 
 SELECT id, ecosystem, name, version, repository, project_id, section, run_id, occurred_at, sbom_status, sbom_error, ingested_at FROM mt_artifact WHERE id = $1
@@ -791,6 +808,41 @@ func (q *Queries) ListPendingArtifacts(ctx context.Context, limit int32) ([]List
 	return items, nil
 }
 
+const listReleaseLedgerOwed = `-- name: ListReleaseLedgerOwed :many
+SELECT repository, version, project, sha, occurred_at, attempts, last_error, owed_at
+FROM mt_release_ledger_owed
+ORDER BY occurred_at ASC, repository ASC, version ASC
+`
+
+func (q *Queries) ListReleaseLedgerOwed(ctx context.Context) ([]MtReleaseLedgerOwed, error) {
+	rows, err := q.db.Query(ctx, listReleaseLedgerOwed)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MtReleaseLedgerOwed
+	for rows.Next() {
+		var i MtReleaseLedgerOwed
+		if err := rows.Scan(
+			&i.Repository,
+			&i.Version,
+			&i.Project,
+			&i.Sha,
+			&i.OccurredAt,
+			&i.Attempts,
+			&i.LastError,
+			&i.OwedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSbomCheckCandidates = `-- name: ListSbomCheckCandidates :many
 SELECT id, ecosystem, name, version, repository, project_id, section, run_id, occurred_at, sbom_status, sbom_error, ingested_at
 FROM mt_artifact
@@ -905,6 +957,30 @@ func (q *Queries) ListUnadoptedPublishedByRelease(ctx context.Context, arg ListU
 	return items, nil
 }
 
+const lowerReleaseOccurredAt = `-- name: LowerReleaseOccurredAt :execrows
+UPDATE mt_release
+SET occurred_at = $1
+WHERE repository = $2
+  AND version = $3
+  AND occurred_at > $1
+`
+
+type LowerReleaseOccurredAtParams struct {
+	OccurredAt time.Time
+	Repository string
+	Version    string
+}
+
+// Moves a held release's time back to its event's: the heal stamps the
+// moment it read the tag, which is later than the release (qits-4316).
+func (q *Queries) LowerReleaseOccurredAt(ctx context.Context, arg LowerReleaseOccurredAtParams) (int64, error) {
+	result, err := q.db.Exec(ctx, lowerReleaseOccurredAt, arg.OccurredAt, arg.Repository, arg.Version)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markArtifactFailed = `-- name: MarkArtifactFailed :exec
 UPDATE mt_artifact
 SET sbom_status = 'FAILED', sbom_error = $2, ingested_at = NULL
@@ -977,6 +1053,36 @@ type MarkReleaseOnMainParams struct {
 
 func (q *Queries) MarkReleaseOnMain(ctx context.Context, arg MarkReleaseOnMainParams) error {
 	_, err := q.db.Exec(ctx, markReleaseOnMain, arg.Repository, arg.Version)
+	return err
+}
+
+const oweReleaseLedger = `-- name: OweReleaseLedger :exec
+INSERT INTO mt_release_ledger_owed (repository, version, project, sha, occurred_at, attempts, owed_at)
+VALUES ($1, $2, $3, $4, $5, 0, $6)
+ON CONFLICT (repository, version) DO UPDATE SET
+    project = EXCLUDED.project,
+    sha = EXCLUDED.sha,
+    occurred_at = LEAST(mt_release_ledger_owed.occurred_at, EXCLUDED.occurred_at)
+`
+
+type OweReleaseLedgerParams struct {
+	Repository string
+	Version    string
+	Project    string
+	Sha        string
+	OccurredAt time.Time
+	OwedAt     time.Time
+}
+
+func (q *Queries) OweReleaseLedger(ctx context.Context, arg OweReleaseLedgerParams) error {
+	_, err := q.db.Exec(ctx, oweReleaseLedger,
+		arg.Repository,
+		arg.Version,
+		arg.Project,
+		arg.Sha,
+		arg.OccurredAt,
+		arg.OwedAt,
+	)
 	return err
 }
 
@@ -1078,6 +1184,20 @@ type SetRepositoryStatusParams struct {
 
 func (q *Queries) SetRepositoryStatus(ctx context.Context, arg SetRepositoryStatusParams) error {
 	_, err := q.db.Exec(ctx, setRepositoryStatus, arg.Name, arg.Status, arg.Message)
+	return err
+}
+
+const settleReleaseLedgerOwed = `-- name: SettleReleaseLedgerOwed :exec
+DELETE FROM mt_release_ledger_owed WHERE repository = $1 AND version = $2
+`
+
+type SettleReleaseLedgerOwedParams struct {
+	Repository string
+	Version    string
+}
+
+func (q *Queries) SettleReleaseLedgerOwed(ctx context.Context, arg SettleReleaseLedgerOwedParams) error {
+	_, err := q.db.Exec(ctx, settleReleaseLedgerOwed, arg.Repository, arg.Version)
 	return err
 }
 
@@ -1209,7 +1329,9 @@ INSERT INTO mt_release (id, repository, version, sha, occurred_at, on_main)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (repository, version) DO UPDATE SET
     sha = EXCLUDED.sha,
-    occurred_at = EXCLUDED.occurred_at,
+    -- A release happened once: the earliest moment any writer saw is its
+    -- time, so a replayed event corrects a row the heal stamped later.
+    occurred_at = LEAST(mt_release.occurred_at, EXCLUDED.occurred_at),
     on_main = mt_release.on_main OR EXCLUDED.on_main
 RETURNING id
 `

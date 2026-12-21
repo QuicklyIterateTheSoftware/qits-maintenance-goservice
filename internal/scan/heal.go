@@ -2,7 +2,11 @@ package scan
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -13,67 +17,122 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
 )
 
+// ErrNotHeld says the git host answered that it does not hold a revision: a
+// tag or a commit it lacks. The same question gets the same answer for ever,
+// so a release that names one is logged and settled rather than retried.
+var ErrNotHeld = errors.New("the git host does not hold that revision")
+
+// ErrNoGitHost says the service was built without a git host to read from.
+var ErrNoGitHost = errors.New("no git host is configured to read released trees from")
+
 // RecordRelease reads a released tag from githost and records its mt_release +
-// mt_release_pin rows so GET /maintenance/api/pins has a complete ledger.
+// mt_release_pin rows so GET /maintenance/api/pins has a complete ledger. It
+// is the heal's path: it has no event, so the release's time is now.
 func (s Service) RecordRelease(ctx context.Context, project, repo, tagVersion string) error {
 	if s.GitHost == nil || project == "" || repo == "" || tagVersion == "" {
 		return nil
 	}
-	rev := "refs/tags/" + tagVersion
-	sha, err := s.GitHost.HeadSha(ctx, project, repo, rev)
-	if err != nil {
-		// Fall back to bare tag name if refs/tags/ fails.
-		sha, err = s.GitHost.HeadSha(ctx, project, repo, tagVersion)
-		if err != nil {
-			return err
-		}
+	return s.recordTaggedRelease(ctx, project, repo, tagVersion, s.now())
+}
+
+// RecordResolvedRelease records the release an SCMRelease announced: the
+// row, at the event's time, and the pins of the tree at sha (qits-4316). The
+// tree is read at the commit the release carries and never at the tag a
+// second time (Java qits-1733). A blank sha falls back to reading the tag.
+//
+// The failure split is the caller's to act on: an error wrapping ErrNotHeld
+// means the git host lacks the commit or tag and asking again cannot help;
+// any other error (an unreachable git host, a tree or a listed manifest it
+// would not serve, the database) is worth asking again. Nothing is written
+// unless the row and every pin are.
+func (s Service) RecordResolvedRelease(ctx context.Context, project, repo, ver, sha string, occurredAt time.Time) error {
+	if s.GitHost == nil {
+		return ErrNoGitHost
 	}
+	project, repo, ver, sha = strings.TrimSpace(project), strings.TrimSpace(repo), strings.TrimSpace(ver), strings.TrimSpace(sha)
+	if project == "" || repo == "" || ver == "" {
+		return fmt.Errorf("a release needs a project, a repository and a version (got %q, %q, %q)", project, repo, ver)
+	}
+	if occurredAt.IsZero() {
+		occurredAt = s.now()
+	}
+	if sha == "" {
+		return s.recordTaggedRelease(ctx, project, repo, ver, occurredAt.UTC())
+	}
+	return s.recordReleaseAt(ctx, project, repo, ver, sha, occurredAt.UTC())
+}
+
+// recordTaggedRelease resolves refs/tags/<version>, then the bare tag name,
+// and records the release at the commit it names. A git host that could not
+// be asked about the full ref is the answer, even when the bare name is not
+// held: only two "not held" answers make the release one the host lacks.
+func (s Service) recordTaggedRelease(ctx context.Context, project, repo, tagVersion string, occurredAt time.Time) error {
+	sha, err := s.GitHost.HeadSha(ctx, project, repo, "refs/tags/"+tagVersion)
+	if err != nil {
+		bare, bareErr := s.GitHost.HeadSha(ctx, project, repo, tagVersion)
+		if bareErr != nil {
+			if !errors.Is(err, ErrNotHeld) {
+				return err
+			}
+			return bareErr
+		}
+		sha = bare
+	}
+	return s.recordReleaseAt(ctx, project, repo, tagVersion, sha, occurredAt)
+}
+
+// recordReleaseAt reads the tree at sha and writes the release row and its
+// pins in one transaction: a release row without its pins is what blinds the
+// heal, so either both land or neither does.
+func (s Service) recordReleaseAt(ctx context.Context, project, repo, ver, sha string, occurredAt time.Time) error {
 	tree, err := s.GitHost.ListTree(ctx, project, repo, sha)
 	if err != nil {
 		return err
 	}
-
 	gitlinks := make(map[string]string)
 	for _, te := range tree {
 		if te.Type == "commit" && te.Sha != "" {
 			gitlinks[te.Path] = te.Sha
 		}
 	}
-	// A manifest the tag lists but githost does not serve fails the record
+	// A manifest the tree lists but githost does not serve fails the record
 	// rather than storing a release with fewer pins than it carries.
 	parsedPins, err := s.readManifests(ctx, project, repo, sha, tree, gitlinks)
 	if err != nil {
 		return err
 	}
-
-	relID, err := s.Q.UpsertRelease(ctx, store.UpsertReleaseParams{
-		ID:         uuid.NewString(),
-		Repository: repo,
-		Version:    tagVersion,
-		Sha:        sha,
-		OccurredAt: s.now(),
-		OnMain:     false,
-	})
-	if err != nil {
-		return err
-	}
-	if err := s.Q.DeleteReleasePins(ctx, relID); err != nil {
-		return err
-	}
-	for _, p := range manifest.DedupePins(parsedPins) {
-		if p.Kind != pending.KindInternal && !(p.Kind == pending.KindExternal && p.Ecosystem == version.EcosystemDocker) {
-			continue
-		}
-		v := p.Version
-		_ = s.Q.InsertReleasePin(ctx, store.InsertReleasePinParams{
-			ID:        uuid.NewString(),
-			ReleaseID: relID,
-			Ecosystem: p.Ecosystem,
-			Name:      p.Name,
-			Version:   &v,
+	return s.Q.InTx(ctx, func(q *store.Queries) error {
+		relID, err := q.UpsertRelease(ctx, store.UpsertReleaseParams{
+			ID:         uuid.NewString(),
+			Repository: repo,
+			Version:    ver,
+			Sha:        sha,
+			OccurredAt: occurredAt,
+			OnMain:     false,
 		})
-	}
-	return nil
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteReleasePins(ctx, relID); err != nil {
+			return err
+		}
+		for _, p := range manifest.DedupePins(parsedPins) {
+			if p.Kind != pending.KindInternal && !(p.Kind == pending.KindExternal && p.Ecosystem == version.EcosystemDocker) {
+				continue
+			}
+			v := p.Version
+			if err := q.InsertReleasePin(ctx, store.InsertReleasePinParams{
+				ID:        uuid.NewString(),
+				ReleaseID: relID,
+				Ecosystem: p.Ecosystem,
+				Name:      p.Name,
+				Version:   &v,
+			}); err != nil {
+				return fmt.Errorf("record the pin %s %s of %s %s: %w", p.Ecosystem, p.Name, repo, ver, err)
+			}
+		}
+		return nil
+	})
 }
 
 // Healer implements inventory.ReleaseLedgerHeal by asynchronously reading

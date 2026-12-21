@@ -3,6 +3,7 @@ package scan_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"reflect"
@@ -27,6 +28,10 @@ type fakeRepo struct {
 	blobErr  map[string]error
 	contains map[string]bool // commit -> contained; a missing commit is an error
 	refs     []string
+	// held, when set, names the only revisions whose tree the host holds;
+	// any other answers scan.ErrNotHeld, as githost's 404 does.
+	held     map[string]bool
+	treeRefs []string
 }
 
 func (f *fakeRepo) HeadSha(_ context.Context, _, _, ref string) (string, error) {
@@ -40,9 +45,13 @@ func (f *fakeRepo) HeadSha(_ context.Context, _, _, ref string) (string, error) 
 	return "", errors.New("no such ref " + ref)
 }
 
-func (f *fakeRepo) ListTree(context.Context, string, string, string) ([]scan.TreeEntry, error) {
+func (f *fakeRepo) ListTree(_ context.Context, _, _, ref string) ([]scan.TreeEntry, error) {
+	f.treeRefs = append(f.treeRefs, ref)
 	if f.treeErr != nil {
 		return nil, f.treeErr
+	}
+	if f.held != nil && !f.held[ref] {
+		return nil, fmt.Errorf("githost tree at %s answered 404: %w", ref, scan.ErrNotHeld)
 	}
 	var out []scan.TreeEntry
 	for p := range f.files {

@@ -164,7 +164,9 @@ INSERT INTO mt_release (id, repository, version, sha, occurred_at, on_main)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT (repository, version) DO UPDATE SET
     sha = EXCLUDED.sha,
-    occurred_at = EXCLUDED.occurred_at,
+    -- A release happened once: the earliest moment any writer saw is its
+    -- time, so a replayed event corrects a row the heal stamped later.
+    occurred_at = LEAST(mt_release.occurred_at, EXCLUDED.occurred_at),
     on_main = mt_release.on_main OR EXCLUDED.on_main
 RETURNING id;
 
@@ -364,3 +366,33 @@ ON CONFLICT (repository, path) DO UPDATE SET
     memory_limit_reason = EXCLUDED.memory_limit_reason,
     problem = EXCLUDED.problem,
     scanned_at = EXCLUDED.scanned_at;
+
+-- name: LowerReleaseOccurredAt :execrows
+-- Moves a held release's time back to its event's: the heal stamps the
+-- moment it read the tag, which is later than the release (qits-4316).
+UPDATE mt_release
+SET occurred_at = sqlc.arg(occurred_at)
+WHERE repository = sqlc.arg(repository)
+  AND version = sqlc.arg(version)
+  AND occurred_at > sqlc.arg(occurred_at);
+
+-- name: OweReleaseLedger :exec
+INSERT INTO mt_release_ledger_owed (repository, version, project, sha, occurred_at, attempts, owed_at)
+VALUES ($1, $2, $3, $4, $5, 0, $6)
+ON CONFLICT (repository, version) DO UPDATE SET
+    project = EXCLUDED.project,
+    sha = EXCLUDED.sha,
+    occurred_at = LEAST(mt_release_ledger_owed.occurred_at, EXCLUDED.occurred_at);
+
+-- name: ListReleaseLedgerOwed :many
+SELECT repository, version, project, sha, occurred_at, attempts, last_error, owed_at
+FROM mt_release_ledger_owed
+ORDER BY occurred_at ASC, repository ASC, version ASC;
+
+-- name: SettleReleaseLedgerOwed :exec
+DELETE FROM mt_release_ledger_owed WHERE repository = $1 AND version = $2;
+
+-- name: FailReleaseLedgerOwed :exec
+UPDATE mt_release_ledger_owed
+SET attempts = attempts + 1, last_error = $3
+WHERE repository = $1 AND version = $2;

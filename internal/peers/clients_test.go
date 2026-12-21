@@ -3,6 +3,7 @@ package peers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -414,8 +415,12 @@ func TestHeadSha(t *testing.T) {
 		t.Fatalf("no header: %v", err)
 	}
 	p = newPeer(t, map[string]reply{path: {status: 404}})
-	if _, err := p.client().HeadSha(ctx, "proj", "repo", "feature/x"); err == nil || !strings.Contains(err.Error(), "404") {
-		t.Fatalf("404: %v", err)
+	if _, err := p.client().HeadSha(ctx, "proj", "repo", "feature/x"); err == nil || !strings.Contains(err.Error(), "404") || !errors.Is(err, scan.ErrNotHeld) {
+		t.Fatalf("404: %v, want a revision the host does not hold", err)
+	}
+	p = newPeer(t, map[string]reply{path: {status: 503}})
+	if _, err := p.client().HeadSha(ctx, "proj", "repo", "feature/x"); err == nil || errors.Is(err, scan.ErrNotHeld) {
+		t.Fatalf("503: %v, want an error worth asking again", err)
 	}
 }
 
@@ -434,8 +439,12 @@ func TestListTree(t *testing.T) {
 		t.Errorf("asked %s", q)
 	}
 	p = newPeer(t, map[string]reply{path: {status: 500}})
-	if _, err := p.client().ListTree(ctx, "proj", "repo", "main"); err == nil {
-		t.Fatal("non-2xx: no error")
+	if _, err := p.client().ListTree(ctx, "proj", "repo", "main"); err == nil || errors.Is(err, scan.ErrNotHeld) {
+		t.Fatalf("non-2xx: %v, want an error worth asking again", err)
+	}
+	p = newPeer(t, map[string]reply{path: {status: 404}})
+	if _, err := p.client().ListTree(ctx, "proj", "repo", "main"); !errors.Is(err, scan.ErrNotHeld) {
+		t.Fatalf("404: %v, want a revision the host does not hold", err)
 	}
 	p = newPeer(t, map[string]reply{path: {body: `[`}})
 	if _, err := p.client().ListTree(ctx, "proj", "repo", "main"); err == nil {
