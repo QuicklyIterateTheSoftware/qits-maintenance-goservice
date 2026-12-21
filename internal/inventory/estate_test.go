@@ -82,13 +82,14 @@ func (f *fakeDeployedPacts) DeployedPactPins(_ context.Context, byApp map[string
 }
 
 type fakeHealer struct {
-	state inventory.LedgerHealState
-	asked []string
+	state   inventory.LedgerHealState
+	retryAt time.Time
+	asked   []string
 }
 
-func (f *fakeHealer) Request(project, repository, version string) inventory.LedgerHealState {
+func (f *fakeHealer) Request(project, repository, version string) inventory.LedgerHeal {
 	f.asked = append(f.asked, project+"/"+repository+"@"+version)
-	return f.state
+	return inventory.LedgerHeal{State: f.state, RetryAt: f.retryAt}
 }
 
 func exec(t *testing.T, pool *db.Pool, sql string, args ...any) {
@@ -433,7 +434,9 @@ func TestPinsRefuseUnrecordedDeploymentsNamingTheHealState(t *testing.T) {
 		{"no healer", nil, "being recorded from its tag now"},
 		{"in flight", &fakeHealer{state: inventory.HealInFlight}, "being recorded from its tag now"},
 		{"not held", &fakeHealer{state: inventory.HealNotHeld}, "the git host holds no tag refs/tags/2026.9.9"},
-		{"failed", &fakeHealer{state: inventory.HealFailed}, "its tag could not be read"},
+		{"failed", &fakeHealer{state: inventory.HealFailed}, "its tag could not be read; it is asked again shortly"},
+		{"failed, with its retry", &fakeHealer{state: inventory.HealFailed, retryAt: time.Date(2026, 12, 21, 13, 45, 0, 0, time.UTC)},
+			"its tag could not be read; it is asked again on the first read from 2026-12-21T13:45:00Z"},
 		{"unaddressable", &fakeHealer{state: inventory.HealUnaddressable}, "its inventory row names no project"},
 		{"unknown", &fakeHealer{state: "WHATEVER"}, "being recorded from its tag now"},
 	}

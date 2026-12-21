@@ -80,9 +80,18 @@ const (
 	HealUnaddressable LedgerHealState = "UNADDRESSABLE"
 )
 
+// LedgerHeal is what a heal request answers: the state of the pair's heal
+// and, for a FAILED one, when it is asked again (qits-4325).
+type LedgerHeal struct {
+	State LedgerHealState
+	// RetryAt is the moment from which the next read asks again. Set only
+	// for HealFailed; zero otherwise.
+	RetryAt time.Time
+}
+
 // ReleaseLedgerHealer queues background tag recording for deployed releases missing from mt_release.
 type ReleaseLedgerHealer interface {
-	Request(project, repository, version string) LedgerHealState
+	Request(project, repository, version string) LedgerHeal
 }
 
 // --- DTOs matching Java wire shapes verbatim ---------------------------------
@@ -955,11 +964,11 @@ func (s Service) requireComplete(
 			if !covered {
 				var why []string
 				for _, repoName := range candidates {
-					state := HealInFlight
+					heal := LedgerHeal{State: HealInFlight}
 					if s.Heal != nil {
-						state = s.Heal.Request(deref(inventoryByName[repoName].Project), repoName, ver)
+						heal = s.Heal.Request(deref(inventoryByName[repoName].Project), repoName, ver)
 					}
-					why = append(why, fmt.Sprintf("repository %s: %s", repoName, healSentence(state, ver)))
+					why = append(why, fmt.Sprintf("repository %s: %s", repoName, healSentence(heal, ver)))
 				}
 				unrecorded = append(unrecorded, fmt.Sprintf("%s %s (%s)", app, ver, strings.Join(why, "; ")))
 			}
@@ -1198,14 +1207,17 @@ func isMainRelease(lat *store.MtLatest, ver string, repo store.MtRepository, mai
 	return true
 }
 
-func healSentence(state LedgerHealState, ver string) string {
-	switch state {
+func healSentence(heal LedgerHeal, ver string) string {
+	switch heal.State {
 	case HealInFlight:
 		return "being recorded from its tag now; the next read answers once it is"
 	case HealNotHeld:
 		return "the git host holds no tag refs/tags/" + ver + " — a deployment of a release that does not exist there, which needs a person"
 	case HealFailed:
-		return "its tag could not be read; it is asked again shortly"
+		if heal.RetryAt.IsZero() {
+			return "its tag could not be read; it is asked again shortly"
+		}
+		return "its tag could not be read; it is asked again on the first read from " + heal.RetryAt.UTC().Format(time.RFC3339)
 	case HealUnaddressable:
 		return "its inventory row names no project, so its tag cannot be read yet"
 	default:

@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"sort"
 	"testing"
+	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
@@ -243,48 +244,128 @@ func TestHealer(t *testing.T) {
 	gh := &fakeRepo{shas: map[string]string{"refs/tags/1.0": "sha-1"}}
 	h := scan.NewHealer(scan.Service{Q: q, GitHost: gh, Submit: submit, Log: quiet})
 
-	if got := h.Request("", "qits-x", "1.0"); got != inventory.HealUnaddressable {
-		t.Errorf("no project: %s", got)
+	if got := h.Request("", "qits-x", "1.0"); got.State != inventory.HealUnaddressable {
+		t.Errorf("no project: %v", got)
 	}
-	if got := h.Request("qits", "qits-x", "1.0"); got != inventory.HealInFlight {
-		t.Errorf("first: %s", got)
+	if got := h.Request("qits", "qits-x", "1.0"); got.State != inventory.HealInFlight {
+		t.Errorf("first: %v", got)
 	}
-	if got := h.Request("qits", "qits-x", "1.0"); got != inventory.HealInFlight || len(queued) != 1 {
-		t.Errorf("while in flight: %s, %d queued (want one)", got, len(queued))
+	if got := h.Request("qits", "qits-x", "1.0"); got.State != inventory.HealInFlight || len(queued) != 1 {
+		t.Errorf("while in flight: %v, %d queued (want one)", got, len(queued))
 	}
 	drain()
 	if sha, _ := releasePins(t, pool, "qits-x", "1.0"); sha != "sha-1" {
 		t.Errorf("healed sha = %q", sha)
 	}
 	// A heal that succeeded leaves nothing behind: a new request heals again.
-	if got := h.Request("qits", "qits-x", "1.0"); got != inventory.HealInFlight || len(queued) != 1 {
-		t.Errorf("after success: %s, %d queued", got, len(queued))
+	if got := h.Request("qits", "qits-x", "1.0"); got.State != inventory.HealInFlight || len(queued) != 1 {
+		t.Errorf("after success: %v, %d queued", got, len(queued))
 	}
 	drain()
-
-	// A failed heal is remembered and not retried.
-	if got := h.Request("qits", "qits-x", "2.0"); got != inventory.HealInFlight {
-		t.Errorf("failing: %s", got)
-	}
-	drain()
-	if got := h.Request("qits", "qits-x", "2.0"); got != inventory.HealFailed || len(queued) != 0 {
-		t.Errorf("after failure: %s, %d queued", got, len(queued))
-	}
-
-	// Without a Log, the failure is still remembered.
-	h2 := scan.NewHealer(scan.Service{Q: q, GitHost: gh, Submit: submit})
-	h2.Request("qits", "qits-x", "3.0")
-	drain()
-	if got := h2.Request("qits", "qits-x", "3.0"); got != inventory.HealFailed {
-		t.Errorf("after failure without log: %s", got)
-	}
 
 	// Without Submit nothing runs, and the key stays in flight.
 	h3 := scan.NewHealer(scan.Service{Q: q, GitHost: gh})
-	if got := h3.Request("qits", "qits-x", "1.0"); got != inventory.HealInFlight {
-		t.Errorf("no submit: %s", got)
+	if got := h3.Request("qits", "qits-x", "1.0"); got.State != inventory.HealInFlight {
+		t.Errorf("no submit: %v", got)
 	}
-	if got := h3.Request("qits", "qits-x", "1.0"); got != inventory.HealInFlight {
-		t.Errorf("no submit, again: %s", got)
+	if got := h3.Request("qits", "qits-x", "1.0"); got.State != inventory.HealInFlight {
+		t.Errorf("no submit, again: %v", got)
 	}
+}
+
+// TestHealerRetriesAFailedHeal is qits-4325: a failed heal is asked again
+// after 15 minutes, then every 6 hours, says when, and is forgotten once it
+// succeeds.
+func TestHealerRetriesAFailedHeal(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	q := store.New(pool)
+	var queued []func(context.Context)
+	submit := func(_ string, fn func(context.Context)) { queued = append(queued, fn) }
+	drain := func() int {
+		n := len(queued)
+		for len(queued) > 0 {
+			fn := queued[0]
+			queued = queued[1:]
+			fn(context.Background())
+		}
+		return n
+	}
+	t0 := time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC)
+	now := t0
+	gh := &fakeRepo{shas: map[string]string{}}
+	newHealer := func(log bool) *scan.Healer {
+		svc := scan.Service{Q: q, GitHost: gh, Submit: submit, Clock: func() time.Time { return now }}
+		if log {
+			svc.Log = quiet
+		}
+		return scan.NewHealer(svc)
+	}
+	failedUntil := func(h *scan.Healer, ver string, want time.Time) {
+		t.Helper()
+		got := h.Request("qits", "qits-x", ver)
+		if got.State != inventory.HealFailed || !got.RetryAt.Equal(want) || len(queued) != 0 {
+			t.Fatalf("at %s: %v, %d queued; want FAILED until %s and nothing queued", now, got, len(queued), want)
+		}
+	}
+	askedAgain := func(h *scan.Healer, ver string) {
+		t.Helper()
+		if got := h.Request("qits", "qits-x", ver); got.State != inventory.HealInFlight || drain() != 1 {
+			t.Fatalf("at %s: %v; want one heal queued again", now, got)
+		}
+	}
+
+	for _, log := range []bool{true, false} {
+		now = t0
+		h := newHealer(log)
+		ver := "2.0"
+		if !log {
+			ver = "3.0" // without a Log, the schedule is the same
+		}
+		if got := h.Request("qits", "qits-x", ver); got.State != inventory.HealInFlight || drain() != 1 {
+			t.Fatalf("first: %v", got)
+		}
+		// The first failure is asked again after 15 minutes ...
+		first := t0.Add(scan.FirstHealRetry)
+		failedUntil(h, ver, first)
+		now = first.Add(-time.Second)
+		failedUntil(h, ver, first)
+		now = first
+		askedAgain(h, ver)
+		// ... and every one after that after 6 hours.
+		second := now.Add(scan.LaterHealRetry)
+		failedUntil(h, ver, second)
+		now = second.Add(-time.Minute)
+		failedUntil(h, ver, second)
+		now = second.Add(time.Minute) // a read late in the window still asks
+		askedAgain(h, ver)
+		third := now.Add(scan.LaterHealRetry)
+		failedUntil(h, ver, third)
+
+		// A heal that then succeeds is forgotten: recorded, and never FAILED again.
+		gh.shas["refs/tags/"+ver] = "sha-" + ver
+		now = third
+		askedAgain(h, ver)
+		if sha, _ := releasePins(t, pool, "qits-x", ver); sha != "sha-"+ver {
+			t.Fatalf("healed sha = %q", sha)
+		}
+		if got := h.Request("qits", "qits-x", ver); got.State != inventory.HealInFlight || drain() != 1 {
+			t.Fatalf("after success: %v", got)
+		}
+		// Should it fail again later, its schedule starts over at 15 minutes.
+		delete(gh.shas, "refs/tags/"+ver)
+		h.Request("qits", "qits-x", ver)
+		drain()
+		failedUntil(h, ver, now.Add(scan.FirstHealRetry))
+	}
+
+	// The waits are configurable.
+	now = t0
+	h := newHealer(true)
+	h.FirstRetry, h.LaterRetry = time.Second, time.Minute
+	h.Request("qits", "qits-x", "4.0")
+	drain()
+	failedUntil(h, "4.0", t0.Add(time.Second))
+	now = t0.Add(time.Second)
+	askedAgain(h, "4.0")
+	failedUntil(h, "4.0", now.Add(time.Minute))
 }
