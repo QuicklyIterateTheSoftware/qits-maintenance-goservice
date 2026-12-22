@@ -628,6 +628,35 @@
       ]
     },
     {
+      "name": "bumps owed in two projects",
+      "slug": "bumps-owed-in-two-projects",
+      "params": {
+        "projectSlug": "contract",
+        "repoName": "contract-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getBumpStanding",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/standing",
+          "query": {
+            "project": "{projectSlug}"
+          },
+          "status": 200,
+          "file": "bumps-owed-in-two-projects/getBumpStanding.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.standing[*].owedSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "bumps owed to a repository",
       "slug": "bumps-owed-to-a-repository",
       "params": {
@@ -641,6 +670,35 @@
           "path": "/maintenance/api/bumps/standing",
           "status": 200,
           "file": "bumps-owed-to-a-repository/getBumpStanding.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.standing[*].owedSince"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "bumps owed to two repositories",
+      "slug": "bumps-owed-to-two-repositories",
+      "params": {
+        "projectSlug": "contract",
+        "repoName": "contract-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getBumpStanding",
+          "method": "GET",
+          "path": "/maintenance/api/bumps/standing",
+          "query": {
+            "repository": "{repoName}"
+          },
+          "status": 200,
+          "file": "bumps-owed-to-two-repositories/getBumpStanding.json",
           "frozen": {
             "ids": [],
             "instants": [

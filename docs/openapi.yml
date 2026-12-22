@@ -1062,6 +1062,21 @@ paths:
     get:
       summary: "Where every owed bump stands, and what the dispatcher would send now"
       operationId: getBumpStanding
+      description: "project and repository leave only the matching rows in standing, picks
+        and refused, and owed and held count those rows. outcome, summary, capacity, free
+        and ciQueued stay platform-wide, and blockedBy still names every repository a bump
+        waits on. A project or repository nobody knows answers empty lists."
+      parameters:
+      - name: project
+        description: "The project: its id, slug or name."
+        in: query
+        schema:
+          type: string
+      - name: repository
+        description: "The repository: its id or name."
+        in: query
+        schema:
+          type: string
       responses:
         "200":
           description: The dispatcher's decision and the owed set
@@ -1069,6 +1084,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/BumpStandingDto"
+        "503":
+          description: The project's slug or name could not be looked up in qits-projects
         "401":
           description: Not Authorized
         "403":

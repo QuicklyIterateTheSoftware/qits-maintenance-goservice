@@ -630,6 +630,43 @@ func (c *Client) listDaemonVersions(ctx context.Context, name string) ([]string,
 	return out, u, nil
 }
 
+// --- bump.ProjectReader ------------------------------------------------------
+
+// ProjectIDs reads GET /projects/api/projects from qits-projects and answers the
+// ids of the projects whose id, slug or name is wanted.
+func (c *Client) ProjectIDs(ctx context.Context, wanted string) ([]string, error) {
+	if c.Cfg.ProjectsURL == "" {
+		return nil, errors.New("qits-projects URL is not configured")
+	}
+	status, body, err := c.get(ctx, c.Cfg.ProjectsURL+"/projects/api/projects")
+	if err != nil {
+		return nil, fmt.Errorf("qits-projects unreachable: %w", err)
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("qits-projects answered %d", status)
+	}
+	var doc struct {
+		Entries []struct {
+			Project struct {
+				ID   string `json:"id"`
+				Slug string `json:"slug"`
+				Name string `json:"name"`
+			} `json:"project"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Entries == nil {
+		return nil, errors.New("qits-projects answer carries no 'entries' array")
+	}
+	var ids []string
+	for _, e := range doc.Entries {
+		p := e.Project
+		if wanted == p.ID || wanted == p.Slug || wanted == p.Name {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids, nil
+}
+
 // --- sbomcheck.TicketClient --------------------------------------------------
 
 func (c *Client) Get(ctx context.Context, ticketID string) (sbomcheck.TicketInfo, error) {

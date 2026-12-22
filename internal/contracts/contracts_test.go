@@ -248,6 +248,21 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	commentBody, _ := json.Marshal(map[string]string{"body": "Still missing SBOM for 2026.1001.1."})
 	return gm.Pact(t, "qits-maintenance-goservice", nil,
 		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("getBumpStanding"),
+			State:       createState,
+			OperationID: "listProjects",
+			Client:      peersGetClient,
+			Consumes:    []string{"entries[*].project.id", "entries[*].project.slug", "entries[*].project.name"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				ids, err := c.ProjectIDs(ctx, op.Params["projectId"])
+				if err == nil && len(ids) != 1 {
+					err = fmt.Errorf("found %d projects, want 1", len(ids))
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
 			Trigger:     trigger,
 			State:       createState,
 			OperationID: "createWork",

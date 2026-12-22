@@ -27,6 +27,8 @@ const (
 	stateBumpsOwedToARepository              = "bumps owed to a repository"
 	stateNothingOwedABump                    = "nothing owed a bump"
 	stateBumpsHeldAndBlocked                 = "bumps held and blocked"
+	stateBumpsOwedInTwoProjects              = "bumps owed in two projects"
+	stateBumpsOwedToTwoRepositories          = "bumps owed to two repositories"
 	stateStoredSbomCheckReport               = "a stored SBOM check report"
 	stateFinishedScan                        = "a finished scan"
 	stateCatalogueWideScan                   = "a catalogue-wide scan"
@@ -132,6 +134,8 @@ func (s *providerStates) handlers() map[string]func() map[string]any {
 		stateBumpsOwedToARepository:             s.bumpsOwedToARepository,
 		stateNothingOwedABump:                   s.nothingOwedABump,
 		stateBumpsHeldAndBlocked:                s.bumpsHeldAndBlocked,
+		stateBumpsOwedInTwoProjects:             s.bumpsOwedInTwoProjects,
+		stateBumpsOwedToTwoRepositories:         s.bumpsOwedInTwoProjects,
 		stateStoredSbomCheckReport:              s.storedSbomCheckReport,
 		stateFinishedScan:                       s.finishedScan,
 		stateCatalogueWideScan:                  s.catalogueWideScan,
@@ -664,6 +668,26 @@ func (s *providerStates) bumpsHeldAndBlocked() map[string]any {
 	scriptCIQueueEmpty(s.env.Peers)
 	s.refreshDerived()
 	return map[string]any{}
+}
+
+// bumpsOwedInTwoProjects owes one repository of each project a bump: the
+// filters of getBumpStanding then leave one of them out.
+func (s *providerStates) bumpsOwedInTwoProjects() map[string]any {
+	const dep = "eu.wohlben.qits:qits-eventstream"
+	s.owedOne(constRepository, constRepositoryID, "SERVICE", dep, "2026.811.1", "property:qits.eventstream.version")
+	s.owedOne(constPinnedRepository, constPinnedRepositoryID, "LIBRARY", dep, "2026.811.1", "property:qits.eventstream.version")
+	s.recordLatest("maven", dep, strPtr("2026.821.3"), nil)
+	s.exec(`UPDATE mt_repository SET project = $2, owed_since = $3 WHERE name = $1`, constRepository, constProjectID, timeScanned)
+	s.exec(`UPDATE mt_repository SET project = $2, owed_since = $3 WHERE name = $1`, constPinnedRepository, constOtherProjectID, timeScanned)
+	s.env.Peers.Answer("/projects/api/projects", `{"entries":[`+
+		`{"project":{"id":"`+constProjectID+`","slug":"contract","name":"Contract project"}},`+
+		`{"project":{"id":"`+constOtherProjectID+`","slug":"other","name":"Other project"}}]}`)
+	for _, id := range []string{constRepositoryID, constPinnedRepositoryID} {
+		s.env.Peers.Answer("/release/api/repositories/"+id+"/release-requests", `{"requests":[]}`)
+	}
+	scriptCIQueueEmpty(s.env.Peers)
+	s.refreshDerived()
+	return map[string]any{"projectSlug": "contract", "repoName": constRepository}
 }
 
 func (s *providerStates) storedSbomCheckReport() map[string]any {

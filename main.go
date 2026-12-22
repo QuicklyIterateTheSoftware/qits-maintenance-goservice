@@ -255,6 +255,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		// The same client, so bump and the inventory share one 60s cache of
 		// registry listings (qits-4318).
 		Published: peerClient,
+		Projects:  peerClient,
 		Log:       log,
 	}
 

@@ -440,7 +440,15 @@ func Register(mux Mux, d Deps) {
 	}))
 
 	mux.Handle("GET /maintenance/api/bumps/standing", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		resp, err := d.Bumps.Standing(r.Context())
+		resp, err := d.Bumps.StandingOf(r.Context(), bump.StandingFilter{
+			Project:    r.URL.Query().Get("project"),
+			Repository: r.URL.Query().Get("repository"),
+		})
+		if errors.Is(err, bump.ErrProjectsUnreadable) {
+			logError(d.Log, "get bump standing failed", err)
+			writeError(w, http.StatusServiceUnavailable, err.Error())
+			return
+		}
 		if err != nil {
 			logError(d.Log, "get bump standing failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to compute bump standing")

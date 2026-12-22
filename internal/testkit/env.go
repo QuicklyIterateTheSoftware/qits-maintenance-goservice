@@ -353,6 +353,7 @@ func Start(t *testing.T) *Env {
 		Cfg:      cfg,
 		CIRoom:   peerClient,
 		Releases: peerClient,
+		Projects: peerClient,
 		Log:      log,
 	}
 

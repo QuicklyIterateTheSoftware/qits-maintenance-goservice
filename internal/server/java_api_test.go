@@ -38,6 +38,7 @@ func eJReadPaths(scanID string) []string {
 		"/maintenance/api/pins",
 		"/maintenance/api/pins/images",
 		"/maintenance/api/bumps/standing",
+		"/maintenance/api/bumps/standing?repository=" + repoName,
 		"/maintenance/api/deployed-pacts?provider=" + repoName,
 		"/maintenance/api/deployed-pacts/interactions?provider=" + repoName,
 		"/maintenance/api/userflows/traces?consumer=" + repoName,

@@ -174,6 +174,8 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 		{"/maintenance/api/pins", 200, repoName},
 		{"/maintenance/api/pins/images", 200, "eclipse-temurin"},
 		{"/maintenance/api/bumps/standing", 200, ""},
+		{"/maintenance/api/bumps/standing?project=qits&repository=" + repoID, 200, `"standing":[`},
+		{"/maintenance/api/bumps/standing?project=nobody-can-look-this-up", 503, "qits-projects answered 404"},
 		{"/maintenance/api/deployed-pacts?provider=" + repoName, 200, repoName},
 		{"/maintenance/api/deployed-pacts/interactions?provider=" + repoName, 200, repoName},
 		{"/maintenance/api/userflows/traces?consumer=" + repoName, 200, repoName},

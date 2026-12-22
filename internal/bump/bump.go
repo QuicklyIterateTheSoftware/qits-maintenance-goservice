@@ -392,6 +392,8 @@ type Dispatcher struct {
 	// properties and pact adoptions (qits-4318). Nil makes no lookups: each
 	// property reader then moves on its own.
 	Published PublishedSource
+	// Projects turns a project's slug or name into the id the inventory keeps.
+	Projects ProjectReader
 
 	mu        sync.Mutex
 	listings  map[string]seenListing
