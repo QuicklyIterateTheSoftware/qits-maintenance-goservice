@@ -446,7 +446,7 @@ func Register(mux Mux, d Deps) {
 		})
 		if errors.Is(err, bump.ErrProjectsUnreadable) {
 			logError(d.Log, "get bump standing failed", err)
-			writeError(w, http.StatusServiceUnavailable, err.Error())
+			writeError(w, http.StatusServiceUnavailable, bump.ErrProjectsUnreadable.Error())
 			return
 		}
 		if err != nil {
