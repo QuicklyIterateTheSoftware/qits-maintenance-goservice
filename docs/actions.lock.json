@@ -1,0 +1,130 @@
+{
+  "version": 1,
+  "commands": {
+    "maintenance adoption release": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "\u003c2\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "maintenance bumps": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "maintenance dependencies dependents": {
+      "args": [
+        {
+          "names": [
+            "--all"
+          ],
+          "type": "boolean"
+        },
+        {
+          "names": [
+            "--ecosystem"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "maintenance dependencies list": {
+      "args": [
+        {
+          "names": [
+            "--kind"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string"
+        }
+      ]
+    },
+    "maintenance repositories dependents": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "maintenance repositories downstream": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "maintenance repositories show": {
+      "args": [
+        {
+          "names": [
+            "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "maintenance sbom versions": {
+      "args": [
+        {
+          "names": [
+            "--ecosystem"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    }
+  }
+}

@@ -97,8 +97,8 @@
           "operationId": "runSbomCheck",
           "method": "POST",
           "path": "/maintenance/api/sbom-check/runs",
-          "dto": null,
-          "kind": null,
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
           "cardinality": "single"
         }
       ]
@@ -809,8 +809,8 @@
           "operationId": "runSbomCheck",
           "method": "POST",
           "path": "/maintenance/api/sbom-check/runs",
-          "dto": null,
-          "kind": null,
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
           "cardinality": "single"
         }
       ]
@@ -836,8 +836,8 @@
           "operationId": "runSbomCheck",
           "method": "POST",
           "path": "/maintenance/api/sbom-check/runs",
-          "dto": null,
-          "kind": null,
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
           "cardinality": "single"
         }
       ]
@@ -863,8 +863,8 @@
           "operationId": "runSbomCheck",
           "method": "POST",
           "path": "/maintenance/api/sbom-check/runs",
-          "dto": null,
-          "kind": null,
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
           "cardinality": "single"
         }
       ]
@@ -890,8 +890,8 @@
           "operationId": "runSbomCheck",
           "method": "POST",
           "path": "/maintenance/api/sbom-check/runs",
-          "dto": null,
-          "kind": null,
+          "dto": "SbomCheckReportDto",
+          "kind": "schema",
           "cardinality": "single"
         }
       ]

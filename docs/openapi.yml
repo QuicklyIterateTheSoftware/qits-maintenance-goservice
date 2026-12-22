@@ -675,6 +675,12 @@ components:
             $ref: "#/components/schemas/CallDto"
         cycle:
           type: boolean
+    QueuedDto:
+      type: object
+      description: What was queued
+      properties:
+        id:
+          type: string
     RepositoryDependentsDto:
       type: object
       properties:
@@ -903,12 +909,34 @@ paths:
     get:
       summary: How far one released repository and version got
       operationId: getAdoptionByRelease
+      x-qits-action:
+        version: 1
+        command: maintenance adoption release
+        summary: "Follow one release through every repository downstream of it: whether
+          each one adopted it, how far downstream it is, which repositories it reaches
+          it through, and the version of it that adopted the release."
+        notes:
+        - state is ADOPTED or PENDING. depth 1 consumes the release itself; deeper ones
+          reach it through the repositories via names.
+        - Takes qits:admin, qits:admin-agent, qits:desk-admin, qits:desk, qits:system
+          or qits:agent.
+        examples:
+        - qits maintenance adoption release qits-eventstream-javalib 2026.1217.120000
+        - qits maintenance adoption release qits-ui-components-jslib 2026.1216.90000 -o json
+        args:
+          repository: { position: 1, required: true }
+          version: { position: 2, required: true }
+        output:
+          rows: adopters
+          columns: [repository, state, depth, adoptedVersion, adoptedAt, archetype, via]
       parameters:
       - name: repository
+        description: "The repository that released it, by name (qits-eventstream-javalib)."
         in: query
         schema:
           type: string
       - name: version
+        description: "The released version."
         in: query
         schema:
           type: string
@@ -1005,6 +1033,10 @@ paths:
       responses:
         "202":
           description: Queued; the id is the artifact row
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueuedDto"
         "400":
           description: "Unknown ecosystem, or no name or version"
         "401":
@@ -1024,12 +1056,30 @@ paths:
     get:
       summary: "Every released version of one artifact, with its sbom status"
       operationId: listArtifactVersions
+      x-qits-action:
+        version: 1
+        command: maintenance sbom versions
+        summary: "List one artifact's released versions, newest first, and whether qits-maintenance
+          has read each one's SBOM."
+        notes:
+        - Empty means the platform has never seen a released version of this artifact.
+        - sbomStatus is PENDING, INGESTED, MISSING or FAILED; `sbom reread` queues a fresh
+          read of a FAILED or MISSING one.
+        examples:
+        - qits maintenance sbom versions --ecosystem maven --name eu.wohlben.qits:qits-eventstream
+        args:
+          ecosystem: { required: true }
+          name: { required: true }
+        output:
+          columns: [version, sbomStatus, repository, occurredAt, sbomError]
       parameters:
       - name: ecosystem
+        description: "The package ecosystem: maven, npm, docker, go or daemon."
         in: query
         schema:
           type: string
       - name: name
+        description: "The artifact's name, as the ecosystem spells it (eu.wohlben.qits:qits-eventstream)."
         in: query
         schema:
           type: string
@@ -1062,6 +1112,30 @@ paths:
     get:
       summary: "Where every owed bump stands, and what the dispatcher would send now"
       operationId: getBumpStanding
+      x-qits-action:
+        version: 1
+        command: maintenance bumps
+        summary: "List the owed version bumps: every repository owed a bump, whether a
+          release request carries it (HELD), it waits on other owed repositories (BLOCKED,
+          or CYCLE when they wait on each other), or it waits for room (READY), and what
+          its bump moves."
+        notes:
+        - --project and --repository leave only the matching repositories. The sentence
+          after the table is the dispatcher's own and speaks of the whole platform.
+        - changes counts the versions the bump moves; -o json names them.
+        - Takes qits:admin, qits:admin-agent, qits:desk-admin, qits:desk, qits:system
+          or qits:agent.
+        examples:
+        - qits maintenance bumps
+        - qits maintenance bumps --repository qits-ci-service
+        - qits maintenance bumps -o json
+        args:
+          project: { completes: projects list }
+          repository: { completes: repositories list }
+        output:
+          rows: standing
+          columns: [repository, reason, blockedBy, changes]
+          text: summary
       description: "project and repository leave only the matching rows in standing, picks
         and refused, and owed and held count those rows. outcome, summary, capacity, free
         and ciQueued stay platform-wide, and blockedBy still names every repository a bump
@@ -1104,12 +1178,30 @@ paths:
     get:
       summary: "Dependencies matching a glob, with every pin of each"
       operationId: listDependencies
+      x-qits-action:
+        version: 1
+        command: maintenance dependencies list
+        summary: "List the dependencies the repositories' manifests pin: each one's newest
+          version, and how many pins it has."
+        notes:
+        - -o json names each pin's repository, version and manifest, and whether it is
+          behind.
+        examples:
+        - qits maintenance dependencies list --kind external
+        - qits maintenance dependencies list --name 'eu.wohlben.qits:*'
+        args:
+          kind: {}
+          name: {}
+        output:
+          columns: [ecosystem, name, latest, pins, checkedAt, error]
       parameters:
       - name: kind
+        description: "INTERNAL for what the platform releases itself, EXTERNAL for everything else. Default: both."
         in: query
         schema:
           type: string
       - name: name
+        description: "Only dependencies whose name matches this glob; * stands for any text, ? for one character. Default: all."
         in: query
         schema:
           type: string
@@ -1143,17 +1235,39 @@ paths:
     get:
       summary: Every released artifact of ours that embeds this dependency
       operationId: listDependencyDependents
+      x-qits-action:
+        version: 1
+        command: maintenance dependencies dependents
+        summary: "List the platform's released artifacts that embed one dependency, and
+          the version each embeds."
+        notes:
+        - It reads the SBOMs of released artifacts, so it also finds what comes in through
+          another dependency (direct is false).
+        examples:
+        - qits maintenance dependencies dependents --ecosystem npm --name left-pad
+        - qits maintenance dependencies dependents --ecosystem npm --name left-pad --all
+        args:
+          ecosystem: { required: true }
+          name: { required: true }
+          all: {}
+        output:
+          rows: dependents
+          columns: [repository, artifactEcosystem, artifactName, artifactVersion, embeddedVersion,
+            direct, sbomStatus, occurredAt]
       parameters:
       - name: all
+        description: "Every released version that embeds it, not only the newest of each artifact."
         in: query
         schema:
           type: boolean
           default: false
       - name: ecosystem
+        description: "The package ecosystem: maven, npm, docker, go, daemon or gitlink."
         in: query
         schema:
           type: string
       - name: name
+        description: "The dependency's name, as the ecosystem spells it (eu.wohlben.qits:qits-eventstream)."
         in: query
         schema:
           type: string
@@ -1379,8 +1493,25 @@ paths:
     get:
       summary: One repository with every pin it holds
       operationId: getRepository
+      x-qits-action:
+        version: 1
+        command: maintenance repositories show
+        summary: "Show what qits-maintenance knows of one repository: its last scan, how
+          many of its dependencies are behind, and every version it pins."
+        notes:
+        - The table counts the pins; -o json lists them, with each one's newest version.
+        - A repository nobody knows is HTTP 404.
+        examples:
+        - qits maintenance repositories show qits-ci-service
+        - qits maintenance repositories show qits-ci-service -o json
+        args:
+          name: { position: 1 }
+        output:
+          columns: [name, archetype, status, message, lastScanAt, headSha, pending, groups,
+            pins, transitives]
       parameters:
       - name: name
+        description: "The repository, by name (qits-eventstream-javalib)."
         in: path
         required: true
         schema:
@@ -1444,8 +1575,25 @@ paths:
     get:
       summary: Who embeds the artifacts this repository publishes
       operationId: listRepositoryDependents
+      x-qits-action:
+        version: 1
+        command: maintenance repositories dependents
+        summary: "List the artifacts one repository publishes, and how many released artifacts
+          embed each one."
+        notes:
+        - -o json names the dependents. `qits maintenance dependencies dependents` lists
+          those of one artifact.
+        - A repository nobody knows has none.
+        examples:
+        - qits maintenance repositories dependents qits-eventstream-javalib
+        args:
+          name: { position: 1 }
+        output:
+          rows: artifacts
+          columns: [ecosystem, name, latest, dependents]
       parameters:
       - name: name
+        description: "The repository, by name (qits-eventstream-javalib)."
         in: path
         required: true
         schema:
@@ -1475,8 +1623,25 @@ paths:
     get:
       summary: "Everything downstream of this repository, ordered upstream first"
       operationId: getRepositoryDownstream
+      x-qits-action:
+        version: 1
+        command: maintenance repositories downstream
+        summary: "List every repository downstream of one: those that consume what it releases,
+          and those that consume them, nearest first."
+        notes:
+        - depth 1 consumes the repository itself; deeper ones reach it through the repositories
+          via names.
+        - A repository nobody knows has none.
+        examples:
+        - qits maintenance repositories downstream qits-eventstream-javalib
+        args:
+          name: { position: 1 }
+        output:
+          rows: downstream
+          columns: [repository, depth, archetype, via]
       parameters:
       - name: name
+        description: "The repository, by name (qits-eventstream-javalib)."
         in: path
         required: true
         schema:
@@ -1536,6 +1701,10 @@ paths:
       responses:
         "202":
           description: Ran; the body is the report it stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SbomCheckReportDto"
         "502":
           description: qits-artifacts could not be asked; nothing stored
         "401":
@@ -1564,6 +1733,10 @@ paths:
       responses:
         "202":
           description: Queued
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/QueuedDto"
         "400":
           description: Unknown scope
         "503":
@@ -1654,6 +1827,24 @@ paths:
         - qits:system
         - qits:agent
         - qits:ci-run
+x-qits-action-groups:
+  maintenance:
+    summary: Jobs of qits-maintenance.
+    notes:
+    - "bumps lists every owed version bump and where it stands, sbom lists an artifact's released versions and their SBOM ingestion, artifacts lists every released artifact at its newest version, and adoption shows how far the libraries' releases got adopted."
+    - "repositories shows what one repository pins and who depends on it, dependencies what all of them pin."
+  maintenance adoption:
+    summary: How far the libraries' releases got adopted.
+    notes:
+    - "`latest` lists each library's newest release and how many downstream repositories adopted it; `release` follows one release through every downstream repository."
+  maintenance dependencies:
+    summary: The dependencies the platform's repositories pin and its releases embed.
+  maintenance repositories:
+    summary: "One repository's dependencies, and what depends on it."
+  maintenance sbom:
+    summary: One artifact's released versions and whether qits-maintenance has read each one's SBOM.
+    notes:
+    - "`versions` lists them; `reread` queues a fresh read of one."
 x-qits-subtrees:
   /maintenance/q/:
     get:
