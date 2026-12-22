@@ -582,30 +582,34 @@ func TestLookupLatestPerEcosystem(t *testing.T) {
 		{version.EcosystemDocker, "EXTERNAL", "hub/library/postgres", "16.1", "/v2/hub/library/postgres/tags/list"},
 		{version.EcosystemGo, "EXTERNAL", "example.com/mod", "v1.3.0", "/golang/example.com/mod/@v/list"},
 	} {
-		got, src, err := c.LookupLatest(ctx, tc.eco, tc.kind, tc.name, "")
+		// Docker ranks by the shape of the pin; the expected latest is of the same shape.
+		got, src, err := c.LookupLatest(ctx, tc.eco, tc.kind, tc.name, version.DockerVariant(tc.want))
 		if err != nil || got != tc.want || src != p.srv.URL+tc.src {
 			t.Errorf("LookupLatest(%s %s) = %q %q %v, want %q", tc.eco, tc.name, got, src, err, tc.want)
 		}
 	}
 }
 
-// A Docker latest is ranked only among the tags in the variant asked for, and
-// an image with no tag in it answers no latest rather than another variant's;
-// the variant means nothing to the other ecosystems (qits-4344).
+// A Docker latest is ranked only among the tags of the shape asked for, and
+// an image with no tag of it answers no latest rather than another shape's; the
+// shape means nothing to the other ecosystems (qits-4344, qits-4361).
 func TestLookupLatestDockerVariant(t *testing.T) {
 	p := newPeer(t, map[string]reply{
 		"GET /v2/hub/moby/buildkit/tags/list":             {body: `{"tags":["v0.32.0","v0.33.0","v0.33.0-rootless","v0.32.0-rootless"]}`},
 		"GET /v2/hub/library/maven/tags/list":             {body: `{"tags":["3.9-eclipse-temurin-25","3.9-eclipse-temurin-25-alpine","3.9.12-eclipse-temurin-25","3.9-eclipse-temurin-21"]}`},
+		"GET /v2/hub/library/alpine/tags/list":            {body: `{"tags":["3.21","3.22","3.22.2","3.23","20261128","20250101","edge","latest"]}`},
 		"GET /central/org/example/lib/maven-metadata.xml": {body: `<metadata><versioning><versions><version>1.0</version><version>1.10</version></versions></versioning></metadata>`},
 		"GET /npmjs/@scope%2Fpkg":                         {body: `{"versions":{"1.0.0":{},"2.0.0":{}}}`},
 		"GET /golang/example.com/mod/@v/list":             {body: "v1.0.0\nv1.3.0\n"},
 	})
 	c := p.client()
 	for _, tc := range []struct{ eco, name, variant, want, src string }{
-		{version.EcosystemDocker, "moby/buildkit", "", "v0.33.0", "/v2/hub/moby/buildkit/tags/list"},
-		{version.EcosystemDocker, "moby/buildkit", "-rootless", "v0.33.0-rootless", "/v2/hub/moby/buildkit/tags/list"},
-		{version.EcosystemDocker, "maven", "-eclipse-temurin-25", "3.9.12-eclipse-temurin-25", "/v2/hub/library/maven/tags/list"},
-		{version.EcosystemDocker, "maven", "", "", "/v2/hub/library/maven/tags/list"},
+		{version.EcosystemDocker, "moby/buildkit", version.DockerVariant("v0.30.0"), "v0.33.0", "/v2/hub/moby/buildkit/tags/list"},
+		{version.EcosystemDocker, "moby/buildkit", version.DockerVariant("v0.30.0-rootless"), "v0.33.0-rootless", "/v2/hub/moby/buildkit/tags/list"},
+		{version.EcosystemDocker, "maven", version.DockerVariant("3.9-eclipse-temurin-25"), "3.9-eclipse-temurin-25", "/v2/hub/library/maven/tags/list"},
+		{version.EcosystemDocker, "maven", version.DockerVariant("3.9"), "", "/v2/hub/library/maven/tags/list"},
+		{version.EcosystemDocker, "alpine", version.DockerVariant("3.22"), "3.23", "/v2/hub/library/alpine/tags/list"},
+		{version.EcosystemDocker, "alpine", version.DockerVariant("20250101"), "20261128", "/v2/hub/library/alpine/tags/list"},
 		{version.EcosystemMaven, "org.example:lib", "-alpine", "1.10", "/central/org/example/lib/maven-metadata.xml"},
 		{version.EcosystemNPM, "@scope/pkg", "-alpine", "2.0.0", "/npmjs/@scope%2Fpkg"},
 		{version.EcosystemGo, "example.com/mod", "-alpine", "v1.3.0", "/golang/example.com/mod/@v/list"},

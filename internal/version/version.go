@@ -406,30 +406,64 @@ func Highest(ecosystem string, published []string) (string, bool) {
 }
 
 // reDockerVersionPrefix is the leading numeric version of a Docker tag, with an
-// optional v: what is left after it is the tag's variant.
+// optional v: what is left after it is the tag's suffix.
 var reDockerVersionPrefix = regexp.MustCompile(`^[vV]?\d+(?:\.\d+)*`)
 
-// DockerVariant is the variant a Docker tag carries after its version, lowercased:
-// "" for a plain tag (v0.33.0, 3.20), "-rootless" for v0.33.0-rootless,
-// "-eclipse-temurin-25" for 3.9-eclipse-temurin-25. A leading v does not make a
-// variant of its own, so v0.33.0 and 0.33.0 share "". A tag with no leading
-// version (latest) is all variant. A prerelease-looking suffix (-rc1) is simply
-// another variant (qits-4344).
+// DockerVariant is the shape of a Docker tag, the key its latest is ranked by:
+// "<n>|<suffix>", where n is the number of numeric components of the tag's
+// version prefix and suffix is what follows that prefix, lowercased. So 3.22 is
+// "2|", 24-alpine "1|-alpine", 26.15.1-alpine "3|-alpine", v0.33.0-rootless
+// "3|-rootless", 3.9-eclipse-temurin-25 "2|-eclipse-temurin-25". A leading v is
+// no component and no part of the suffix, so v0.33.0 and 0.33.0 share "3|". A
+// tag with no numeric prefix (latest) has 0 components and is all suffix:
+// "0|latest". A date-only tag, whose prefix is a single 8-digit component that
+// reads as a plausible YYYYMMDD date (year 1900-2999, month 01-12, day 01-31),
+// has the distinct shape "date|<suffix>": 20261128 is "date|", so a snapshot
+// never ranks against a 1-component pin like 24. A prerelease-looking suffix
+// (-rc1) is simply another shape (qits-4344, qits-4361). Callers treat the
+// string as opaque.
 func DockerVariant(tag string) string {
 	t := strings.TrimSpace(tag)
-	return strings.ToLower(t[len(reDockerVersionPrefix.FindString(t)):])
+	prefix := reDockerVersionPrefix.FindString(t)
+	suffix := strings.ToLower(t[len(prefix):])
+	if prefix == "" {
+		return "0|" + suffix
+	}
+	digits := strings.TrimLeft(prefix, "vV")
+	if isDateStamp(digits) {
+		return "date|" + suffix
+	}
+	return strconv.Itoa(strings.Count(digits, ".")+1) + "|" + suffix
+}
+
+// isDateStamp reports whether s is exactly eight digits reading as YYYYMMDD.
+func isDateStamp(s string) bool {
+	if len(s) != 8 {
+		return false
+	}
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	y, _ := strconv.Atoi(s[:4])
+	m, _ := strconv.Atoi(s[4:6])
+	d, _ := strconv.Atoi(s[6:])
+	return y >= 1900 && y <= 2999 && m >= 1 && m <= 12 && d >= 1 && d <= 31
 }
 
 // HighestInVariant is Highest for a Docker repository's tags, ranking only the
-// tags in variant: a suffixed tag (v0.33.0-rootless) ranks above its bare one
-// in Maven ordering, so ranking every tag together drifts the latest onto
-// another variant (qits-4344). Other ecosystems have no variants, and it is
-// Highest for them.
+// tags of the shape variant names (DockerVariant): a suffixed tag
+// (v0.33.0-rootless) ranks above its bare one in Maven ordering, and a longer or
+// date-stamped tag (20261128, 26.15.1-alpine) above a shorter pin's, so ranking
+// every tag together drifts the latest onto another shape (qits-4344,
+// qits-4361). No tag of the shape answers ("", false). Other ecosystems have no
+// shapes, and it is Highest for them.
 func HighestInVariant(ecosystem string, published []string, variant string) (string, bool) {
 	if !strings.EqualFold(ecosystem, EcosystemDocker) {
 		return Highest(ecosystem, published)
 	}
-	want := strings.ToLower(strings.TrimSpace(variant))
+	want := strings.TrimSpace(variant)
 	same := make([]string, 0, len(published))
 	for _, tag := range published {
 		if DockerVariant(tag) == want {
@@ -439,9 +473,9 @@ func HighestInVariant(ecosystem string, published []string, variant string) (str
 	return Highest(ecosystem, same)
 }
 
-// MajorityDockerVariant is the variant most of an image's pinned tags carry;
-// a tie goes to the lexicographically smallest variant, so the answer is
-// deterministic. No pins is the plain variant "".
+// MajorityDockerVariant is the shape (DockerVariant) most of an image's pinned
+// tags carry; a tie goes to the lexicographically smallest shape, so the answer
+// is deterministic. No pins is "", which no tag has, so nothing ranks (qits-4361).
 func MajorityDockerVariant(pinned []string) string {
 	counts := map[string]int{}
 	for _, v := range pinned {

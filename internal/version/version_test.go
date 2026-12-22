@@ -63,17 +63,26 @@ func TestVersionOrdering(t *testing.T) {
 
 func TestDockerVariant(t *testing.T) {
 	for tag, want := range map[string]string{
-		"v0.33.0":                       "",
-		" 0.33.0 ":                      "",
-		"3.20":                          "",
-		"16":                            "",
-		"v0.33.0-rootless":              "-rootless",
-		"3.9-eclipse-temurin-25":        "-eclipse-temurin-25",
-		"3.9-eclipse-temurin-25-alpine": "-eclipse-temurin-25-alpine",
-		"3.9-Eclipse-Temurin-25":        "-eclipse-temurin-25",
-		"21-jre":                        "-jre",
-		"v1.0.0-rc1":                    "-rc1",
-		"latest":                        "latest",
+		"v0.33.0":                       "3|",
+		" 0.33.0 ":                      "3|",
+		"3.22":                          "2|",
+		"3.20":                          "2|",
+		"16":                            "1|",
+		"24-alpine":                     "1|-alpine",
+		"26.15.1-alpine":                "3|-alpine",
+		"v0.33.0-rootless":              "3|-rootless",
+		"3.9-eclipse-temurin-25":        "2|-eclipse-temurin-25",
+		"3.9-eclipse-temurin-25-alpine": "2|-eclipse-temurin-25-alpine",
+		"3.9-Eclipse-Temurin-25":        "2|-eclipse-temurin-25",
+		"21-jre":                        "1|-jre",
+		"v1.0.0-rc1":                    "3|-rc1",
+		"latest":                        "0|latest",
+		"Edge":                          "0|edge",
+		"20261128":                      "date|",
+		"20261128-foo":                  "date|-foo",
+		"20261301":                      "1|", // month 13 is no date
+		"20261128.1":                    "2|",
+		"1234567":                       "1|",
 	} {
 		if got := version.DockerVariant(tag); got != want {
 			t.Errorf("DockerVariant(%q) = %q, want %q", tag, got, want)
@@ -84,33 +93,41 @@ func TestDockerVariant(t *testing.T) {
 func TestHighestInVariant(t *testing.T) {
 	buildkit := []string{"v0.32.0", "v0.33.0", "v0.33.0-rootless", "v0.32.0-rootless"}
 	maven := []string{"3.9-eclipse-temurin-25", "3.9-eclipse-temurin-25-alpine", "3.9.12-eclipse-temurin-25", "3.9-eclipse-temurin-21"}
+	alpine := []string{"3", "4", "3.21", "3.22", "3.22.2", "3.23", "20261128", "20250101", "edge", "latest"}
+	node := []string{"24-alpine", "26-alpine", "26.15.1-alpine", "24.11-alpine", "26-alpine3.22"}
+	temurin := []string{"25-jre", "27-jre", "27.0.1.0-jre", "25.0.1_8-jre"}
 	for _, tc := range []struct {
 		name      string
 		published []string
-		variant   string
+		pin       string
 		want      string
 		ok        bool
 	}{
-		{"buildkit plain", buildkit, "", "v0.33.0", true},
-		{"buildkit rootless", buildkit, "-rootless", "v0.33.0-rootless", true},
-		{"maven temurin 25", maven, "-eclipse-temurin-25", "3.9.12-eclipse-temurin-25", true},
-		{"maven temurin 25 alpine", maven, "-eclipse-temurin-25-alpine", "3.9-eclipse-temurin-25-alpine", true},
-		{"no tag in the variant", maven, "", "", false},
-		{"no tag in the variant either", buildkit, "-alpine", "", false},
+		{"buildkit plain", buildkit, "v0.30.0", "v0.33.0", true},
+		{"buildkit rootless", buildkit, "v0.30.0-rootless", "v0.33.0-rootless", true},
+		{"maven temurin 25", maven, "3.9-eclipse-temurin-25", "3.9-eclipse-temurin-25", true},
+		{"maven temurin 25 alpine", maven, "3.9-eclipse-temurin-25-alpine", "3.9-eclipse-temurin-25-alpine", true},
+		{"alpine 2-component", alpine, "3.22", "3.23", true},
+		{"alpine 1-component never a date", alpine, "3", "4", true},
+		{"alpine date", alpine, "20250101", "20261128", true},
+		{"node alpine", node, "24-alpine", "26-alpine", true},
+		{"temurin jre", temurin, "25-jre", "27-jre", true},
+		{"no tag of the shape", maven, "3.9", "", false},
+		{"no tag of the shape either", buildkit, "1-alpine", "", false},
 	} {
-		got, ok := version.HighestInVariant(version.EcosystemDocker, tc.published, tc.variant)
+		got, ok := version.HighestInVariant(version.EcosystemDocker, tc.published, version.DockerVariant(tc.pin))
 		if got != tc.want || ok != tc.ok {
 			t.Errorf("%s: HighestInVariant = (%q, %v), want (%q, %v)", tc.name, got, ok, tc.want, tc.ok)
 		}
 	}
-	// Other ecosystems have no variants: the variant is ignored.
+	// Other ecosystems have no shapes: the variant is ignored.
 	for _, eco := range []string{version.EcosystemMaven, version.EcosystemNPM, version.EcosystemGo} {
 		pub := []string{"1.0.0", "1.2.0", "1.10.0"}
 		if eco == version.EcosystemGo {
 			pub = []string{"v1.0.0", "v1.2.0", "v1.10.0"}
 		}
 		want, _ := version.Highest(eco, pub)
-		if got, ok := version.HighestInVariant(eco, pub, "-alpine"); got != want || !ok {
+		if got, ok := version.HighestInVariant(eco, pub, "1|-alpine"); got != want || !ok {
 			t.Errorf("%s: HighestInVariant = (%q, %v), want Highest's %q", eco, got, ok, want)
 		}
 	}
@@ -122,13 +139,14 @@ func TestMajorityDockerVariant(t *testing.T) {
 		want   string
 	}{
 		{nil, ""},
-		{[]string{"v0.33.0"}, ""},
-		{[]string{"3.9-eclipse-temurin-25", "3.9-eclipse-temurin-25-alpine", "3.9.11-eclipse-temurin-25"}, "-eclipse-temurin-25"},
-		{[]string{"v0.33.0-rootless", "v0.33.0", "v0.32.0-rootless"}, "-rootless"},
-		// A tie goes to the lexicographically smallest variant, whatever the order.
-		{[]string{"21-jre", "21-jdk"}, "-jdk"},
-		{[]string{"21-jdk", "21-jre"}, "-jdk"},
-		{[]string{"v0.33.0-rootless", "v0.33.0"}, ""},
+		{[]string{"v0.33.0"}, "3|"},
+		{[]string{"3.9-eclipse-temurin-25", "3.9-eclipse-temurin-25-alpine", "3.10-eclipse-temurin-25"}, "2|-eclipse-temurin-25"},
+		{[]string{"v0.33.0-rootless", "v0.33.0", "v0.32.0-rootless"}, "3|-rootless"},
+		{[]string{"3.22", "3.21", "20261128"}, "2|"},
+		// A tie goes to the lexicographically smallest shape, whatever the order.
+		{[]string{"21-jre", "21-jdk"}, "1|-jdk"},
+		{[]string{"21-jdk", "21-jre"}, "1|-jdk"},
+		{[]string{"v0.33.0-rootless", "v0.33.0"}, "3|"},
 	} {
 		if got := version.MajorityDockerVariant(tc.pinned); got != tc.want {
 			t.Errorf("MajorityDockerVariant(%v) = %q, want %q", tc.pinned, got, tc.want)

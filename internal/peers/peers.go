@@ -436,9 +436,9 @@ func (c *Client) PresentVersions(ctx context.Context, eco, name string) (map[str
 }
 
 // LookupLatest resolves the highest version of (eco, kind, name) from registries/mirrors.
-// For docker only the tags in variant (version.DockerVariant; "" is the plain tags)
-// are ranked, and none in it answers no latest; other ecosystems ignore variant
-// (qits-4344).
+// For docker only the tags of the shape variant names (version.DockerVariant) are
+// ranked, and none of it answers no latest; other ecosystems ignore variant
+// (qits-4344, qits-4361).
 func (c *Client) LookupLatest(ctx context.Context, eco, kind, name, variant string) (string, string, error) {
 	vers, srcURL, err := c.listRegistryVersions(ctx, eco, kind, name)
 	if err != nil {

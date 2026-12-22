@@ -387,8 +387,8 @@ func TestDeploymentFileListedButMissingWritesNoRow(t *testing.T) {
 	}
 }
 
-// The scan asks the registry for a Docker image's latest in the variant most of
-// its pins carry, and for every other ecosystem in none (qits-4344).
+// The scan asks the registry for a Docker image's latest of the shape most of
+// its pins have, and for every other ecosystem in none (qits-4344).
 func TestScanAsksForTheDockerLatestInThePinsVariant(t *testing.T) {
 	files := map[string]string{
 		"a/Dockerfile": "FROM maven:3.9-eclipse-temurin-25 AS build\nFROM moby/buildkit:v0.33.0\n",
@@ -406,7 +406,7 @@ func TestScanAsksForTheDockerLatestInThePinsVariant(t *testing.T) {
 	if _, err := svc.Request(context.Background(), "ALL", "", "MANUAL"); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]string{"maven": "-eclipse-temurin-25", "moby/buildkit": "", "github.com/google/uuid": ""}
+	want := map[string]string{"maven": "2|-eclipse-temurin-25", "moby/buildkit": "3|", "github.com/google/uuid": ""}
 	if !reflect.DeepEqual(reg.variants, want) {
 		t.Errorf("variants asked = %v, want %v", reg.variants, want)
 	}
@@ -444,8 +444,8 @@ func TestScanNotesFloatingDockerTagsWithoutAskingTheRegistry(t *testing.T) {
 	if want := []string{"EXTERNAL docker docker"}; !reflect.DeepEqual(reg.asked, want) {
 		t.Errorf("asked = %v, want %v", reg.asked, want)
 	}
-	if reg.variants["docker"] != "-cli" {
-		t.Errorf("docker variant = %q, want -cli", reg.variants["docker"])
+	if reg.variants["docker"] != "3|-cli" {
+		t.Errorf("docker variant = %q, want 3|-cli", reg.variants["docker"])
 	}
 	got := strings1(t, pool, `SELECT name || '|' || COALESCE(latest,'<nil>') || '|' || COALESCE(error,'<nil>') || '|' || (checked_at IS NOT NULL)::text FROM mt_latest ORDER BY name`)
 	if want := []string{

@@ -58,9 +58,9 @@ type RepoReader interface {
 }
 
 // RegistryLatest resolves the newest version of one coordinate from registries/mirrors.
-// For docker, variant is the tag variant (version.DockerVariant) the latest must
-// carry, and an image with no tag in it answers no latest; other ecosystems ignore
-// it (qits-4344).
+// For docker, variant is the tag shape (version.DockerVariant) the latest must
+// have, and an image with no tag of it answers no latest; other ecosystems ignore
+// it (qits-4344, qits-4361).
 type RegistryLatest interface {
 	LookupLatest(ctx context.Context, ecosystem, kind, name, variant string) (latest, sourceURL string, err error)
 }
@@ -316,9 +316,9 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 		for _, r := range rows {
 			variant := ""
 			if strings.EqualFold(r.Ecosystem, version.EcosystemDocker) {
-				// A Docker repository lists every variant of an image side by side,
-				// and the latest is ranked only within the one its pins carry
-				// (qits-4344).
+				// A Docker repository lists every shape of an image's tags side by
+				// side, and the latest is ranked only within the shape its pins
+				// have (qits-4344, qits-4361).
 				variant = version.MajorityDockerVariant(r.PinnedVersions)
 			}
 			latest, src, err := s.Registries.LookupLatest(ctx, r.Ecosystem, r.Kind, r.Name, variant)
