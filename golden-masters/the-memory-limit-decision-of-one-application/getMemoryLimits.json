@@ -1,0 +1,48 @@
+{
+  "budget": {
+    "afterRaisesBytes": 939524096,
+    "budgetBytes": 10307921510,
+    "declaredBytes": 805306368,
+    "maxLimitBytes": 2147483648,
+    "nodeBytes": 17179869184,
+    "percent": 60
+  },
+  "decisions": [
+    {
+      "application": "contract-service",
+      "current": "256m",
+      "currentBytes": 268435456,
+      "effectivePeakBytes": 268435456,
+      "explanation": "OOM-killed at 256m within 2025-12-23..2026-01-01: a peak at the limit +10% asks for 384m",
+      "file": ".config/qits/deployments.yml",
+      "firstSeenEstimated": false,
+      "floor": null,
+      "gateOpensAt": "2026-01-01T00:00:00Z",
+      "headroomBytes": 16777216,
+      "heldBecause": null,
+      "limitHits": 7,
+      "oomKills": 1,
+      "peakBytes": 268435456,
+      "problem": null,
+      "proposed": "384m",
+      "proposedBytes": 402653184,
+      "reason": "RAISE_OOM",
+      "repository": "contract-service",
+      "squeezedDays": 1,
+      "step": "384m",
+      "version": "2026.1231.120000",
+      "versionFirstSeenAt": "2026-01-01T00:00:00Z",
+      "window": {
+        "from": "2025-12-23",
+        "until": "2026-01-01"
+      },
+      "workingSetPeakBytes": 251658240
+    }
+  ],
+  "evaluatedAt": "2026-01-01T00:00:00Z",
+  "unclaimed": [],
+  "window": {
+    "from": "2025-12-23",
+    "until": "2026-01-01"
+  }
+}

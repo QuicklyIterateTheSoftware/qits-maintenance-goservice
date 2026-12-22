@@ -50,6 +50,7 @@ func aJJourney(t *testing.T, c client, query string) (int, adoption.JourneyDTO, 
 func TestJavaAdoptionApi(t *testing.T) {
 	env := testkit.Start(t)
 	reader := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:agent")}
+	env.Peers.Answer("/projects/api/projects", projectQits)
 
 	t.Run("latestOfAnEmptyEstateIsAnEmptyList", func(t *testing.T) {
 		for _, q := range []string{"", "?project=qits"} {

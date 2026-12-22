@@ -15,54 +15,54 @@ import (
 )
 
 const (
-	stateManifestsThatPinArtifacts           = "manifests that pin artifacts"
-	stateRepoPinningGoldenMasters            = "a repository whose manifests pin golden masters"
-	stateRepoWithDownstreamComponents        = "a repository with downstream components"
-	stateReleaseSomeConsumersAdopted         = "a release some consumers adopted"
-	stateReleaseNobodyConsumes               = "a release nobody consumes"
-	stateReleasedLibrariesSomeAdopted        = "released libraries, some adopted"
-	stateProviderDeployedConsumersPacts      = "a provider whose deployed consumers publish pacts"
-	stateProviderDeployedConsumersCallIt     = "a provider whose deployed consumers call it"
-	stateConsumerUIInteractionReachesTwo     = "a consumer whose ui interaction reaches two providers and an event"
-	stateBumpsOwedToARepository              = "bumps owed to a repository"
-	stateNothingOwedABump                    = "nothing owed a bump"
-	stateBumpsHeldAndBlocked                 = "bumps held and blocked"
-	stateBumpsOwedInTwoProjects              = "bumps owed in two projects"
-	stateBumpsOwedToTwoRepositories          = "bumps owed to two repositories"
-	stateStoredSbomCheckReport               = "a stored SBOM check report"
-	stateFinishedScan                        = "a finished scan"
-	stateCatalogueWideScan                   = "a catalogue-wide scan"
-	stateDepsOfProjectSomeBehind             = "dependencies of a project, some behind"
-	stateExternalDepsOfProjectSomeBehind     = "external dependencies of a project, some behind"
-	stateNoDependencies                      = "no dependencies"
-	stateNoExternalDependencies              = "no external dependencies"
-	stateDepsMatchingGlobSomeBehind          = "dependencies matching a glob, some behind"
-	stateExternalDepsMatchingGlobSomeBehind  = "external dependencies matching a glob, some behind"
-	stateNoDepsMatchingGlob                  = "no dependencies matching a glob"
-	stateNoExternalDepsMatchingGlob          = "no external dependencies matching a glob"
-	stateRepoWithPinsAndBumps                = "a repository with pins and bumps"
-	stateRepoWithNothingPinned               = "a repository with nothing pinned"
-	stateNoSuchRepository                    = "no such repository"
-	stateRepoWithArchiveBlockers             = "a repository with archive blockers"
-	stateReleasedArtifactsSomeBehind         = "released artifacts, some behind"
-	stateNoReleasedArtifacts                 = "no released artifacts"
-	stateArtifactReleasedInSeveralVersions   = "an artifact released in several versions"
-	stateExternalPackageOurReleasesEmbed     = "an external package our releases embed"
+	stateManifestsThatPinArtifacts          = "manifests that pin artifacts"
+	stateRepoPinningGoldenMasters           = "a repository whose manifests pin golden masters"
+	stateRepoWithDownstreamComponents       = "a repository with downstream components"
+	stateReleaseSomeConsumersAdopted        = "a release some consumers adopted"
+	stateReleaseNobodyConsumes              = "a release nobody consumes"
+	stateReleasedLibrariesSomeAdopted       = "released libraries, some adopted"
+	stateProviderDeployedConsumersPacts     = "a provider whose deployed consumers publish pacts"
+	stateProviderDeployedConsumersCallIt    = "a provider whose deployed consumers call it"
+	stateConsumerUIInteractionReachesTwo    = "a consumer whose ui interaction reaches two providers and an event"
+	stateBumpsOwedToARepository             = "bumps owed to a repository"
+	stateNothingOwedABump                   = "nothing owed a bump"
+	stateBumpsHeldAndBlocked                = "bumps held and blocked"
+	stateBumpsOwedInTwoProjects             = "bumps owed in two projects"
+	stateBumpsOwedToTwoRepositories         = "bumps owed to two repositories"
+	stateStoredSbomCheckReport              = "a stored SBOM check report"
+	stateFinishedScan                       = "a finished scan"
+	stateCatalogueWideScan                  = "a catalogue-wide scan"
+	stateDepsOfProjectSomeBehind            = "dependencies of a project, some behind"
+	stateExternalDepsOfProjectSomeBehind    = "external dependencies of a project, some behind"
+	stateNoDependencies                     = "no dependencies"
+	stateNoExternalDependencies             = "no external dependencies"
+	stateDepsMatchingGlobSomeBehind         = "dependencies matching a glob, some behind"
+	stateExternalDepsMatchingGlobSomeBehind = "external dependencies matching a glob, some behind"
+	stateNoDepsMatchingGlob                 = "no dependencies matching a glob"
+	stateNoExternalDepsMatchingGlob         = "no external dependencies matching a glob"
+	stateRepoWithPinsAndBumps               = "a repository with pins and bumps"
+	stateRepoWithNothingPinned              = "a repository with nothing pinned"
+	stateNoSuchRepository                   = "no such repository"
+	stateRepoWithArchiveBlockers            = "a repository with archive blockers"
+	stateReleasedArtifactsSomeBehind        = "released artifacts, some behind"
+	stateNoReleasedArtifacts                = "no released artifacts"
+	stateArtifactReleasedInSeveralVersions  = "an artifact released in several versions"
+	stateExternalPackageOurReleasesEmbed    = "an external package our releases embed"
 )
 
 const (
-	constAdoptionVersion      = "2026.905.1"
-	constPinnedRepository     = "contract-javalib"
-	constPinnedRepositoryID   = "0c0a1d1e-0000-4000-8000-00000000a1b0"
-	constUnknownRepository    = "contract-unknown-service"
-	constVersionedArtifact    = "eu.wohlben.qits:contract-core"
-	constEmbeddedPackage      = "left-pad"
-	constRepository           = "contract-service"
-	constRepositoryID         = "0c0a1d1e-0000-4000-8000-00000000c0de"
-	constRequestID            = "5e1f0c3a-2b4d-4e6f-8a9b-0c1d2e3f4a5b"
-	constHeadSHA              = "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80"
-	constProjectID            = "00000000-0000-4000-8000-000000000001"
-	constOtherProjectID       = "00000000-0000-4000-8000-000000000002"
+	constAdoptionVersion    = "2026.905.1"
+	constPinnedRepository   = "contract-javalib"
+	constPinnedRepositoryID = "0c0a1d1e-0000-4000-8000-00000000a1b0"
+	constUnknownRepository  = "contract-unknown-service"
+	constVersionedArtifact  = "eu.wohlben.qits:contract-core"
+	constEmbeddedPackage    = "left-pad"
+	constRepository         = "contract-service"
+	constRepositoryID       = "0c0a1d1e-0000-4000-8000-00000000c0de"
+	constRequestID          = "5e1f0c3a-2b4d-4e6f-8a9b-0c1d2e3f4a5b"
+	constHeadSHA            = "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80"
+	constProjectID          = "00000000-0000-4000-8000-000000000001"
+	constOtherProjectID     = "00000000-0000-4000-8000-000000000002"
 )
 
 var (
@@ -122,12 +122,25 @@ func (s *providerStates) setUp(t *testing.T, state string) map[string]any {
 
 func (s *providerStates) handlers() map[string]func() map[string]any {
 	return map[string]func() map[string]any{
-		stateManifestsThatPinArtifacts:          s.manifestsThatPinArtifacts,
-		stateRepoPinningGoldenMasters:           s.repoPinningGoldenMasters,
-		stateRepoWithDownstreamComponents:       s.downstreamComponents,
-		stateReleaseSomeConsumersAdopted:        s.releaseSomeConsumersAdopted,
-		stateReleaseNobodyConsumes:              s.releaseNobodyConsumes,
-		stateReleasedLibrariesSomeAdopted:       s.releasedLibrariesSomeAdopted,
+		stateManifestsThatPinArtifacts:    s.manifestsThatPinArtifacts,
+		stateRepoPinningGoldenMasters:     s.repoPinningGoldenMasters,
+		stateRepoWithDownstreamComponents: s.downstreamComponents,
+		stateReleaseSomeConsumersAdopted:  s.releaseSomeConsumersAdopted,
+		stateReleaseNobodyConsumes:        s.releaseNobodyConsumes,
+		stateReleasedLibrariesSomeAdopted: s.releasedLibrariesSomeAdopted,
+		"released libraries of a project named by its slug": func() map[string]any {
+			s.releasedLibrariesSomeAdopted()
+			s.twoProjects()
+			return map[string]any{"projectSlug": "contract"}
+		},
+		"released artifacts of one repository": func() map[string]any {
+			s.releasedArtifactsSomeBehind()
+			return map[string]any{"repoName": constRepository}
+		},
+		"the memory-limit decision of one application": func() map[string]any {
+			s.memoryLimitDecisions()
+			return map[string]any{"application": "contract-service"}
+		},
 		stateProviderDeployedConsumersPacts:     s.deployedConsumersPublishingPacts,
 		stateProviderDeployedConsumersCallIt:    s.deployedConsumersCallingIt,
 		stateConsumerUIInteractionReachesTwo:    s.consumerWhoseUIInteractionReachesTwo,
@@ -670,6 +683,13 @@ func (s *providerStates) bumpsHeldAndBlocked() map[string]any {
 	return map[string]any{}
 }
 
+// twoProjects is what qits-projects answers.
+func (s *providerStates) twoProjects() {
+	s.env.Peers.Answer("/projects/api/projects", `{"entries":[`+
+		`{"project":{"id":"`+constProjectID+`","slug":"contract","name":"Contract project"}},`+
+		`{"project":{"id":"`+constOtherProjectID+`","slug":"other","name":"Other project"}}]}`)
+}
+
 // bumpsOwedInTwoProjects owes one repository of each project a bump: the
 // filters of getBumpStanding then leave one of them out.
 func (s *providerStates) bumpsOwedInTwoProjects() map[string]any {
@@ -679,9 +699,7 @@ func (s *providerStates) bumpsOwedInTwoProjects() map[string]any {
 	s.recordLatest("maven", dep, strPtr("2026.821.3"), nil)
 	s.exec(`UPDATE mt_repository SET project = $2, owed_since = $3 WHERE name = $1`, constRepository, constProjectID, timeScanned)
 	s.exec(`UPDATE mt_repository SET project = $2, owed_since = $3 WHERE name = $1`, constPinnedRepository, constOtherProjectID, timeScanned)
-	s.env.Peers.Answer("/projects/api/projects", `{"entries":[`+
-		`{"project":{"id":"`+constProjectID+`","slug":"contract","name":"Contract project"}},`+
-		`{"project":{"id":"`+constOtherProjectID+`","slug":"other","name":"Other project"}}]}`)
+	s.twoProjects()
 	for _, id := range []string{constRepositoryID, constPinnedRepositoryID} {
 		s.env.Peers.Answer("/release/api/repositories/"+id+"/release-requests", `{"requests":[]}`)
 	}

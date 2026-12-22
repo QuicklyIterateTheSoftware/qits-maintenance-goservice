@@ -1252,6 +1252,34 @@
       ]
     },
     {
+      "name": "released artifacts of one repository",
+      "slug": "released-artifacts-of-one-repository",
+      "params": {
+        "repoName": "contract-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listArtifacts",
+          "method": "GET",
+          "path": "/maintenance/api/artifacts",
+          "query": {
+            "repository": "{repoName}"
+          },
+          "status": 200,
+          "file": "released-artifacts-of-one-repository/listArtifacts.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$[*].occurredAt"
+            ],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "released artifacts, some behind",
       "slug": "released-artifacts-some-behind",
       "params": {
@@ -1311,6 +1339,34 @@
       ]
     },
     {
+      "name": "released libraries of a project named by its slug",
+      "slug": "released-libraries-of-a-project-named-by-its-slug",
+      "params": {
+        "projectSlug": "contract"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listLatestAdoption",
+          "method": "GET",
+          "path": "/maintenance/api/adoption/latest",
+          "query": {
+            "project": "{projectSlug}"
+          },
+          "status": 200,
+          "file": "released-libraries-of-a-project-named-by-its-slug/listLatestAdoption.json",
+          "frozen": {
+            "ids": [
+              "$.repositories[*].catalogId"
+            ],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "released libraries, some adopted",
       "slug": "released-libraries-some-adopted",
       "params": {
@@ -1332,6 +1388,36 @@
               "$.repositories[*].catalogId"
             ],
             "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "the memory-limit decision of one application",
+      "slug": "the-memory-limit-decision-of-one-application",
+      "params": {
+        "application": "contract-service"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "getMemoryLimits",
+          "method": "GET",
+          "path": "/maintenance/api/memory-limits",
+          "query": {
+            "application": "{application}"
+          },
+          "status": 200,
+          "file": "the-memory-limit-decision-of-one-application/getMemoryLimits.json",
+          "frozen": {
+            "ids": [],
+            "instants": [
+              "$.evaluatedAt",
+              "$.decisions[*].versionFirstSeenAt",
+              "$.decisions[*].gateOpensAt"
+            ],
             "strings": [],
             "listFilteredTo": null
           }

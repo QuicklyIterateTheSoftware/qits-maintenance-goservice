@@ -1,0 +1,24 @@
+[
+  {
+    "ecosystem": "maven",
+    "name": "eu.wohlben.qits:contract-service-client",
+    "repository": "contract-service",
+    "latest": null,
+    "version": "2026.1102.1",
+    "occurredAt": "2026-01-01T00:00:00Z",
+    "sbomStatus": "INGESTED",
+    "dependentCount": 0,
+    "behindCount": 0
+  },
+  {
+    "ecosystem": "docker",
+    "name": "qits/contract-service",
+    "repository": "contract-service",
+    "latest": null,
+    "version": "2026.1102.1",
+    "occurredAt": "2026-01-01T00:00:00Z",
+    "sbomStatus": "INGESTED",
+    "dependentCount": 0,
+    "behindCount": 0
+  }
+]

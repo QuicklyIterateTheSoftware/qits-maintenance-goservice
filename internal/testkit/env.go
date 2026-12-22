@@ -378,6 +378,7 @@ func Start(t *testing.T) *Env {
 		Scan:          scanSvc,
 		Bumps:         bumpDispatcher,
 		MemoryLimits:  memoryLimits,
+		Projects:      peerClient,
 		Probes:        &health.Registry{},
 		Log:           log,
 	})

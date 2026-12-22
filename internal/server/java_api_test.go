@@ -50,6 +50,7 @@ func eJReadPaths(scanID string) []string {
 func TestJavaDeskAccess(t *testing.T) {
 	env := testkit.Start(t)
 	scanID := seed(t, env)
+	env.Peers.Answer("/projects/api/projects", projectQits)
 	for _, role := range []string{"qits:admin", "qits:desk", "qits:desk-admin"} {
 		c := client{t: t, url: env.URL, tok: env.Idp.Mint(t, role)}
 		t.Run(role+" reads everything", func(t *testing.T) {
@@ -78,6 +79,7 @@ func TestJavaDeskAccess(t *testing.T) {
 func TestJavaAgentReadAccess_Boundary(t *testing.T) {
 	env := testkit.Start(t)
 	scanID := seed(t, env)
+	env.Peers.Answer("/projects/api/projects", projectQits)
 	agent := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:agent")}
 	outsider := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:viewer")}
 	for _, path := range eJReadPaths(scanID) {
