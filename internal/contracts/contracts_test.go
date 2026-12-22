@@ -33,7 +33,10 @@ import (
 	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
-func TestMain(m *testing.M) { testkit.Main(m) }
+func TestMain(m *testing.M) {
+	contracts.RoleFindingsFail = true
+	testkit.Main(m)
+}
 
 func start(t *testing.T) (*testkit.Env, *providerStates, func(*http.Request)) {
 	env := testkit.Start(t)
@@ -50,6 +53,17 @@ func TestOpenAPI(t *testing.T) {
 	contracts.CheckOpenAPI(t, contracts.OpenAPIOptions{
 		Register: func(mux contracts.Mux) {
 			server.Register(mux, server.Deps{})
+		},
+	})
+}
+
+// TestRoles holds the roles docs/openapi.yml names to the running service.
+func TestRoles(t *testing.T) {
+	env, s, _ := start(t)
+	contracts.CheckRoles(t, contracts.RolesOptions{
+		Golden: contracts.GoldenOptions{BaseURL: env.URL, Setup: s.setUp},
+		Authorization: func(t *testing.T, roles ...string) string {
+			return "Bearer " + env.Idp.Mint(t, roles...)
 		},
 	})
 }

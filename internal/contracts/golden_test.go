@@ -271,12 +271,11 @@ func filterGMList(t *testing.T, v any, path string, params map[string]string) an
 	return v
 }
 
-// TestGoldenMasters replays all 37 provider states and every recorded interaction
+// TestGoldenMasters replays all provider states and every recorded interaction
 // in golden-masters/index.json against qits-maintenance-goservice, asserting
 // exact frozen JSON equality against the unchanged Java golden masters (AC #1).
 func TestGoldenMasters(t *testing.T) {
 	env, s, prepare := start(t)
-	handlers := s.handlers()
 
 	gmDir := filepath.Join("..", "..", "golden-masters")
 	rawIdx, err := os.ReadFile(filepath.Join(gmDir, "index.json"))
@@ -290,19 +289,12 @@ func TestGoldenMasters(t *testing.T) {
 
 	replayed := 0
 	for _, gs := range idx.States {
-		setupFn, ok := handlers[gs.Name]
-		if !ok {
-			t.Errorf("missing provider state handler for %q", gs.Name)
-			continue
-		}
 		for _, op := range gs.Operations {
 			replayed++
 			op := op
 			gs := gs
 			t.Run(gs.Slug+"/"+op.OperationID, func(t *testing.T) {
-				s.t = t
-				env.Reset(t)
-				rawParams := setupFn()
+				rawParams := s.setUp(t, gs.Name)
 				params := make(map[string]string, len(rawParams))
 				for k, v := range rawParams {
 					params[k] = fmt.Sprint(v)

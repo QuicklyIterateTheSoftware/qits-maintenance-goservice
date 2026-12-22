@@ -107,6 +107,17 @@ type providerStates struct {
 	env *testkit.Env
 }
 
+// setUp empties the service and brings it into one state of the golden masters.
+func (s *providerStates) setUp(t *testing.T, state string) map[string]any {
+	setup, ok := s.handlers()[state]
+	if !ok {
+		t.Fatalf("no provider state %q", state)
+	}
+	s.t = t
+	s.env.Reset(t)
+	return setup()
+}
+
 func (s *providerStates) handlers() map[string]func() map[string]any {
 	return map[string]func() map[string]any{
 		stateManifestsThatPinArtifacts:          s.manifestsThatPinArtifacts,
