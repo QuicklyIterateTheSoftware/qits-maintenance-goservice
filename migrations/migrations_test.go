@@ -19,17 +19,24 @@ func TestMain(m *testing.M) {
 	os.Exit(pgtest.Run(m))
 }
 
-func TestV0002ClassifyPresectionContracts(t *testing.T) {
-	ctx := context.Background()
-	cfg, err := pgxpool.ParseConfig(pgtest.DSN(t))
+// openDB returns a pool on a fresh, unmigrated database of the test's own.
+func openDB(t *testing.T) *db.Pool {
+	t.Helper()
+	cfg, err := pgxpool.ParseConfig(pgtest.Database(t, nil))
 	if err != nil {
 		t.Fatalf("parse pgtest dsn: %v", err)
 	}
-	pool, err := db.Open(ctx, cfg)
+	pool, err := db.Open(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("open pgtest pool: %v", err)
 	}
-	defer pool.Close()
+	t.Cleanup(pool.Close)
+	return pool
+}
+
+func TestV0002ClassifyPresectionContracts(t *testing.T) {
+	ctx := context.Background()
+	pool := openDB(t)
 
 	// Apply V0001 first, seed pre-cutover and post-cutover rows, then apply V0002.
 	v1, err := fs.ReadFile(FS, "V0001__init.sql")
@@ -92,25 +99,7 @@ func TestV0002ClassifyPresectionContracts(t *testing.T) {
 
 func TestApplyAllMigrations(t *testing.T) {
 	ctx := context.Background()
-	cfg, err := pgxpool.ParseConfig(pgtest.DSN(t))
-	if err != nil {
-		t.Fatalf("parse pgtest dsn: %v", err)
-	}
-	admin, err := db.Open(ctx, cfg)
-	if err != nil {
-		t.Fatalf("open admin pool: %v", err)
-	}
-	defer admin.Close()
-
-	if _, err := admin.Exec(ctx, "CREATE DATABASE mt_mig_apply_test"); err != nil {
-		t.Fatalf("create db: %v", err)
-	}
-	cfg.ConnConfig.Database = "mt_mig_apply_test"
-	pool, err := db.Open(ctx, cfg)
-	if err != nil {
-		t.Fatalf("open pool: %v", err)
-	}
-	defer pool.Close()
+	pool := openDB(t)
 
 	applied, err := Apply(ctx, pool)
 	if err != nil {
@@ -154,24 +143,7 @@ func TestApplyAllMigrations(t *testing.T) {
 // keeps the UUIDs and the rows with none.
 func TestV0006ArtifactProjectUUIDOnly(t *testing.T) {
 	ctx := context.Background()
-	cfg, err := pgxpool.ParseConfig(pgtest.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin, err := db.Open(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	if _, err := admin.Exec(ctx, "CREATE DATABASE mt_mig_v0006_test"); err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Database = "mt_mig_v0006_test"
-	pool, err := db.Open(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := openDB(t)
 	for _, name := range []string{"V0001__init.sql", "V0002__classify_presection_contracts.sql", "V0003__provider_claims.sql",
 		"V0004__deployment_files.sql", "V0005__memory_limit_asks.sql"} {
 		sql, err := fs.ReadFile(FS, name)
@@ -214,24 +186,7 @@ func strp(s string) *string { return &s }
 // submodule path its location carries, and touches nothing else.
 func TestV0011GitlinkPinManifestPath(t *testing.T) {
 	ctx := context.Background()
-	cfg, err := pgxpool.ParseConfig(pgtest.DSN(t))
-	if err != nil {
-		t.Fatal(err)
-	}
-	admin, err := db.Open(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer admin.Close()
-	if _, err := admin.Exec(ctx, "CREATE DATABASE mt_mig_v0011_test"); err != nil {
-		t.Fatal(err)
-	}
-	cfg.ConnConfig.Database = "mt_mig_v0011_test"
-	pool, err := db.Open(ctx, cfg)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := openDB(t)
 	names, err := fs.Glob(FS, "V*.sql")
 	if err != nil {
 		t.Fatal(err)

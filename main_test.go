@@ -10,24 +10,20 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
-	"fmt"
 	"io"
 	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/db"
@@ -81,31 +77,6 @@ func eventually(t *testing.T, what string, cond func() bool) {
 	}
 }
 
-var esSeq atomic.Int64
-
-// emptyDatabase creates an unmigrated database for the eventstream (its
-// migrations share the bookkeeping table name with the service's own).
-func emptyDatabase(t *testing.T) string {
-	t.Helper()
-	ctx := context.Background()
-	admin := pgtest.DSN(t)
-	conn, err := pgx.Connect(ctx, admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(ctx)
-	name := fmt.Sprintf("mt_main_es_%d_%d", os.Getpid(), esSeq.Add(1))
-	if _, err := conn.Exec(ctx, "CREATE DATABASE "+name); err != nil {
-		t.Fatal(err)
-	}
-	u, err := url.Parse(admin)
-	if err != nil {
-		t.Fatal(err)
-	}
-	u.Path = "/" + name
-	return u.String()
-}
-
 type harness struct {
 	idp   *testkit.Idp
 	peers *testkit.FakePeers
@@ -119,7 +90,9 @@ type harness struct {
 func serviceEnv(t *testing.T) harness {
 	t.Helper()
 	mainDB := testkit.OpenDB(t)
-	esURL := emptyDatabase(t)
+	// Unmigrated: the eventstream's migrations share the bookkeeping table name
+	// with the service's own.
+	esURL := pgtest.Database(t, nil)
 	idp := testkit.NewIdp(t)
 	fp := testkit.NewFakePeers(t)
 
