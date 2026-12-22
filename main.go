@@ -340,6 +340,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Scan:          scanSvc,
 		Bumps:         bumpDispatcher,
 		MemoryLimits:  memoryLimits,
+		Projects:      peerClient,
 		Probes:        &probes,
 		Log:           log,
 	})

@@ -1,6 +1,16 @@
 {
   "version": 1,
   "commands": {
+    "maintenance adoption latest": {
+      "args": [
+        {
+          "names": [
+            "--project"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "maintenance adoption release": {
       "args": [
         {
@@ -16,6 +26,16 @@
           ],
           "type": "string",
           "required": true
+        }
+      ]
+    },
+    "maintenance artifacts": {
+      "args": [
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
         }
       ]
     },
@@ -75,6 +95,22 @@
         }
       ]
     },
+    "maintenance memory-limits": {
+      "args": [
+        {
+          "names": [
+            "--application"
+          ],
+          "type": "string"
+        },
+        {
+          "names": [
+            "--repository"
+          ],
+          "type": "string"
+        }
+      ]
+    },
     "maintenance repositories dependents": {
       "args": [
         {
@@ -102,6 +138,31 @@
         {
           "names": [
             "\u003c1\u003e"
+          ],
+          "type": "string",
+          "required": true
+        }
+      ]
+    },
+    "maintenance sbom reread": {
+      "args": [
+        {
+          "names": [
+            "--ecosystem"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--name"
+          ],
+          "type": "string",
+          "required": true
+        },
+        {
+          "names": [
+            "--version"
           ],
           "type": "string",
           "required": true

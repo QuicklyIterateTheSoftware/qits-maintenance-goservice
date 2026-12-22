@@ -167,7 +167,7 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 		{"/maintenance/api/artifacts/versions?ecosystem=maven&name=" + url.QueryEscape(artifactNm), 200, "2026.901.1"},
 		{"/maintenance/api/scans/" + scanID, 200, scanID},
 		{"/maintenance/api/adoption/by-release?repository=" + repoName + "&version=2026.901.1", 200, ""},
-		{"/maintenance/api/adoption/latest?project=qits", 200, ""},
+		{"/maintenance/api/adoption/latest?project=00000000-0000-4000-8000-0000000000b1", 200, ""},
 		{"/maintenance/api/dependencies", 200, artifactNm},
 		{"/maintenance/api/dependencies?name=eu.wohlben.*&kind=internal", 200, artifactNm},
 		{"/maintenance/api/dependencies?kind=EXTERNAL", 200, "eclipse-temurin"},

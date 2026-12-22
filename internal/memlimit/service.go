@@ -66,6 +66,12 @@ func (s Service) now() time.Time {
 // Decisions decides every recorded application, applies the budget across all
 // of them, and answers those of repository alone when it is not empty.
 func (s Service) Decisions(ctx context.Context, repository string) (Answer, error) {
+	return s.DecisionsOf(ctx, repository, "")
+}
+
+// DecisionsOf is Decisions for one application too. What is unclaimed has no
+// repository: with repository that list is empty.
+func (s Service) DecisionsOf(ctx context.Context, repository, application string) (Answer, error) {
 	files, err := s.Files.ListDeploymentFiles(ctx)
 	if err != nil {
 		return Answer{}, err
@@ -93,15 +99,15 @@ func (s Service) Decisions(ctx context.Context, repository string) (Answer, erro
 		Decisions: []Decision{},
 		Unclaimed: []Unclaimed{},
 	}
-	repository = strings.TrimSpace(repository)
+	repository, application = strings.TrimSpace(repository), strings.TrimSpace(application)
 	for _, d := range ds {
-		if repository == "" || d.Repository == repository {
+		if (repository == "" || d.Repository == repository) && (application == "" || d.Application == application) {
 			ans.Decisions = append(ans.Decisions, d)
 		}
 	}
 	if repository == "" {
 		for _, h := range report.Services {
-			if claimed[h.Service] {
+			if claimed[h.Service] || application != "" && h.Service != application {
 				continue
 			}
 			u := Unclaimed{Service: h.Service, LimitBytes: h.LimitBytes, PeakBytes: h.PeakBytes, WorkingSetPeakBytes: h.WorkingSetPeakBytes}

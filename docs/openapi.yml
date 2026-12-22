@@ -396,10 +396,14 @@ components:
       properties:
         ecosystem:
           type: string
+          enum: [maven, npm, docker, go, daemon]
+          description: "The package ecosystem, in any case."
         name:
           type: string
+          description: "The artifact's name, as the ecosystem spells it (eu.wohlben.qits:qits-eventstream)."
         version:
           type: string
+          description: "The released version to read again."
     Instant:
       type: string
       format: date-time
@@ -967,8 +971,26 @@ paths:
     get:
       summary: How far each library's newest release got adopted
       operationId: listLatestAdoption
+      x-qits-action:
+        version: 1
+        command: maintenance adoption latest
+        summary: "List each library's newest release and how far it got: how many of the repositories downstream of it adopted it, of how many there are."
+        notes:
+        - "A library no repository consumes is not listed."
+        - "`qits maintenance adoption release <repository> <version>` shows who has not adopted it yet."
+        - "Takes qits:admin, qits:admin-agent, qits:desk-admin, qits:desk, qits:system or qits:agent."
+        examples:
+        - "qits maintenance adoption latest"
+        - "qits maintenance adoption latest --project qits"
+        - "qits maintenance adoption latest -o json"
+        args:
+          project: { completes: projects list }
+        output:
+          rows: repositories
+          columns: [repository, version, adopted, adopters]
       parameters:
       - name: project
+        description: "Only this project's libraries: its slug or name; its id works too."
         in: query
         schema:
           type: string
@@ -983,6 +1005,12 @@ paths:
           description: Not Authorized
         "403":
           description: Not Allowed
+        "404":
+          description: No such project
+        "409":
+          description: Several projects have the name
+        "503":
+          description: The project could not be looked up in qits-projects
       tags:
       - Adoption Controller
       security:
@@ -997,6 +1025,28 @@ paths:
     get:
       summary: "Every artifact this platform publishes, with its reach"
       operationId: listArtifacts
+      x-qits-action:
+        version: 1
+        command: maintenance artifacts
+        summary: "List the released artifacts: every package, image and daemon the platform's repositories publish, at its newest released version, with the repository that releases it, when, how far its SBOM got, how many repositories pin it and how many of those are behind."
+        notes:
+        - "`qits maintenance sbom versions` lists one artifact's older versions."
+        - "sbomStatus is PENDING, INGESTED, MISSING or FAILED."
+        - "Takes qits:admin, qits:admin-agent, qits:desk-admin, qits:desk, qits:system or qits:agent."
+        examples:
+        - "qits maintenance artifacts"
+        - "qits maintenance artifacts --repository qits-eventstream-javalib"
+        - "qits maintenance artifacts -o json"
+        args:
+          repository: { completes: repositories list }
+        output:
+          columns: [name, ecosystem, repository, version, latest, occurredAt, sbomStatus, dependentCount, behindCount]
+      parameters:
+      - name: repository
+        description: "Only the artifacts this repository releases: its name; a former name or its id works too. A repository nobody knows answers an empty list."
+        in: query
+        schema:
+          type: string
       responses:
         "200":
           description: The artifacts
@@ -1024,6 +1074,20 @@ paths:
     post:
       summary: Read one released artifact's sbom now
       operationId: ingestArtifactSbom
+      x-qits-action:
+        version: 1
+        command: maintenance sbom reread
+        summary: "Queue a fresh read of one released version's SBOM."
+        notes:
+        - "The read happens asynchronously: this only queues it and prints the job's id. Run `qits maintenance sbom versions` again, once it has had time to run, to see the result."
+        examples:
+        - "qits maintenance sbom reread --ecosystem maven --name eu.wohlben.qits:qits-eventstream --version 2026.811.1"
+        args:
+          body.ecosystem: { required: true }
+          body.name: { required: true }
+          body.version: { required: true }
+        output:
+          columns: [id]
       requestBody:
         content:
           application/json:
@@ -1373,8 +1437,32 @@ paths:
       summary: "The memory limit the rule would set for each deployed application,\
         \ and why (a dry run: nothing is proposed)"
       operationId: getMemoryLimits
+      x-qits-action:
+        version: 1
+        command: maintenance memory-limits
+        summary: "The memory-limit decision for each deployed application: the declared limit, the ten-day working-set peak the rule judges, the headroom, and the decision (raise, lower, keep, held) with its reason. A dry run: it proposes nothing."
+        notes:
+        - "The rule always judges ten days. `qits observe memory` shows the measured days."
+        - "-o json also has the budget of all limits, and the measured services that no deployment file declares."
+        - "Takes qits:admin, qits:admin-agent, qits:desk-admin, qits:desk, qits:system or qits:agent."
+        examples:
+        - "qits maintenance memory-limits"
+        - "qits maintenance memory-limits --repository qits-artifacts-goservice"
+        - "qits maintenance memory-limits --application qits-artifacts -o json"
+        args:
+          application: {}
+          repository: { completes: repositories list }
+        output:
+          rows: decisions
+          columns: [application, repository, current, workingSetPeakBytes, headroomBytes, oomKills, proposed, reason, explanation, heldBecause, problem]
       parameters:
+      - name: application
+        description: "Only this application, such as qits-artifacts. unclaimed then has this service alone."
+        in: query
+        schema:
+          type: string
       - name: repository
+        description: "Only the applications this repository deploys, by its name, such as qits-artifacts-goservice. unclaimed is then empty."
         in: query
         schema:
           type: string

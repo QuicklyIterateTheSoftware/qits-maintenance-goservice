@@ -69,6 +69,7 @@ type Deps struct {
 	Scan          scan.Service
 	Bumps         *bump.Dispatcher
 	MemoryLimits  memlimit.Service
+	Projects      bump.ProjectReader // nil without qits-projects
 	Probes        *health.Registry
 	Log           *slog.Logger
 }
@@ -142,6 +143,9 @@ func Register(mux Mux, d Deps) {
 
 	mux.Handle("GET /maintenance/api/artifacts", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
 		items, err := d.Graph.Artifacts(r.Context())
+		if err == nil {
+			items, err = artifactsOf(r.Context(), d.Inventory.Q, items, r.URL.Query().Get("repository"))
+		}
 		if err != nil {
 			logError(d.Log, "list artifacts failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to list artifacts")
@@ -246,7 +250,10 @@ func Register(mux Mux, d Deps) {
 	}))
 
 	mux.Handle("GET /maintenance/api/adoption/latest", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		project := strings.TrimSpace(r.URL.Query().Get("project"))
+		project, ok := projectID(w, r, d, r.URL.Query().Get("project"))
+		if !ok {
+			return
+		}
 		resp, err := d.Adoption.Latest(r.Context(), project)
 		if err != nil {
 			logError(d.Log, "adoption latest failed", err)
@@ -430,7 +437,7 @@ func Register(mux Mux, d Deps) {
 			writeError(w, http.StatusServiceUnavailable, "memory-limit decisions are not configured")
 			return
 		}
-		resp, err := d.MemoryLimits.Decisions(r.Context(), r.URL.Query().Get("repository"))
+		resp, err := d.MemoryLimits.DecisionsOf(r.Context(), r.URL.Query().Get("repository"), r.URL.Query().Get("application"))
 		if err != nil {
 			logError(d.Log, "memory-limit decisions failed", err)
 			writeError(w, http.StatusServiceUnavailable, "memory-limit decisions could not be made: "+err.Error())
