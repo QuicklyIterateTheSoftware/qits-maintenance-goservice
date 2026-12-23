@@ -20,6 +20,7 @@ contracts:
     qits-certificates-service: { packages: [maven] }
     qits-deployments-goservice: { packages: [maven] }
     qits-events-service: { packages: [maven] }
+    qits-githost-goservice: { packages: [maven] }
     qits-idp-service: { packages: [maven] }
     qits-observability-goservice: { packages: [maven] }
     qits-projects-goservice: { packages: [maven] }

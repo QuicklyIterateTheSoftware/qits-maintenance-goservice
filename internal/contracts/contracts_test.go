@@ -3,6 +3,7 @@ package contracts_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -17,14 +18,17 @@ import (
 	deploymentsgoldenmasters "qits.wohlben.eu/qits-deployments-goservice-golden-masters"
 	eventsgoldenmasters "qits.wohlben.eu/qits-events-golden-masters"
 	"qits.wohlben.eu/qits-eventstream-golib"
+	githostgoldenmasters "qits.wohlben.eu/qits-githost-golden-masters"
 	idpgoldenmasters "qits.wohlben.eu/qits-idp-golden-masters"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/contracts"
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/server"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
 	observabilitygoldenmasters "qits.wohlben.eu/qits-observability-golden-masters"
@@ -194,22 +198,192 @@ func observabilityPact(t *testing.T) contracts.ConsumerPact {
 	)
 }
 
-// releasePact is the memory-limit triggers' ask (qits-3831): regenerate's
-// door for the memory-limit kind on a repository's open request, which
-// qits-release stores as the request's ask. Recorded by qits-release-service
-// in the state "a release request not yet asked for a memory limit"; the
-// trigger reads the status only (202 taken, 409 why not).
-func releasePact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
+// githostPact is what a scan reads of the githost: the catalog, whose ids the
+// inventory stores and later asks qits-release and the githost with, a tree with
+// its head, and whether main holds a release's commit. Read but not bound: a
+// submodule entry's sha, as the Go kit cannot bind a key that only some
+// elements of an array have.
+func githostPact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, githostgoldenmasters.FS, "qits-githost-goservice")
+	scans := contracts.OnOperation("requestScan")
+	client := func(base string) *peers.Client {
+		return &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{GithostURL: base}}
+	}
 	return gm.Pact(t, "qits-maintenance-goservice", nil,
 		contracts.GoldenRow{
-			Trigger:     contracts.OnEvent("DeploymentActive"),
+			Trigger:     scans,
+			State:       "a project with a wrapper repository",
+			OperationID: "listRepositoryRecords",
+			Client:      peersGetClient,
+			Consumes: []string{
+				"repositories[].id", "repositories[].name", "repositories[].projectId", "repositories[].archetype",
+				"repositories[].mainBranch", "repositories[].declared", "repositories[].archived",
+			},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				list, err := client(base).ListRepositories(ctx)
+				if err != nil {
+					return err
+				}
+				for _, e := range list {
+					if e.CatalogID == "" || e.Project != op.Params["projectId"] {
+						return fmt.Errorf("a catalog row lost an id: %+v", e)
+					}
+				}
+				if len(list) == 0 {
+					return errors.New("the catalog reads as empty")
+				}
+				return nil
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     scans,
+			State:       "a wrapper repository with a submodule",
+			OperationID: "getRootTree",
+			Variant:     "entries",
+			Client:      peersGetClient,
+			Consumes:    []string{"entries[].path", "entries[].type"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				entries, err := client(base).ListTree(ctx, op.Params["projectId"], op.Params["repoName"], op.Params["rev"])
+				if err == nil && (len(entries) != 2 || entries[0].Path == "" || entries[0].Type == "") {
+					err = fmt.Errorf("the tree reads %+v", entries)
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:      scans,
+			State:        "a repository without a config directory",
+			OperationID:  "getRootTree",
+			Variant:      "head",
+			Client:       peersGetClient,
+			ReadsHeaders: []string{"Git-Commit-Sha"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				_, err := client(base).HeadSha(ctx, op.Params["projectId"], op.Params["repoName"], op.Params["rev"])
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     scans,
+			State:       "a repository declaring its deployments",
+			OperationID: "getBlob",
+			Client:      peersGetClient,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				b := client(base).ReadBlob(ctx, op.Params["projectId"], op.Params["repoName"], op.Params["rev"], op.Params["path"])
+				if !b.Found {
+					return fmt.Errorf("the file reads as missing: %+v", b)
+				}
+				return nil
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     scans,
+			State:       "a repository whose main contains a commit",
+			OperationID: "containsCommit",
+			Client:      peersGetClient,
+			Consumes:    []string{"contains"},
+			Exact:       []string{"contains"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				held, err := client(base).Contains(ctx, op.Params["repositoryId"], op.Params["commit"], op.Params["in"])
+				if err == nil && !held {
+					err = errors.New("main reads as without the commit")
+				}
+				return err
+			},
+		},
+	)
+}
+
+// releasePact is what the bump dispatch and the memory-limit triggers (qits-3831)
+// use of qits-release: a repository's open requests, the ask for one, whose id
+// both store, and the memory-limit ask on it, of which only the status is read
+// (202 taken, 409 why not).
+//
+// Not bound, for want of a recording of this listing: a request that is placed
+// (its placement.targetId is null here) and a released one with its quality gates.
+func releasePact(t *testing.T) contracts.ConsumerPact {
+	gm := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
+	client := func(base string) *peers.Client {
+		return &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ReleaseURL: base}}
+	}
+	dispatch, deployed := contracts.OnSchedule("bump.Dispatcher.Tick"), contracts.OnEvent("DeploymentActive")
+	listing := func(trigger contracts.Trigger) contracts.GoldenRow {
+		return contracts.GoldenRow{
+			Trigger:     trigger,
+			State:       "a folded release request with two branches",
+			OperationID: "listRepositoryReleaseRequests",
+			Client:      peersGetClient,
+			Consumes: []string{"requests[].id", "requests[].state", "requests[].placement.targetId",
+				"requests[].pipeline.phases[].phase", "requests[].pipeline.phases[].state"},
+			AnyLength: []string{"requests[].pipeline.phases"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				l := client(base).ListRequests(ctx, op.Params["repoId"])
+				if !l.Readable || len(l.Requests) != 1 || l.Requests[0].ID == "" || !l.Requests[0].Open || l.Requests[0].Placed {
+					return fmt.Errorf("the listing reads %+v", l)
+				}
+				return nil
+			},
+		}
+	}
+	asked := func(o bump.RequestOutcome) error {
+		if o.Outcome != "REQUESTED" || o.RequestID == "" || o.Placement == "" {
+			return fmt.Errorf("the ask reads %+v", o)
+		}
+		return nil
+	}
+	const bumpState, branchState = "a repository with a dependency bump to release", "a repository with a branch to release"
+	ask := func(state string) (body struct {
+		Branch   string           `json:"branch"`
+		Priority string           `json:"priority"`
+		Changes  []pending.Change `json:"changes,omitempty"`
+	}) {
+		op, err := gm.Operation(state, "createReleaseRequest")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(op.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		body.Priority = "LOWEST"
+		return body
+	}
+	bumps, branch := ask(bumpState), ask(branchState)
+	bumpBody, _ := json.Marshal(bumps)
+	branchBody, _ := json.Marshal(branch)
+	return gm.Pact(t, "qits-maintenance-goservice", nil,
+		listing(contracts.OnOperation("getBumpStanding")),
+		listing(dispatch),
+		listing(deployed),
+		contracts.GoldenRow{
+			Trigger:     dispatch,
+			State:       bumpState,
+			OperationID: "createReleaseRequest",
+			Client:      peersPostJSONClient,
+			Consumes:    []string{"request.id", "placement.outcome"},
+			Body:        bumpBody,
+			BodyType:    "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return asked(client(base).RequestMainOnly(ctx, op.Params["repoId"], bumps.Branch, bumps.Changes))
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     deployed,
+			State:       branchState,
+			OperationID: "createReleaseRequest",
+			Client:      peersPostJSONClient,
+			Consumes:    []string{"request.id", "placement.outcome"},
+			Body:        branchBody,
+			BodyType:    "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				return asked(client(base).OpenMainOnly(ctx, op.Params["repoId"], branch.Branch))
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     deployed,
 			State:       "a release request not yet asked for a memory limit",
 			OperationID: "rerunReleaseRequestAutomation",
 			Client:      peersPostClient,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ReleaseURL: base}}
-				a := c.AskMemoryLimit(ctx, op.Params["repoId"], op.Params["requestId"])
+				a := client(base).AskMemoryLimit(ctx, op.Params["repoId"], op.Params["requestId"])
 				if a.Status != http.StatusAccepted {
 					return fmt.Errorf("the memory-limit ask answered %d: %s", a.Status, a.Message)
 				}
@@ -310,6 +484,21 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		},
 		contracts.GoldenRow{
 			Trigger:     trigger,
+			State:       "a maintenance ticket in detail",
+			OperationID: "getWork",
+			Client:      peersGetClient,
+			Consumes:    []string{"status", "ticketType"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				info, err := c.Get(ctx, op.Params["qualifiedId"])
+				if err == nil && (info.Status == "" || info.TicketType != "MAINTENANCE") {
+					err = fmt.Errorf("the ticket reads %+v", info)
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     trigger,
 			State:       "a ticket with a comment",
 			OperationID: "addWorkComment",
 			Client:      peersPostJSONClient,
@@ -354,6 +543,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			},
 		}),
 		deploymentsPact(t),
+		githostPact(t),
 		systemPact(t),
 		projectsPact(t),
 		observabilityPact(t),
