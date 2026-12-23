@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -75,6 +76,9 @@ type Service struct {
 	CacheEnabled bool
 	Clock        func() time.Time
 	Log          *slog.Logger
+	// Computing lets one caller of Latest at a time compute a stale answer, and the
+	// others find it in the cache. Make it with a capacity of one; nil does not wait.
+	Computing chan struct{}
 }
 
 func (s Service) now() time.Time {
@@ -106,93 +110,156 @@ type match struct {
 
 // ByRelease computes how far (spelling, ver) traveled across its downstream closure.
 func (s Service) ByRelease(ctx context.Context, spelling, ver string) (JourneyDTO, error) {
-	closure, err := s.Graph.Downstream(ctx, spelling)
+	out, err := s.journeys(ctx, []release{{repository: spelling, version: ver}})
 	if err != nil {
 		return JourneyDTO{}, err
 	}
-	root := closure.Repository
-	released, err := s.releaseCoordinateVersions(ctx, root, ver)
-	if err != nil {
-		return JourneyDTO{}, err
-	}
+	return out[0], nil
+}
 
-	// Build a lightweight status lookup for the repositories in the closure (only those repos).
-	repoStatuses, err := s.repositoryStatuses(ctx, closure.Downstream)
-	if err != nil {
-		return JourneyDTO{}, err
-	}
+// release is a version of a repository, in any of its spellings.
+type release struct {
+	repository string
+	version    string
+}
 
-	requirements := make(map[string]requirement, len(closure.Downstream)+1)
-	requirements[root] = requirement{
-		coords:  addressedBy(root, released, ver),
-		version: ver,
-	}
+// journey is one release on its way downstream.
+type journey struct {
+	dto          JourneyDTO
+	entries      []graph.DownstreamEntry
+	requirements map[string]requirement
+}
 
-	adopters := make([]AdopterDTO, 0, len(closure.Downstream))
-	for _, entry := range closure.Downstream {
-		m, err := s.adopted(ctx, entry.Repository, entry.Via, requirements)
+// journeys computes how far each release traveled. The journeys advance together, one
+// depth at a time: what an adopter must carry depends only on the depth above it (its
+// via), so a whole depth of all journeys is asked for at once (qits-4801).
+func (s Service) journeys(ctx context.Context, releases []release) ([]JourneyDTO, error) {
+	histories := histories{q: s.Q, byRepository: map[string]*repositoryHistory{}}
+	all := make([]*journey, 0, len(releases))
+	var statuses map[string]string
+	deepest := 0
+	for _, rel := range releases {
+		closure, err := s.Graph.Downstream(ctx, rel.repository)
 		if err != nil {
-			return JourneyDTO{}, err
+			return nil, err
 		}
-		var statusPtr *string
-		if st, ok := repoStatuses[entry.Repository]; ok && st != "" {
-			sCopy := st
-			statusPtr = &sCopy
+		root := closure.Repository
+		released, err := histories.releaseCoordinateVersions(ctx, root, rel.version)
+		if err != nil {
+			return nil, err
 		}
-		if m == nil {
-			adopters = append(adopters, AdopterDTO{
-				Repository:       entry.Repository,
-				CatalogID:        entry.CatalogID,
-				RepositoryStatus: statusPtr,
-				Archetype:        entry.Archetype,
-				Depth:            int(entry.Depth),
-				Via:              entry.Via,
-				State:            StatePending,
-				AdoptedVersion:   nil,
-				AdoptedAt:        nil,
-			})
+		if len(closure.Downstream) > 0 {
+			if statuses == nil {
+				if statuses, err = s.repositoryStatuses(ctx); err != nil {
+					return nil, err
+				}
+			}
+			// The closure is ordered by depth.
+			deepest = max(deepest, int(closure.Downstream[len(closure.Downstream)-1].Depth))
+		}
+		packages := make([]PackageDTO, 0, len(released))
+		for _, cv := range released {
+			packages = append(packages, PackageDTO{Ecosystem: cv.coord.ecosystem, Name: cv.coord.name})
+		}
+		all = append(all, &journey{
+			dto: JourneyDTO{
+				Repository: root,
+				CatalogID:  closure.CatalogID,
+				Version:    rel.version,
+				Packages:   packages,
+				Adopters:   make([]AdopterDTO, 0, len(closure.Downstream)),
+			},
+			entries: closure.Downstream,
+			requirements: map[string]requirement{root: {
+				coords:  addressedBy(root, released, rel.version),
+				version: rel.version,
+			}},
+		})
+	}
+
+	for depth := 1; depth <= deepest; depth++ {
+		var asks []ask
+		for _, j := range all {
+			for _, entry := range j.at(depth) {
+				asks = append(asks, j.asks(entry)...)
+			}
+		}
+		found, err := s.evidence(ctx, asks)
+		if err != nil {
+			return nil, err
+		}
+		for _, j := range all {
+			for _, entry := range j.at(depth) {
+				if err := j.advance(ctx, entry, statuses[entry.Repository], found, &histories); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
+	out := make([]JourneyDTO, 0, len(all))
+	for _, j := range all {
+		out = append(out, j.dto)
+	}
+	return out, nil
+}
+
+// at returns the entries of one depth.
+func (j *journey) at(depth int) []graph.DownstreamEntry {
+	from := sort.Search(len(j.entries), func(i int) bool { return int(j.entries[i].Depth) >= depth })
+	to := sort.Search(len(j.entries), func(i int) bool { return int(j.entries[i].Depth) > depth })
+	return j.entries[from:to]
+}
+
+// asks returns what entry may carry to have adopted the release: every coordinate its
+// upstreams require. Any one of them is enough.
+func (j *journey) asks(entry graph.DownstreamEntry) []ask {
+	var out []ask
+	for _, parent := range entry.Via {
+		req, ok := j.requirements[parent]
+		if !ok || req.version == "" {
 			continue
 		}
+		for _, cv := range req.coords {
+			out = append(out, ask{repository: entry.Repository, required: cv})
+		}
+	}
+	return out
+}
+
+// advance adds entry as an adopter, and what it passes on when it adopted.
+func (j *journey) advance(ctx context.Context, entry graph.DownstreamEntry, status string, found map[ask]*match, h *histories) error {
+	adopter := AdopterDTO{
+		Repository: entry.Repository,
+		CatalogID:  entry.CatalogID,
+		Archetype:  entry.Archetype,
+		Depth:      int(entry.Depth),
+		Via:        entry.Via,
+		State:      StatePending,
+	}
+	if status != "" {
+		adopter.RepositoryStatus = &status
+	}
+	var m *match
+	for _, a := range j.asks(entry) {
+		m = earlierMatch(m, found[a])
+	}
+	if m != nil {
 		// An in-between repository passes the library on only through what it published
 		// at or after its adopting release m; the gitlink stays required at >= m.
-		nextCoords, err := s.carriedCoordinateVersions(ctx, entry.Repository, m.version)
+		nextCoords, err := h.carriedCoordinateVersions(ctx, entry.Repository, m.version)
 		if err != nil {
-			return JourneyDTO{}, err
+			return err
 		}
-		requirements[entry.Repository] = requirement{
+		j.requirements[entry.Repository] = requirement{
 			coords:  addressedBy(entry.Repository, nextCoords, m.version),
 			version: m.version,
 		}
-		vCopy := m.version
-		tCopy := m.occurredAt.UTC()
-		adopters = append(adopters, AdopterDTO{
-			Repository:       entry.Repository,
-			CatalogID:        entry.CatalogID,
-			RepositoryStatus: statusPtr,
-			Archetype:        entry.Archetype,
-			Depth:            int(entry.Depth),
-			Via:              entry.Via,
-			State:            StateAdopted,
-			AdoptedVersion:   &vCopy,
-			AdoptedAt:        &tCopy,
-		})
+		at := m.occurredAt.UTC()
+		adopter.State, adopter.AdoptedVersion, adopter.AdoptedAt = StateAdopted, &m.version, &at
 	}
-
-	packages := make([]PackageDTO, 0, len(released))
-	for _, cv := range released {
-		packages = append(packages, PackageDTO{
-			Ecosystem: cv.coord.ecosystem,
-			Name:      cv.coord.name,
-		})
-	}
-
-	return JourneyDTO{
-		Repository: root,
-		CatalogID:  closure.CatalogID,
-		Version:    ver,
-		Packages:   packages,
-		Adopters:   adopters,
-	}, nil
+	j.dto.Adopters = append(j.dto.Adopters, adopter)
+	return nil
 }
 
 // Latest returns latest-release adoption summaries for libraries (all projects when project == "").
@@ -202,19 +269,22 @@ func (s Service) Latest(ctx context.Context, project string) (LatestDTO, error) 
 	project = strings.TrimSpace(project)
 	var gen int64
 	if s.CacheEnabled {
+		var dto LatestDTO
+		var fresh bool
 		var err error
-		gen, err = s.Q.GetAdoptionGeneration(ctx)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return LatestDTO{}, err
+		if dto, gen, fresh, err = s.cachedLatest(ctx, project); err != nil || fresh {
+			return dto, err
 		}
-		cached, err := s.Q.GetLatestAdoption(ctx, project)
-		if err == nil && cached.InputsGeneration == gen {
-			var dto LatestDTO
-			if err := json.Unmarshal([]byte(cached.Answer), &dto); err == nil {
-				if dto.Repositories == nil {
-					dto.Repositories = []LatestEntryDTO{}
-				}
-				return dto, nil
+		if s.Computing != nil {
+			select {
+			case s.Computing <- struct{}{}:
+				defer func() { <-s.Computing }()
+			case <-ctx.Done():
+				return LatestDTO{}, ctx.Err()
+			}
+			// Whoever computed while this caller waited has stored the answer.
+			if dto, gen, fresh, err = s.cachedLatest(ctx, project); err != nil || fresh {
+				return dto, err
 			}
 		}
 	}
@@ -234,6 +304,23 @@ func (s Service) Latest(ctx context.Context, project string) (LatestDTO, error) 
 		}
 	}
 	return dto, nil
+}
+
+// cachedLatest reads the stored answer and reports whether it is of the current
+// generation of the inputs, which it returns too.
+func (s Service) cachedLatest(ctx context.Context, project string) (dto LatestDTO, gen int64, fresh bool, err error) {
+	gen, err = s.Q.GetAdoptionGeneration(ctx)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return LatestDTO{}, 0, false, err
+	}
+	cached, err := s.Q.GetLatestAdoption(ctx, project)
+	if err != nil || cached.InputsGeneration != gen || json.Unmarshal([]byte(cached.Answer), &dto) != nil {
+		return LatestDTO{}, gen, false, nil
+	}
+	if dto.Repositories == nil {
+		dto.Repositories = []LatestEntryDTO{}
+	}
+	return dto, gen, true, nil
 }
 
 // projectKnown reports whether the inventory knows project ("" is the whole
@@ -304,12 +391,16 @@ func (s Service) computeLatest(ctx context.Context, project string) (LatestDTO, 
 	if err != nil {
 		return LatestDTO{}, err
 	}
-	entries := make([]LatestEntryDTO, 0, len(candidates))
+	releases := make([]release, 0, len(candidates))
 	for _, c := range candidates {
-		journey, err := s.ByRelease(ctx, c.Repository, c.Version)
-		if err != nil {
-			return LatestDTO{}, err
-		}
+		releases = append(releases, release{repository: c.Repository, version: c.Version})
+	}
+	journeys, err := s.journeys(ctx, releases)
+	if err != nil {
+		return LatestDTO{}, err
+	}
+	entries := make([]LatestEntryDTO, 0, len(journeys))
+	for _, journey := range journeys {
 		if len(journey.Adopters) == 0 {
 			continue
 		}
@@ -330,25 +421,24 @@ func (s Service) computeLatest(ctx context.Context, project string) (LatestDTO, 
 	return LatestDTO{Repositories: entries}, nil
 }
 
-func (s Service) repositoryStatuses(ctx context.Context, entries []graph.DownstreamEntry) (map[string]string, error) {
-	out := make(map[string]string, len(entries))
-	if len(entries) == 0 {
-		return out, nil
-	}
+func (s Service) repositoryStatuses(ctx context.Context) (map[string]string, error) {
 	repos, err := s.Q.ListRepositories(ctx)
 	if err != nil {
 		return nil, err
 	}
+	out := make(map[string]string, len(repos))
 	for _, r := range repos {
 		out[r.Name] = r.Status
 	}
 	return out, nil
 }
 
-// coordinateHistory is every registry coordinate (excluding gitlink) a repository
-// published, each with its distinct versions in the ecosystem's own ascending order.
-type coordinateHistory struct {
-	coords []coordinateVersions
+// repositoryHistory is every version a repository published, and every registry
+// coordinate (excluding gitlink) with its distinct versions in the ecosystem's own
+// ascending order.
+type repositoryHistory struct {
+	versions map[string]bool
+	coords   []coordinateVersions
 }
 
 type coordinateVersions struct {
@@ -360,25 +450,53 @@ type coordinateVersions struct {
 	firstSeen []int
 }
 
-// history loads what repo published and reports whether ver is a version of repo at
-// all (an artifact or a ledger release). An unknown ver answers nil.
-func (s Service) history(ctx context.Context, repo, ver string) (*coordinateHistory, error) {
+// histories reads each repository's history once: the journeys of one computation meet
+// the same repositories again and again.
+type histories struct {
+	q            *store.Queries
+	byRepository map[string]*repositoryHistory
+}
+
+// of answers what repo published when ver is a version of repo at all (an artifact or
+// a ledger release). An unknown ver answers nil.
+func (hs *histories) of(ctx context.Context, repo, ver string) (*repositoryHistory, error) {
 	if strings.TrimSpace(repo) == "" || strings.TrimSpace(ver) == "" {
 		return nil, nil
 	}
-	spellings, err := s.Q.ListRepositorySpellings(ctx, repo)
+	h := hs.byRepository[repo]
+	if h == nil {
+		var err error
+		if h, err = hs.load(ctx, repo); err != nil {
+			return nil, err
+		}
+		hs.byRepository[repo] = h
+	}
+	if !h.versions[ver] {
+		hasRel, err := hs.q.HasReleaseVersion(ctx, store.HasReleaseVersionParams{
+			Repository: repo,
+			Version:    ver,
+		})
+		if err != nil || !hasRel {
+			return nil, err
+		}
+	}
+	return h, nil
+}
+
+func (hs *histories) load(ctx context.Context, repo string) (*repositoryHistory, error) {
+	spellings, err := hs.q.ListRepositorySpellings(ctx, repo)
 	if err != nil {
 		return nil, err
 	}
 	if len(spellings) == 0 {
 		spellings = []string{repo}
 	}
-	artifacts, err := s.Q.ListArtifactsByRepositorySpellings(ctx, spellings)
+	artifacts, err := hs.q.ListArtifactsByRepositorySpellings(ctx, spellings)
 	if err != nil {
 		return nil, err
 	}
 
-	known := false
+	h := &repositoryHistory{versions: make(map[string]bool, len(artifacts))}
 	type rowEntry struct {
 		version string
 		index   int
@@ -387,9 +505,7 @@ func (s Service) history(ctx context.Context, repo, ver string) (*coordinateHist
 	var coordOrder []coord
 
 	for i, a := range artifacts {
-		if a.Version == ver {
-			known = true
-		}
+		h.versions[a.Version] = true
 		eco, ok := pending.KnownEcosystem(a.Ecosystem)
 		if !ok || eco == version.EcosystemGitlink || strings.TrimSpace(a.Version) == "" {
 			continue
@@ -400,22 +516,11 @@ func (s Service) history(ctx context.Context, repo, ver string) (*coordinateHist
 		}
 		byCoord[c] = append(byCoord[c], rowEntry{version: a.Version, index: i})
 	}
-	if !known {
-		hasRel, err := s.Q.HasReleaseVersion(ctx, store.HasReleaseVersionParams{
-			Repository: repo,
-			Version:    ver,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if !hasRel {
-			return nil, nil
-		}
-	}
-
-	h := &coordinateHistory{}
 	for _, c := range coordOrder {
+		// The rows come newest first. Turned round they are nearly in version order
+		// already, which spares the sort most of its comparisons.
 		rows := byCoord[c]
+		slices.Reverse(rows)
 		sort.SliceStable(rows, func(i, j int) bool {
 			return version.Compare(c.ecosystem, rows[i].version, rows[j].version) < 0
 		})
@@ -423,8 +528,9 @@ func (s Service) history(ctx context.Context, repo, ver string) (*coordinateHist
 		var first []int
 		for _, r := range rows {
 			if n := len(distinct); n > 0 && version.Compare(c.ecosystem, distinct[n-1], r.version) == 0 {
+				// Of two spellings of one version the earlier row's stands.
 				if r.index < first[n-1] {
-					first[n-1] = r.index
+					distinct[n-1], first[n-1] = r.version, r.index
 				}
 				continue
 			}
@@ -451,8 +557,8 @@ func (s Service) history(ctx context.Context, repo, ver string) (*coordinateHist
 // newest version published at or before ver, preserving firstSeen order. Publish-if-
 // changed means a package unchanged since an earlier release is still what ver
 // shipped of it, so the root counts it. Returns empty if ver is unknown.
-func (s Service) releaseCoordinateVersions(ctx context.Context, repo, ver string) ([]coordVersion, error) {
-	h, err := s.history(ctx, repo, ver)
+func (hs *histories) releaseCoordinateVersions(ctx context.Context, repo, ver string) ([]coordVersion, error) {
+	h, err := hs.of(ctx, repo, ver)
 	if err != nil || h == nil {
 		return nil, err
 	}
@@ -501,8 +607,8 @@ func (s Service) releaseCoordinateVersions(ctx context.Context, repo, ver string
 // keeps the at-or-before rule (releaseCoordinateVersions). The retired Java
 // AdoptionEvaluator applied the root's rule at every hop and so had the same flaw; this
 // is a fix, not a parity regression. Returns empty if m is unknown.
-func (s Service) carriedCoordinateVersions(ctx context.Context, repo, m string) ([]coordVersion, error) {
-	h, err := s.history(ctx, repo, m)
+func (hs *histories) carriedCoordinateVersions(ctx context.Context, repo, m string) ([]coordVersion, error) {
+	h, err := hs.of(ctx, repo, m)
 	if err != nil || h == nil {
 		return nil, err
 	}
@@ -546,67 +652,87 @@ func addressedBy(repo string, published []coordVersion, ver string) []coordVersi
 	return out
 }
 
-func (s Service) adopted(ctx context.Context, repo string, via []string, requirements map[string]requirement) (*match, error) {
-	var earliest *match
-	for _, parent := range via {
-		req, ok := requirements[parent]
-		if !ok || req.version == "" {
-			continue
-		}
-		for _, cv := range req.coords {
-			m, err := s.carrying(ctx, repo, cv.coord, cv.version)
-			if err != nil {
-				return nil, err
-			}
-			earliest = earlierMatch(earliest, m)
-		}
-	}
-	return earliest, nil
+// ask is one question to the evidence: does repository carry the coordinate at the
+// required version or a newer one?
+type ask struct {
+	repository string
+	required   coordVersion
 }
 
-func (s Service) carrying(ctx context.Context, repo string, c coord, requiredVersion string) (*match, error) {
-	if c.ecosystem == version.EcosystemGitlink {
-		row, err := s.Q.EarliestGitlinkAdoption(ctx, store.EarliestGitlinkAdoptionParams{
-			Repository:       repo,
-			ParentRepository: c.name,
-			RequiredVersion:  requiredVersion,
-		})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return nil, nil
+// evidence answers each ask with the earliest release that carries it; an ask nobody
+// meets is left out. Every ask goes to the database once, all of a kind in one query.
+func (s Service) evidence(ctx context.Context, asks []ask) (map[ask]*match, error) {
+	found := make(map[ask]*match)
+	var registry, gitlink askList
+	seen := make(map[ask]bool, len(asks))
+	for _, a := range asks {
+		if seen[a] {
+			continue
 		}
+		seen[a] = true
+		if a.required.coord.ecosystem == version.EcosystemGitlink {
+			gitlink.add(a)
+		} else {
+			registry.add(a)
+		}
+	}
+
+	if len(registry.asks) > 0 {
+		sboms, err := s.Q.EarliestSbomAdoptions(ctx, store.EarliestSbomAdoptionsParams{
+			Repositories:     registry.repositories,
+			Ecosystems:       registry.ecosystems,
+			Names:            registry.names,
+			RequiredVersions: registry.versions,
+		})
 		if err != nil {
 			return nil, err
 		}
-		return &match{version: row.Version, occurredAt: row.OccurredAt}, nil
+		for _, row := range sboms {
+			a := registry.asks[row.Ask-1]
+			found[a] = earlierMatch(found[a], &match{version: row.Version, occurredAt: row.OccurredAt})
+		}
+		pins, err := s.Q.EarliestReleasePinAdoptions(ctx, store.EarliestReleasePinAdoptionsParams{
+			Repositories:     registry.repositories,
+			Ecosystems:       registry.ecosystems,
+			Names:            registry.names,
+			RequiredVersions: registry.versions,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range pins {
+			a := registry.asks[row.Ask-1]
+			found[a] = earlierMatch(found[a], &match{version: row.Version, occurredAt: row.OccurredAt})
+		}
 	}
+	if len(gitlink.asks) > 0 {
+		links, err := s.Q.EarliestGitlinkAdoptions(ctx, store.EarliestGitlinkAdoptionsParams{
+			Repositories:       gitlink.repositories,
+			ParentRepositories: gitlink.names,
+			RequiredVersions:   gitlink.versions,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range links {
+			found[gitlink.asks[row.Ask-1]] = &match{version: row.Version, occurredAt: row.OccurredAt}
+		}
+	}
+	return found, nil
+}
 
-	var best *match
-	sbomRow, err := s.Q.EarliestSbomAdoption(ctx, store.EarliestSbomAdoptionParams{
-		Repository:      repo,
-		Ecosystem:       c.ecosystem,
-		Name:            c.name,
-		RequiredVersion: requiredVersion,
-	})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-	if err == nil && !sbomRow.OccurredAt.IsZero() {
-		best = earlierMatch(best, &match{version: sbomRow.Version, occurredAt: sbomRow.OccurredAt})
-	}
+// askList is asks as the parallel arrays the queries take.
+type askList struct {
+	asks                                      []ask
+	repositories, ecosystems, names, versions []string
+}
 
-	pinRow, err := s.Q.EarliestReleasePinAdoption(ctx, store.EarliestReleasePinAdoptionParams{
-		Repository:      repo,
-		Ecosystem:       c.ecosystem,
-		Name:            c.name,
-		RequiredVersion: requiredVersion,
-	})
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return nil, err
-	}
-	if err == nil && !pinRow.OccurredAt.IsZero() {
-		best = earlierMatch(best, &match{version: pinRow.Version, occurredAt: pinRow.OccurredAt})
-	}
-	return best, nil
+func (l *askList) add(a ask) {
+	l.asks = append(l.asks, a)
+	l.repositories = append(l.repositories, a.repository)
+	l.ecosystems = append(l.ecosystems, a.required.coord.ecosystem)
+	l.names = append(l.names, a.required.coord.name)
+	l.versions = append(l.versions, a.required.version)
 }
 
 func earlierMatch(left, right *match) *match {
