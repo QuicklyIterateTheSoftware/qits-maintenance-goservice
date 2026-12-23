@@ -905,8 +905,9 @@ func (s *Service) deployedByRepository(ctx context.Context, byApp map[string][]s
 	}
 
 	// A tool that is run from a clone of its main (the bootstrap) is in use at
-	// its newest release: nothing deploys or pins it (qits-4840).
-	tools, err := s.Q.ListCheckoutRunReleases(ctx)
+	// its newest release: nothing deploys or pins it (qits-4840). So is an app
+	// that people install from the APK store (qits-5010).
+	tools, err := s.Q.ListUndeployedReleases(ctx)
 	if err != nil {
 		return nil, err
 	}

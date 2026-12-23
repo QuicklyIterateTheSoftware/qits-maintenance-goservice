@@ -10,8 +10,9 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 )
 
-// The tools a person runs from a clone of main (qits-4840): no deployment, no
-// pin and no image names the version in use.
+// The tools a person runs from a clone of main (qits-4840) and the apps people
+// install from the APK store (qits-5010): no deployment, no pin and no image
+// names the version in use.
 const (
 	bootstrap     = "qits-bootstrap-cli"
 	bootstrapPact = "eu.wohlben.qits:" + bootstrap + "-pacts-" + runnerProvider
@@ -69,8 +70,16 @@ func TestAToolRunFromItsMainCountsAtItsNewestRelease(t *testing.T) {
 		{"a library's pacts travel inside its consumers", func(f *fixture) {
 			f.tool("qits-some-javalib", "LIBRARY", "OK", newest)
 		}, map[string][]string{}},
-		{"an app is installed, not cloned", func(f *fixture) {
+		{"an app installed from the APK store", func(f *fixture) {
+			f.tool("qits-some-kotlinapp", "APP", "OK", older, newest)
+		}, map[string][]string{"qits-some-kotlinapp@2026.1220.1": {newest}}},
+		{"an app whose APK is recorded", func(f *fixture) {
+			f.tool("qits-some-kotlinapp", "APP", "OK", newest)
+			f.artifact("apk", "qits-some-kotlinapp", newest, sp("qits-some-kotlinapp"), released)
+		}, map[string][]string{"qits-some-kotlinapp@2026.1220.1": {newest}}},
+		{"an app whose releases carry an image is deployed or not", func(f *fixture) {
 			f.tool("qits-some-app", "APP", "OK", newest)
+			f.artifact("docker", "qits/some-app", older, sp("qits-some-app"), released)
 		}, map[string][]string{}},
 		{"the newest release no longer calls the provider", func(f *fixture) {
 			f.tool(bootstrap, "CLI", "OK", older, newest)

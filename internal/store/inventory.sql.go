@@ -655,53 +655,6 @@ func (q *Queries) ListCarrierProducers(ctx context.Context) ([]ListCarrierProduc
 	return items, nil
 }
 
-const listCheckoutRunReleases = `-- name: ListCheckoutRunReleases :many
-SELECT DISTINCT ON (r.name)
-    r.name AS repository,
-    rel.version
-FROM mt_repository r
-JOIN mt_release rel ON rel.repository = r.name
-WHERE UPPER(COALESCE(r.archetype, '')) = 'CLI'
-  AND NOT EXISTS (
-      SELECT 1
-      FROM mt_repository s
-      JOIN mt_artifact a ON a.repository IN (s.name, s.catalog_id)
-      WHERE (s.name = r.name OR (btrim(r.catalog_id) <> '' AND s.catalog_id = r.catalog_id))
-        AND LOWER(COALESCE(a.section, '')) <> 'contracts'
-        AND a.name NOT LIKE '%-golden-masters'
-        AND NOT (LOWER(a.ecosystem) = 'maven' AND a.name LIKE 'eu.wohlben.qits:%-pacts-%')
-  )
-ORDER BY r.name ASC, rel.occurred_at DESC, rel.version DESC
-`
-
-type ListCheckoutRunReleasesRow struct {
-	Repository string
-	Version    string
-}
-
-// The newest release of every command line tool whose releases carry nothing but
-// contracts: a person runs it from a clone of its main, so no deployment, pin or
-// image names the version in use (qits-4840).
-func (q *Queries) ListCheckoutRunReleases(ctx context.Context) ([]ListCheckoutRunReleasesRow, error) {
-	rows, err := q.db.Query(ctx, listCheckoutRunReleases)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []ListCheckoutRunReleasesRow
-	for rows.Next() {
-		var i ListCheckoutRunReleasesRow
-		if err := rows.Scan(&i.Repository, &i.Version); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listDependenciesFiltered = `-- name: ListDependenciesFiltered :many
 SELECT
     p.repository,
@@ -1235,6 +1188,55 @@ func (q *Queries) ListReleasePinsByReleaseIDs(ctx context.Context, releaseIds []
 			&i.Name,
 			&i.Version,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUndeployedReleases = `-- name: ListUndeployedReleases :many
+SELECT DISTINCT ON (r.name)
+    r.name AS repository,
+    rel.version
+FROM mt_repository r
+JOIN mt_release rel ON rel.repository = r.name
+WHERE UPPER(COALESCE(r.archetype, '')) IN ('CLI', 'APP')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM mt_repository s
+      JOIN mt_artifact a ON a.repository IN (s.name, s.catalog_id)
+      WHERE (s.name = r.name OR (btrim(r.catalog_id) <> '' AND s.catalog_id = r.catalog_id))
+        AND LOWER(COALESCE(a.section, '')) <> 'contracts'
+        AND LOWER(a.ecosystem) <> 'apk'
+        AND a.name NOT LIKE '%-golden-masters'
+        AND NOT (LOWER(a.ecosystem) = 'maven' AND a.name LIKE 'eu.wohlben.qits:%-pacts-%')
+  )
+ORDER BY r.name ASC, rel.occurred_at DESC, rel.version DESC
+`
+
+type ListUndeployedReleasesRow struct {
+	Repository string
+	Version    string
+}
+
+// The newest release of every command line tool or app whose releases carry nothing
+// but contracts and APKs: a person runs the tool from a clone of its main (qits-4840)
+// or installs the app from the APK store, which offers its newest release (qits-5010).
+// No deployment, pin or image names the version in use.
+func (q *Queries) ListUndeployedReleases(ctx context.Context) ([]ListUndeployedReleasesRow, error) {
+	rows, err := q.db.Query(ctx, listUndeployedReleases)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUndeployedReleasesRow
+	for rows.Next() {
+		var i ListUndeployedReleasesRow
+		if err := rows.Scan(&i.Repository, &i.Version); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
