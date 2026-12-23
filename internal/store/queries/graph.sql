@@ -81,20 +81,28 @@ pin_edges AS (
     WHERE UPPER(p.kind) = 'INTERNAL'
       AND btrim(p.repository) <> ''
 ),
--- Evidence edges: newest artifact per (ecosystem, name) whose SBOM lists an upstream coordinate.
+-- Evidence edges: what the newest version of each artifact contains, as far as SBOMs were
+-- read. A library only an older version contained is no longer a dependency.
+newest_artifacts AS (
+    SELECT DISTINCT ON (a.ecosystem, a.name)
+        a.id,
+        a.repository
+    FROM mt_artifact a
+    WHERE UPPER(a.sbom_status) = 'INGESTED'
+    ORDER BY a.ecosystem, a.name, a.occurred_at DESC NULLS LAST, a.version ASC
+),
 newest_dependents AS (
-    SELECT DISTINCT ON (c.ecosystem, c.name, a.ecosystem, a.name)
+    SELECT DISTINCT
         LOWER(c.ecosystem) AS dep_ecosystem,
         c.name AS dep_name,
         COALESCE(sm.canonical, a.repository) AS consumer_repo
-    FROM mt_artifact_component c
-    JOIN mt_artifact a ON a.id = c.artifact_id
+    FROM newest_artifacts a
+    JOIN mt_artifact_component c ON c.artifact_id = a.id
     LEFT JOIN spelling_map sm ON sm.spelling = a.repository
     WHERE c.ecosystem IS NOT NULL
       AND c.name IS NOT NULL
       AND a.repository IS NOT NULL
       AND btrim(a.repository) <> ''
-    ORDER BY c.ecosystem, c.name, a.ecosystem, a.name, a.occurred_at DESC NULLS LAST, a.version ASC
 ),
 sbom_edges AS (
     SELECT DISTINCT
@@ -115,14 +123,13 @@ all_edges AS (
 filtered_edges AS (
     SELECT e.upstream_repository, e.downstream_repository, e.source
     FROM all_edges e
-    LEFT JOIN mt_repository r ON r.name = e.downstream_repository
+    -- A consumer the inventory does not hold was removed from the catalog.
+    JOIN mt_repository r ON r.name = e.downstream_repository
     WHERE e.upstream_repository <> e.downstream_repository
       AND btrim(e.upstream_repository) <> ''
       AND btrim(e.downstream_repository) <> ''
-      AND (r.name IS NULL OR (
-            UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
-        AND UPPER(COALESCE(r.archetype, '')) <> 'PROJECT'
-      ))
+      AND UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+      AND UPPER(COALESCE(r.archetype, '')) <> 'PROJECT'
 ),
 deleted AS (
     DELETE FROM mt_dependency_edge d
@@ -229,6 +236,8 @@ ORDER BY a.depth ASC, a.repository::text ASC
 LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ArtifactDependentsNewest :many
+-- Who contains the coordinate now: live repositories only, each artifact by its newest version
+-- whose SBOM was read. ArtifactDependentsAll keeps the history.
 WITH repo_ranked AS (
     SELECT
         name,
@@ -261,33 +270,36 @@ spelling_map AS (
       AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
 ),
 newest AS (
-    SELECT DISTINCT ON (a.ecosystem || ' ' || a.name)
+    SELECT DISTINCT ON (a.ecosystem, a.name)
+        a.id,
         a.ecosystem,
         a.name,
         a.version,
-        COALESCE(sm.canonical, a.repository, '')::text AS repository,
-        c.version AS embedded_version,
-        c.direct,
+        a.repository,
         a.occurred_at,
         a.sbom_status
-    FROM mt_artifact_component c
-    JOIN mt_artifact a ON a.id = c.artifact_id
-    LEFT JOIN spelling_map sm ON sm.spelling = a.repository
-    WHERE LOWER(c.ecosystem) = LOWER(sqlc.arg(ecosystem)::text)
-      AND c.name = sqlc.arg(name)::text
-    ORDER BY (a.ecosystem || ' ' || a.name) ASC, a.occurred_at DESC NULLS LAST, a.version ASC
+    FROM mt_artifact a
+    WHERE UPPER(a.sbom_status) = 'INGESTED'
+    ORDER BY a.ecosystem, a.name, a.occurred_at DESC NULLS LAST, a.version ASC
 )
-SELECT
-    ecosystem,
-    name,
-    version,
-    repository,
-    embedded_version,
-    direct,
-    occurred_at,
-    sbom_status
-FROM newest
-ORDER BY (ecosystem || ' ' || name) ASC, occurred_at DESC NULLS LAST, version ASC;
+SELECT DISTINCT ON (n.ecosystem || ' ' || n.name)
+    n.ecosystem,
+    n.name,
+    n.version,
+    r.name AS repository,
+    c.version AS embedded_version,
+    c.direct,
+    n.occurred_at,
+    n.sbom_status
+FROM newest n
+JOIN mt_artifact_component c ON c.artifact_id = n.id
+LEFT JOIN spelling_map sm ON sm.spelling = n.repository
+JOIN mt_repository r ON r.name = COALESCE(sm.canonical, n.repository)
+WHERE LOWER(c.ecosystem) = LOWER(sqlc.arg(ecosystem)::text)
+  AND c.name = sqlc.arg(name)::text
+  AND UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+-- One row per artifact, also when its SBOM lists the coordinate more than once.
+ORDER BY (n.ecosystem || ' ' || n.name) ASC, c.direct DESC, c.version ASC;
 
 -- name: ArtifactDependentsAll :many
 WITH repo_ranked AS (
@@ -451,22 +463,65 @@ FROM raw_transitives
 ORDER BY name ASC NULLS LAST, version ASC NULLS LAST;
 
 -- name: RefreshArtifactDependentSummary :exec
-WITH newest_artifacts AS (
+WITH repo_ranked AS (
+    SELECT
+        name,
+        catalog_id,
+        status,
+        ROW_NUMBER() OVER (
+            PARTITION BY catalog_id
+            ORDER BY
+                CASE WHEN UPPER(status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED') THEN 1 ELSE 0 END ASC,
+                last_scan_at DESC NULLS LAST,
+                name ASC
+        ) AS rn
+    FROM mt_repository
+    WHERE catalog_id IS NOT NULL AND btrim(catalog_id) <> ''
+),
+catalog_winners AS (
+    SELECT catalog_id, name AS live_name, status AS winner_status
+    FROM repo_ranked
+    WHERE rn = 1
+),
+spelling_map AS (
+    SELECT catalog_id AS spelling, live_name AS canonical
+    FROM catalog_winners
+    UNION ALL
+    SELECT r.name AS spelling, w.live_name AS canonical
+    FROM mt_repository r
+    JOIN catalog_winners w ON w.catalog_id = r.catalog_id
+    WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+      AND w.live_name <> r.name
+      AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+newest_artifacts AS (
     SELECT DISTINCT ON (a.ecosystem, a.name)
         a.ecosystem,
         a.name
     FROM mt_artifact a
     ORDER BY a.ecosystem, a.name, a.occurred_at DESC NULLS LAST, a.version ASC
 ),
+newest_read AS (
+    SELECT DISTINCT ON (a.ecosystem, a.name)
+        a.id,
+        a.repository
+    FROM mt_artifact a
+    WHERE UPPER(a.sbom_status) = 'INGESTED'
+    ORDER BY a.ecosystem, a.name, a.occurred_at DESC NULLS LAST, a.version ASC
+),
+-- The same dependents as ArtifactDependentsNewest, for every coordinate.
 newest_deps AS (
-    SELECT DISTINCT ON (c.ecosystem, c.name, a.ecosystem, a.name)
+    SELECT DISTINCT ON (a.id, LOWER(c.ecosystem), c.name)
         LOWER(c.ecosystem) AS target_ecosystem,
         c.name AS target_name,
         c.version AS embedded_version
-    FROM mt_artifact_component c
-    JOIN mt_artifact a ON a.id = c.artifact_id
+    FROM newest_read a
+    JOIN mt_artifact_component c ON c.artifact_id = a.id
+    LEFT JOIN spelling_map sm ON sm.spelling = a.repository
+    JOIN mt_repository r ON r.name = COALESCE(sm.canonical, a.repository)
     WHERE c.ecosystem IS NOT NULL AND c.name IS NOT NULL
-    ORDER BY c.ecosystem, c.name, a.ecosystem, a.name, a.occurred_at DESC NULLS LAST, a.version ASC
+      AND UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+    ORDER BY a.id, LOWER(c.ecosystem), c.name, c.direct DESC, c.version ASC
 ),
 computed AS (
     SELECT

@@ -15,6 +15,7 @@ import (
 func fJDependents(t *testing.T) *store.Queries {
 	t.Helper()
 	ctx, _, q := open(t)
+	ok(t, q.UpsertRepository(ctx, store.UpsertRepositoryParams{Name: "svc", Status: "OK"}))
 	embed := func(eco, name, ver string, at time.Time, compEco, compName, compVer string) {
 		id, err := q.UpsertArtifact(ctx, store.UpsertArtifactParams{ID: uid(), Ecosystem: eco, Name: name, Version: ver, Repository: sp("svc"), OccurredAt: at})
 		ok(t, err)
