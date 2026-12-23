@@ -24,7 +24,6 @@ const (
 // DownstreamEntry is one repository in a downstream closure.
 type DownstreamEntry struct {
 	Repository string   `json:"repository"`
-	CatalogID  *string  `json:"catalogId"`
 	Archetype  *string  `json:"archetype"`
 	Depth      int32    `json:"depth"`
 	Via        []string `json:"via"`
@@ -33,7 +32,7 @@ type DownstreamEntry struct {
 // DownstreamClosure is the JSON wire response for GET /maintenance/api/repositories/{name}/downstream.
 type DownstreamClosure struct {
 	Repository string            `json:"repository"`
-	CatalogID  *string           `json:"catalogId"`
+	CatalogID  *string           `json:"-"` // for the adoption summary
 	Downstream []DownstreamEntry `json:"downstream"`
 	// Truncated says that the repository bound cut the closure: farther repositories
 	// are missing from Downstream. Left out of the answer when it is complete.
@@ -158,7 +157,6 @@ func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxRepo
 		}
 		entries = append(entries, DownstreamEntry{
 			Repository: r.Repository,
-			CatalogID:  r.CatalogID,
 			Archetype:  r.Archetype,
 			Depth:      r.Depth,
 			Via:        via,

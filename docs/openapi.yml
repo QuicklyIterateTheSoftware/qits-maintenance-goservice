@@ -8,8 +8,6 @@ components:
       properties:
         repository:
           type: string
-        catalogId:
-          type: string
         repositoryStatus:
           type: string
         archetype:
@@ -31,8 +29,6 @@ components:
       type: object
       properties:
         repository:
-          type: string
-        catalogId:
           type: string
         version:
           type: string
@@ -314,8 +310,6 @@ components:
       properties:
         repository:
           type: string
-        catalogId:
-          type: string
         downstream:
           type: array
           items:
@@ -343,8 +337,6 @@ components:
       type: object
       properties:
         repository:
-          type: string
-        catalogId:
           type: string
         archetype:
           type: string

@@ -36,7 +36,6 @@ type PackageDTO struct {
 // AdopterDTO is one downstream repository's adoption state.
 type AdopterDTO struct {
 	Repository       string     `json:"repository"`
-	CatalogID        *string    `json:"catalogId"`
 	RepositoryStatus *string    `json:"repositoryStatus"`
 	Archetype        *string    `json:"archetype"`
 	Depth            int        `json:"depth"`
@@ -49,7 +48,7 @@ type AdopterDTO struct {
 // JourneyDTO is the wire shape of GET /maintenance/api/adoption/by-release.
 type JourneyDTO struct {
 	Repository string       `json:"repository"`
-	CatalogID  *string      `json:"catalogId"`
+	CatalogID  *string      `json:"-"` // for LatestEntryDTO
 	Version    string       `json:"version"`
 	Packages   []PackageDTO `json:"packages"`
 	Adopters   []AdopterDTO `json:"adopters"`
@@ -231,7 +230,6 @@ func (j *journey) asks(entry graph.DownstreamEntry) []ask {
 func (j *journey) advance(ctx context.Context, entry graph.DownstreamEntry, status string, found map[ask]*match, h *histories) error {
 	adopter := AdopterDTO{
 		Repository: entry.Repository,
-		CatalogID:  entry.CatalogID,
 		Archetype:  entry.Archetype,
 		Depth:      int(entry.Depth),
 		Via:        entry.Via,

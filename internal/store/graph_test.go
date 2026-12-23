@@ -27,7 +27,6 @@ func TestDependencyGraph(t *testing.T) {
 	eq(t, "first", rows[0].Repository, "svc-b")
 	eq(t, "depth", rows[0].Depth, int32(1))
 	eqStrs(t, "via", rows[0].Via, []string{"lib"})
-	eqp(t, "catalog", rows[0].CatalogID, "cat-b")
 	eqp(t, "archetype", rows[0].Archetype, "SERVICE")
 	eqp(t, "status", rows[0].RepositoryStatus, "OK")
 	eq(t, "second", rows[1].Repository, "svc-c")

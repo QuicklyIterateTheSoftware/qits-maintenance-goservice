@@ -562,7 +562,6 @@ aggregated AS (
 )
 SELECT
     a.repository::text AS repository,
-    r.catalog_id,
     r.status AS repository_status,
     r.archetype,
     a.depth::integer AS depth,
@@ -580,7 +579,6 @@ type DownstreamClosureParams struct {
 
 type DownstreamClosureRow struct {
 	Repository       string
-	CatalogID        *string
 	RepositoryStatus *string
 	Archetype        *string
 	Depth            int32
@@ -603,7 +601,6 @@ func (q *Queries) DownstreamClosure(ctx context.Context, arg DownstreamClosurePa
 		var i DownstreamClosureRow
 		if err := rows.Scan(
 			&i.Repository,
-			&i.CatalogID,
 			&i.RepositoryStatus,
 			&i.Archetype,
 			&i.Depth,

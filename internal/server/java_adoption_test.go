@@ -65,7 +65,7 @@ func TestJavaAdoptionApi(t *testing.T) {
 
 	t.Run("theJourneyTakesTheCatalogIdSpellingTheReleaseRequestPageHolds", func(t *testing.T) {
 		status, j, raw := aJJourney(t, reader, "repository=aj-cat-lib&version=2026.905.1")
-		if status != 200 || j.Repository != "aj-ui-jslib" || j.CatalogID == nil || *j.CatalogID != "aj-cat-lib" {
+		if status != 200 || j.Repository != "aj-ui-jslib" || strings.Contains(raw, "catalogId") {
 			t.Fatalf("by catalog id = %d %s", status, raw)
 		}
 		if len(j.Adopters) != 1 || j.Adopters[0].Repository != "aj-frontend" || j.Adopters[0].State != adoption.StateAdopted ||
@@ -86,7 +86,7 @@ func TestJavaAdoptionApi(t *testing.T) {
 
 	t.Run("anUnknownRepositoryIsAnAnswerToo", func(t *testing.T) {
 		status, _, raw := aJJourney(t, reader, "repository=aj-nobody&version=1.0.0")
-		want := `{"repository":"aj-nobody","catalogId":null,"version":"1.0.0","packages":[],"adopters":[]}`
+		want := `{"repository":"aj-nobody","version":"1.0.0","packages":[],"adopters":[]}`
 		if status != 200 || raw != want {
 			t.Fatalf("unknown repository = %d %s\nwant %s", status, raw, want)
 		}

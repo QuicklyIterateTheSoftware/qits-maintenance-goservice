@@ -196,9 +196,7 @@
           "status": 200,
           "file": "a-release-nobody-consumes/getAdoptionByRelease.json",
           "frozen": {
-            "ids": [
-              "$.catalogId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -226,10 +224,7 @@
           "status": 200,
           "file": "a-release-some-consumers-adopted/getAdoptionByRelease.json",
           "frozen": {
-            "ids": [
-              "$.catalogId",
-              "$.adopters[*].catalogId"
-            ],
+            "ids": [],
             "instants": [
               "$.adopters[*].adoptedAt"
             ],
@@ -307,10 +302,7 @@
           "status": 200,
           "file": "a-repository-with-downstream-components/getAdoptionByRelease.json",
           "frozen": {
-            "ids": [
-              "$.catalogId",
-              "$.adopters[*].catalogId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -323,10 +315,7 @@
           "status": 200,
           "file": "a-repository-with-downstream-components/getRepositoryDownstream.json",
           "frozen": {
-            "ids": [
-              "$.catalogId",
-              "$.downstream[*].catalogId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -405,9 +394,7 @@
           "status": 200,
           "file": "a-repository-with-nothing-pinned/getRepositoryDownstream.json",
           "frozen": {
-            "ids": [
-              "$.catalogId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -458,10 +445,7 @@
           "status": 200,
           "file": "a-repository-with-pins-and-bumps/getRepositoryDownstream.json",
           "frozen": {
-            "ids": [
-              "$.catalogId",
-              "$.downstream[*].catalogId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null

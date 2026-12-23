@@ -219,7 +219,6 @@ aggregated AS (
 )
 SELECT
     a.repository::text AS repository,
-    r.catalog_id,
     r.status AS repository_status,
     r.archetype,
     a.depth::integer AS depth,
