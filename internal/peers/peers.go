@@ -145,6 +145,41 @@ func (c *Client) ByApplication(ctx context.Context) (map[string][]string, error)
 	return out, nil
 }
 
+// --- deployedpacts.RunnerReader ----------------------------------------------
+
+// RunnerVersions reads GET /system/api/pins from qits-system: the runner
+// versions that run on a target or are pinned, by image.
+func (c *Client) RunnerVersions(ctx context.Context) (map[string][]string, error) {
+	if c.Cfg.SystemURL == "" {
+		return nil, errors.New("qits-system URL is not configured")
+	}
+	status, body, err := c.get(ctx, c.Cfg.SystemURL+"/system/api/pins")
+	if err != nil {
+		return nil, fmt.Errorf("qits-system unreachable: %w", err)
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("qits-system answered %d", status)
+	}
+	var doc struct {
+		Pins []struct {
+			Image   string `json:"image"`
+			Version string `json:"version"`
+		} `json:"pins"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Pins == nil {
+		return nil, errors.New("qits-system answer carries no 'pins' array")
+	}
+	out := make(map[string][]string, len(doc.Pins))
+	for _, p := range doc.Pins {
+		image, ver := strings.TrimSpace(p.Image), strings.TrimSpace(p.Version)
+		if image == "" || ver == "" {
+			return nil, errors.New("a qits-system pin carries no image or no version")
+		}
+		out[image] = append(out[image], ver)
+	}
+	return out, nil
+}
+
 // --- deployedpacts.JarFetcher ------------------------------------------------
 
 // DownloadJar downloads a Maven jar from the hosted Maven registry.

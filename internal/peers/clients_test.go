@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -750,6 +751,43 @@ func TestTicketCommentAndDrop(t *testing.T) {
 }
 
 // --- qits-system -----------------------------------------------------------------
+
+func TestRunnerVersions(t *testing.T) {
+	cases := []struct {
+		name    string
+		rep     reply
+		want    map[string][]string
+		wantErr string
+	}{
+		{"running, pinned and the service pin", reply{body: `{"generatedAt":"2026-12-23T00:00:00Z","pins":[
+			{"image":"qits/qits-system-runner","version":"2026.1222.1","targets":[{"name":"a","reason":"RUNNING"}]},
+			{"image":"qits/qits-system-runner","version":"2026.1223.1","targets":[],"service":true},
+			{"image":"qits/qits-system-runner-go","version":"2026.1223.2","targets":[{"name":"b","reason":"PINNED"},{"name":"b","reason":"RUNNING"}]}]}`},
+			map[string][]string{"qits/qits-system-runner": {"2026.1222.1", "2026.1223.1"}, "qits/qits-system-runner-go": {"2026.1223.2"}}, ""},
+		{"no targets", reply{body: `{"pins":[]}`}, map[string][]string{}, ""},
+		{"non-2xx", reply{status: 403}, nil, "qits-system answered 403"},
+		{"malformed", reply{body: `nope`}, nil, "no 'pins' array"},
+		{"no pins", reply{body: `{}`}, nil, "no 'pins' array"},
+		{"pin without version", reply{body: `{"pins":[{"image":"qits/qits-system-runner"}]}`}, nil, "no image or no version"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := newPeer(t, map[string]reply{"GET /system/api/pins": tc.rep}).client().RunnerVersions(ctx)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil || !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %v (%v), want %v", got, err, tc.want)
+			}
+		})
+	}
+	if _, err := (&Client{}).RunnerVersions(ctx); err == nil {
+		t.Error("no qits-system URL: no error")
+	}
+}
 
 func TestReadCIRoom(t *testing.T) {
 	const route = "GET /system/api/targets"
