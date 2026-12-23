@@ -132,9 +132,9 @@ func TestDefaultLoggerWarnsOnBounds(t *testing.T) {
 	if err := svc.RefreshEdges(ctx); err != nil {
 		t.Fatal(err)
 	}
-	c, err := svc.DownstreamBounded(ctx, "a", 1, 500)
-	if err != nil || len(c.Downstream) != 1 {
-		t.Fatalf("depth-bounded closure: %+v err=%v", c, err)
+	c, err := svc.DownstreamBounded(ctx, "a", 0)
+	if err != nil || len(c.Downstream) != 0 || !c.Truncated {
+		t.Fatalf("bounded closure: %+v err=%v", c, err)
 	}
 }
 

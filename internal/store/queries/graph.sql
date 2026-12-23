@@ -186,48 +186,47 @@ FROM resolved res
 LEFT JOIN mt_repository r ON r.name = res.canonical_name;
 
 -- name: DownstreamClosure :many
-WITH RECURSIVE walk(upstream, repo, depth) AS (
-    SELECT
-        sqlc.arg(root)::text,
-        e.downstream_repository::text,
-        1
-    FROM mt_dependency_edge e
-    WHERE e.upstream_repository = sqlc.arg(root)::text
-      AND e.downstream_repository <> sqlc.arg(root)::text
-    UNION
-    SELECT
-        w.repo,
-        e.downstream_repository::text,
-        w.depth + 1
+-- A breadth-first walk, one row per level: the repositories reached for the first
+-- time at that depth, and all seen so far. A repository is entered once, so a cycle
+-- ends the walk and no depth bound is needed. max_rows bounds the work: once that
+-- many are found, the level is finished (so the first max_rows are right) and the
+-- walk stops.
+WITH RECURSIVE walk(depth, level, seen) AS (
+    SELECT 0, ARRAY[sqlc.arg(root)::text], ARRAY[sqlc.arg(root)::text]
+    UNION ALL
+    SELECT w.depth + 1, n.level, w.seen || n.level
     FROM walk w
-    JOIN mt_dependency_edge e ON e.upstream_repository = w.repo
-    WHERE w.depth < sqlc.arg(max_depth)::integer
-      AND e.downstream_repository <> sqlc.arg(root)::text
-),
-min_depths AS (
-    SELECT repo, MIN(depth) AS depth
-    FROM walk
-    GROUP BY repo
+    CROSS JOIN LATERAL (
+        SELECT ARRAY_AGG(DISTINCT e.downstream_repository::text) AS level
+        FROM mt_dependency_edge e
+        WHERE e.upstream_repository = ANY(w.level)
+          AND e.downstream_repository <> ALL(w.seen)
+    ) n
+    WHERE n.level IS NOT NULL
+      AND cardinality(w.seen) - 1 < sqlc.arg(max_rows)::integer
 ),
 aggregated AS (
     SELECT
-        m.repo AS repository,
-        m.depth::integer AS depth,
-        ARRAY_AGG(DISTINCT w.upstream ORDER BY w.upstream)::text[] AS via
-    FROM min_depths m
-    JOIN walk w ON w.repo = m.repo AND w.depth = m.depth
-    GROUP BY m.repo, m.depth
+        e.downstream_repository AS repository,
+        w.depth,
+        ARRAY_AGG(DISTINCT e.upstream_repository::text ORDER BY e.upstream_repository::text)::text[] AS via
+    FROM walk w
+    JOIN walk p ON p.depth = w.depth - 1
+    JOIN mt_dependency_edge e
+      ON e.downstream_repository = ANY(w.level)
+     AND e.upstream_repository = ANY(p.level)
+    GROUP BY e.downstream_repository, w.depth
 )
 SELECT
     a.repository::text AS repository,
     r.catalog_id,
     r.status AS repository_status,
     r.archetype,
-    a.depth,
+    a.depth::integer AS depth,
     a.via
 FROM aggregated a
 LEFT JOIN mt_repository r ON r.name = a.repository
-ORDER BY a.depth ASC, a.repository ASC
+ORDER BY a.depth ASC, a.repository::text ASC
 LIMIT sqlc.arg(max_rows)::integer;
 
 -- name: ArtifactDependentsNewest :many

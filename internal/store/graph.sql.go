@@ -534,55 +534,48 @@ func (q *Queries) ArtifactTransitivesForRepository(ctx context.Context, reposito
 }
 
 const downstreamClosure = `-- name: DownstreamClosure :many
-WITH RECURSIVE walk(upstream, repo, depth) AS (
-    SELECT
-        $2::text,
-        e.downstream_repository::text,
-        1
-    FROM mt_dependency_edge e
-    WHERE e.upstream_repository = $2::text
-      AND e.downstream_repository <> $2::text
-    UNION
-    SELECT
-        w.repo,
-        e.downstream_repository::text,
-        w.depth + 1
+WITH RECURSIVE walk(depth, level, seen) AS (
+    SELECT 0, ARRAY[$2::text], ARRAY[$2::text]
+    UNION ALL
+    SELECT w.depth + 1, n.level, w.seen || n.level
     FROM walk w
-    JOIN mt_dependency_edge e ON e.upstream_repository = w.repo
-    WHERE w.depth < $3::integer
-      AND e.downstream_repository <> $2::text
-),
-min_depths AS (
-    SELECT repo, MIN(depth) AS depth
-    FROM walk
-    GROUP BY repo
+    CROSS JOIN LATERAL (
+        SELECT ARRAY_AGG(DISTINCT e.downstream_repository::text) AS level
+        FROM mt_dependency_edge e
+        WHERE e.upstream_repository = ANY(w.level)
+          AND e.downstream_repository <> ALL(w.seen)
+    ) n
+    WHERE n.level IS NOT NULL
+      AND cardinality(w.seen) - 1 < $1::integer
 ),
 aggregated AS (
     SELECT
-        m.repo AS repository,
-        m.depth::integer AS depth,
-        ARRAY_AGG(DISTINCT w.upstream ORDER BY w.upstream)::text[] AS via
-    FROM min_depths m
-    JOIN walk w ON w.repo = m.repo AND w.depth = m.depth
-    GROUP BY m.repo, m.depth
+        e.downstream_repository AS repository,
+        w.depth,
+        ARRAY_AGG(DISTINCT e.upstream_repository::text ORDER BY e.upstream_repository::text)::text[] AS via
+    FROM walk w
+    JOIN walk p ON p.depth = w.depth - 1
+    JOIN mt_dependency_edge e
+      ON e.downstream_repository = ANY(w.level)
+     AND e.upstream_repository = ANY(p.level)
+    GROUP BY e.downstream_repository, w.depth
 )
 SELECT
     a.repository::text AS repository,
     r.catalog_id,
     r.status AS repository_status,
     r.archetype,
-    a.depth,
+    a.depth::integer AS depth,
     a.via
 FROM aggregated a
 LEFT JOIN mt_repository r ON r.name = a.repository
-ORDER BY a.depth ASC, a.repository ASC
+ORDER BY a.depth ASC, a.repository::text ASC
 LIMIT $1::integer
 `
 
 type DownstreamClosureParams struct {
-	MaxRows  int32
-	Root     string
-	MaxDepth int32
+	MaxRows int32
+	Root    string
 }
 
 type DownstreamClosureRow struct {
@@ -594,8 +587,13 @@ type DownstreamClosureRow struct {
 	Via              []string
 }
 
+// A breadth-first walk, one row per level: the repositories reached for the first
+// time at that depth, and all seen so far. A repository is entered once, so a cycle
+// ends the walk and no depth bound is needed. max_rows bounds the work: once that
+// many are found, the level is finished (so the first max_rows are right) and the
+// walk stops.
 func (q *Queries) DownstreamClosure(ctx context.Context, arg DownstreamClosureParams) ([]DownstreamClosureRow, error) {
-	rows, err := q.db.Query(ctx, downstreamClosure, arg.MaxRows, arg.Root, arg.MaxDepth)
+	rows, err := q.db.Query(ctx, downstreamClosure, arg.MaxRows, arg.Root)
 	if err != nil {
 		return nil, err
 	}

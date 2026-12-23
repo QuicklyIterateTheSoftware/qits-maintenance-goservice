@@ -320,6 +320,10 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/EntryDto1"
+        truncated:
+          type: boolean
+          description: "true when the closure was cut at its bound on repositories, so farther
+            ones are missing from downstream. Left out when the closure is complete."
     EntryDto:
       type: object
       properties:

@@ -19,7 +19,7 @@ func TestDependencyGraph(t *testing.T) {
 		t.Fatal("lib -> svc-b edge missing")
 	}
 
-	rows, err := q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxDepth: 5, MaxRows: 10})
+	rows, err := q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxRows: 10})
 	ok(t, err)
 	if len(rows) != 2 {
 		t.Fatalf("closure = %+v", rows)
@@ -34,14 +34,14 @@ func TestDependencyGraph(t *testing.T) {
 	eq(t, "depth", rows[1].Depth, int32(2))
 	eqStrs(t, "via", rows[1].Via, []string{"svc-b"})
 
-	shallow, err := q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxDepth: 1, MaxRows: 10})
+	bounded, err := q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxRows: 1})
 	ok(t, err)
-	eq(t, "depth-1 closure", len(shallow), 1)
+	eq(t, "closure of one row", len(bounded), 1)
 
 	// Stale edges are pruned when the pins that justified them go.
 	ok(t, q.DeletePinsByRepository(ctx, "svc-c"))
 	ok(t, q.RefreshDependencyEdges(ctx))
-	rows, _ = q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxDepth: 5, MaxRows: 10})
+	rows, _ = q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxRows: 10})
 	eq(t, "closure after prune", len(rows), 1)
 }
 

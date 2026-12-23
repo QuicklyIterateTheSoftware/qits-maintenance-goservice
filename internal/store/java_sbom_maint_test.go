@@ -89,7 +89,7 @@ func TestJavaMaintenanceStore_AConsumerThatLeavesTheProjectIsNoLongerAdoptedWhil
 	closure := func() []string {
 		t.Helper()
 		ok(t, q.RefreshDependencyEdges(ctx))
-		rows, err := q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxDepth: 5, MaxRows: 10})
+		rows, err := q.DownstreamClosure(ctx, store.DownstreamClosureParams{Root: "lib", MaxRows: 10})
 		ok(t, err)
 		var out []string
 		for _, r := range rows {

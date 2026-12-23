@@ -3,12 +3,14 @@ package graph_test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/ids"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
@@ -159,56 +161,110 @@ func TestDownstreamMultiHopRenamedRetiredWrapperAndCycle(t *testing.T) {
 	}
 }
 
-func TestDownstreamBoundsLogWarn(t *testing.T) {
-	pool := testkit.OpenDB(t)
-	ctx := context.Background()
-	var buf bytes.Buffer
-	log := slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	svc := graph.Service{Q: store.New(pool), Log: log}
+// insertEdges writes the dependency graph itself: each pair is upstream, downstream.
+func insertEdges(t *testing.T, pool *db.Pool, edges ...[2]string) {
+	t.Helper()
+	for _, e := range edges {
+		if _, err := pool.Exec(context.Background(), `
+			INSERT INTO mt_dependency_edge (upstream_repository, downstream_repository, source)
+			VALUES ($1, $2, 'pin')`, e[0], e[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
 
-	// Build a chain of 12 repos: r0 -> r1 -> ... -> r12
-	for i := 0; i <= 12; i++ {
-		_, err := pool.Exec(ctx, `INSERT INTO mt_repository (name, status, dependency_bumps) VALUES ($1, 'OK', true)`, fmt.Sprintf("r%02d", i))
+func closureLines(c graph.DownstreamClosure) string {
+	var b strings.Builder
+	for _, e := range c.Downstream {
+		fmt.Fprintf(&b, "%d %s<%s\n", e.Depth, e.Repository, strings.Join(e.Via, ","))
+	}
+	return b.String()
+}
+
+// qits-4744: a chain longer than ten is followed to its end, and nothing is missing,
+// so nothing is said about it.
+func TestDownstreamIsCompleteAtAnyDepth(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	var buf bytes.Buffer
+	svc := graph.Service{Q: store.New(pool), Log: slog.New(slog.NewTextHandler(&buf, nil))}
+
+	var want strings.Builder
+	for i := 1; i <= 25; i++ {
+		insertEdges(t, pool, [2]string{fmt.Sprintf("r%02d", i-1), fmt.Sprintf("r%02d", i)})
+		fmt.Fprintf(&want, "%d r%02d<r%02d\n", i, i, i-1)
+	}
+	for _, root := range []string{"r00", "r15"} { // r15 ends exactly at depth 10
+		c, err := svc.Downstream(context.Background(), root)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if i > 0 {
-			_, err := pool.Exec(ctx, `
-				INSERT INTO mt_pin (id, repository, manifest_path, ecosystem, name, version, kind, location)
-				VALUES ($1, $2, 'sub', 'gitlink', $3, 'abc', 'INTERNAL', 'submodule:sub')
-			`, ids.New(), fmt.Sprintf("r%02d", i), fmt.Sprintf("r%02d", i-1))
-			if err != nil {
-				t.Fatal(err)
-			}
+		if root == "r00" && closureLines(c) != want.String() {
+			t.Errorf("closure of r00:\n%s", closureLines(c))
+		}
+		if root == "r15" && len(c.Downstream) != 10 {
+			t.Errorf("closure of r15:\n%s", closureLines(c))
+		}
+		if c.Truncated || buf.Len() != 0 {
+			t.Errorf("%s: a complete closure is reported as cut: truncated=%v log=%q", root, c.Truncated, buf.String())
 		}
 	}
-	if err := svc.RefreshEdges(ctx); err != nil {
-		t.Fatal(err)
-	}
+}
 
-	// Depth bound (maxDepth=3)
-	c, err := svc.DownstreamBounded(ctx, "r00", 3, 500)
+// A cycle ends the walk, also one through the root, and a repository keeps its
+// shortest depth and only the upstreams at that depth.
+func TestDownstreamEndsWithCycles(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	svc := graph.Service{Q: store.New(pool)}
+	insertEdges(t, pool,
+		[2]string{"root", "a"}, [2]string{"root", "b"},
+		[2]string{"a", "c"}, [2]string{"b", "c"},
+		[2]string{"c", "d"}, [2]string{"d", "a"}, // a cycle beside the root
+		[2]string{"a", "b"},    // a longer way to b
+		[2]string{"d", "root"}, // and one through it
+		[2]string{"d", "e"}, [2]string{"e", "e"},
+	)
+	c, err := svc.Downstream(context.Background(), "root")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Downstream) != 3 {
-		t.Fatalf("expected 3 entries at maxDepth=3, got %d", len(c.Downstream))
+	if got, want := closureLines(c), "1 a<root\n1 b<root\n2 c<a,b\n3 d<c\n4 e<d\n"; got != want {
+		t.Errorf("closure:\n%swant:\n%s", got, want)
 	}
-	if !strings.Contains(buf.String(), "depth bound") {
-		t.Errorf("expected depth bound WARN log, got %q", buf.String())
-	}
+}
 
-	// Breadth bound (maxRepos=2)
-	buf.Reset()
-	c, err = svc.DownstreamBounded(ctx, "r00", 10, 2)
+// Only the bound on repositories cuts the closure: the answer says so, and so does a
+// warning. The entries kept are the nearest, by name.
+func TestDownstreamSaysThatItIsCut(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	var buf bytes.Buffer
+	svc := graph.Service{Q: store.New(pool), Log: slog.New(slog.NewTextHandler(&buf, nil))}
+	insertEdges(t, pool,
+		[2]string{"root", "z"}, [2]string{"z", "b"}, [2]string{"z", "a"}, [2]string{"a", "deep"})
+
+	c, err := svc.DownstreamBounded(ctx, "root", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Downstream) != 2 {
-		t.Fatalf("expected 2 entries at maxRepos=2, got %d", len(c.Downstream))
+	if got, want := closureLines(c), "1 z<root\n2 a<z\n"; got != want || !c.Truncated {
+		t.Errorf("cut closure: truncated=%v\n%s", c.Truncated, got)
+	}
+	if raw, _ := json.Marshal(c); !strings.Contains(string(raw), `"truncated":true`) {
+		t.Errorf("the answer does not say that it is cut: %s", raw)
 	}
 	if !strings.Contains(buf.String(), "repository bound") {
 		t.Errorf("expected repository bound WARN log, got %q", buf.String())
+	}
+
+	// Exactly as many as the bound allows is complete.
+	buf.Reset()
+	c, err = svc.DownstreamBounded(ctx, "root", 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(c)
+	if len(c.Downstream) != 4 || strings.Contains(string(raw), "truncated") || buf.Len() != 0 {
+		t.Errorf("a closure at the bound: log=%q answer=%s", buf.String(), raw)
 	}
 }
 

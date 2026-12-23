@@ -16,9 +16,8 @@ import (
 )
 
 const (
-	// MaxDepth bounds the downstream recursive walk (matching Java DownstreamResolver.MAX_DEPTH).
-	MaxDepth = 10
-	// MaxRepositories bounds how many downstream repositories one closure returns.
+	// MaxRepositories bounds how many downstream repositories one closure returns. The
+	// walk has no depth bound: it enters a repository once, so it ends with cycles too.
 	MaxRepositories = 500
 )
 
@@ -36,6 +35,9 @@ type DownstreamClosure struct {
 	Repository string            `json:"repository"`
 	CatalogID  *string           `json:"catalogId"`
 	Downstream []DownstreamEntry `json:"downstream"`
+	// Truncated says that the repository bound cut the closure: farther repositories
+	// are missing from Downstream. Left out of the answer when it is complete.
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // Dependent is one dependent artifact in GET /maintenance/api/dependencies/dependents.
@@ -116,11 +118,11 @@ func (s Service) RefreshSummary(ctx context.Context) error {
 // Downstream answers everything downstream of spelling (catalog name, catalog id, or retired name)
 // using a single WITH RECURSIVE SQL query over mt_dependency_edge.
 func (s Service) Downstream(ctx context.Context, spelling string) (DownstreamClosure, error) {
-	return s.DownstreamBounded(ctx, spelling, MaxDepth, MaxRepositories)
+	return s.DownstreamBounded(ctx, spelling, MaxRepositories)
 }
 
-// DownstreamBounded allows tests to exercise depth and repository limits explicitly.
-func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxDepth, maxRepos int) (DownstreamClosure, error) {
+// DownstreamBounded allows tests to exercise the repository limit explicitly.
+func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxRepos int) (DownstreamClosure, error) {
 	trimmed := strings.TrimSpace(spelling)
 	if trimmed == "" {
 		return DownstreamClosure{Repository: spelling, Downstream: []DownstreamEntry{}}, nil
@@ -135,9 +137,8 @@ func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxDept
 	}
 
 	rows, err := s.Q.DownstreamClosure(ctx, store.DownstreamClosureParams{
-		Root:     root,
-		MaxDepth: int32(maxDepth),
-		MaxRows:  int32(maxRepos + 1),
+		Root:    root,
+		MaxRows: int32(maxRepos + 1),
 	})
 	if err != nil {
 		return DownstreamClosure{}, err
@@ -150,11 +151,7 @@ func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxDept
 	}
 
 	entries := make([]DownstreamEntry, 0, len(rows))
-	hitMaxDepth := false
 	for _, r := range rows {
-		if int(r.Depth) >= maxDepth {
-			hitMaxDepth = true
-		}
 		via := r.Via
 		if via == nil {
 			via = []string{}
@@ -168,10 +165,6 @@ func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxDept
 		})
 	}
 
-	if hitMaxDepth && !truncated {
-		s.logger().Warn("The downstream closure reached the depth bound and was stopped; the answer may be missing deeper repositories.",
-			"repository", root, "maxDepth", maxDepth, "count", len(entries))
-	}
 	if truncated {
 		s.logger().Warn("The downstream closure reached the repository bound and was truncated.",
 			"repository", root, "maxRepositories", maxRepos)
@@ -181,6 +174,7 @@ func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxDept
 		Repository: root,
 		CatalogID:  resolved.CatalogID,
 		Downstream: entries,
+		Truncated:  truncated,
 	}, nil
 }
 
