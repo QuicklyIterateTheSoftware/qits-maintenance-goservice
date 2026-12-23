@@ -190,6 +190,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Graph:        graphSvc,
 		CacheEnabled: cfg.AdoptionLatestCache,
 		Log:          log,
+		Computing:    make(chan struct{}, 1),
 	}
 	goPrefix := ""
 	if len(cfg.InternalGoPrefixes) > 0 {

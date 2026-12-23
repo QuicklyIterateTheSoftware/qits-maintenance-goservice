@@ -29,20 +29,39 @@ func TestAdoptionEvidence(t *testing.T) {
 	has, _ = q.HasReleaseVersion(ctx, store.HasReleaseVersionParams{Repository: "lib", Version: "9"})
 	eq(t, "has unknown", has, false)
 
-	sbom, err := q.EarliestSbomAdoption(ctx, store.EarliestSbomAdoptionParams{Ecosystem: "maven", Name: "g:lib", Repository: "svc-b", RequiredVersion: "1.0.0"})
+	// Three asks at once: the row names the ask, and one nobody meets has none.
+	sboms, err := q.EarliestSbomAdoptions(ctx, store.EarliestSbomAdoptionsParams{
+		Repositories: []string{"svc-b", "nobody", "svc-b"}, Ecosystems: []string{"maven", "maven", "Maven"},
+		Names: []string{"g:lib", "g:lib", "g:lib"}, RequiredVersions: []string{"99", "1.0.0", "1.0.0"}})
 	ok(t, err)
-	eq(t, "sbom version", sbom.Version, "1.0")
-	eqTime(t, "sbom at", sbom.OccurredAt, t0.Add(48*time.Hour))
+	if len(sboms) != 1 {
+		t.Fatalf("sboms = %+v", sboms)
+	}
+	eq(t, "sbom ask", sboms[0].Ask, int32(3))
+	eq(t, "sbom version", sboms[0].Version, "1.0")
+	eqTime(t, "sbom at", sboms[0].OccurredAt, t0.Add(48*time.Hour))
 
-	pin, err := q.EarliestReleasePinAdoption(ctx, store.EarliestReleasePinAdoptionParams{Repository: "svc-b", Ecosystem: "maven", Name: "g:lib", RequiredVersion: "2.0.0"})
+	pins, err := q.EarliestReleasePinAdoptions(ctx, store.EarliestReleasePinAdoptionsParams{
+		Repositories: []string{"svc-b", "svc-b"}, Ecosystems: []string{"maven", "maven"},
+		Names: []string{"g:lib", "g:lib"}, RequiredVersions: []string{"99", "2.0.0"}})
 	ok(t, err)
-	eq(t, "pin version", pin.Version, "1.0")
-	eqTime(t, "pin at", pin.OccurredAt, t0.Add(72*time.Hour))
+	if len(pins) != 1 {
+		t.Fatalf("pins = %+v", pins)
+	}
+	eq(t, "pin ask", pins[0].Ask, int32(2))
+	eq(t, "pin version", pins[0].Version, "1.0")
+	eqTime(t, "pin at", pins[0].OccurredAt, t0.Add(72*time.Hour))
 
-	gl, err := q.EarliestGitlinkAdoption(ctx, store.EarliestGitlinkAdoptionParams{ParentRepository: "lib", Repository: "svc-b", RequiredVersion: "2.0.0"})
+	links, err := q.EarliestGitlinkAdoptions(ctx, store.EarliestGitlinkAdoptionsParams{
+		Repositories: []string{"svc-b", "svc-b"}, ParentRepositories: []string{"lib", "lib"},
+		RequiredVersions: []string{"99", "2.0.0"}})
 	ok(t, err)
-	eq(t, "gitlink version", gl.Version, "1.0")
-	eqTime(t, "gitlink at", gl.OccurredAt, t0.Add(72*time.Hour))
+	if len(links) != 1 {
+		t.Fatalf("gitlinks = %+v", links)
+	}
+	eq(t, "gitlink ask", links[0].Ask, int32(2))
+	eq(t, "gitlink version", links[0].Version, "1.0")
+	eqTime(t, "gitlink at", links[0].OccurredAt, t0.Add(72*time.Hour))
 }
 
 func TestLibraryNewestAndSpellings(t *testing.T) {

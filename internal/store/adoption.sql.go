@@ -10,96 +10,178 @@ import (
 	"time"
 )
 
-const earliestGitlinkAdoption = `-- name: EarliestGitlinkAdoption :one
-SELECT
-    r.version,
-    r.occurred_at
-FROM mt_release_pin rp
-JOIN mt_release r ON r.id = rp.release_id
-JOIN mt_release pr ON pr.repository = $1::text
-WHERE r.repository = $2::text
-  AND r.occurred_at IS NOT NULL
-  AND LOWER(rp.ecosystem) = 'gitlink'
-  AND rp.name = $1::text
-  AND rp.version IS NOT NULL
-  AND btrim(rp.version) <> ''
-  AND pr.sha IS NOT NULL
-  AND btrim(pr.sha) <> ''
-  AND (
-      (length(btrim(rp.version)) <= length(btrim(pr.sha))
-       AND left(lower(btrim(pr.sha)), length(btrim(rp.version))) = lower(btrim(rp.version)))
-      OR
-      (length(btrim(pr.sha)) < length(btrim(rp.version))
-       AND left(lower(btrim(rp.version)), length(btrim(pr.sha))) = lower(btrim(pr.sha)))
-  )
-  AND mt_version_compare('gitlink', pr.version, $3::text) >= 0
-ORDER BY r.occurred_at ASC, r.version ASC
-LIMIT 1
+const earliestGitlinkAdoptions = `-- name: EarliestGitlinkAdoptions :many
+WITH asks AS (
+    SELECT
+        generate_series(1, cardinality($1::text[]))::integer AS ask,
+        unnest($1::text[]) AS repository,
+        unnest($2::text[]) AS parent_repository,
+        unnest($3::text[]) AS required_version
+),
+linked AS MATERIALIZED (
+    SELECT
+        q.ask,
+        q.required_version,
+        pr.version AS parent_version,
+        r.version,
+        r.occurred_at
+    FROM asks q
+    JOIN mt_release r ON r.repository = q.repository
+    JOIN mt_release_pin rp ON rp.release_id = r.id AND rp.name = q.parent_repository
+    JOIN mt_release pr ON pr.repository = q.parent_repository
+    WHERE r.occurred_at IS NOT NULL
+      AND LOWER(rp.ecosystem) = 'gitlink'
+      AND rp.version IS NOT NULL
+      AND btrim(rp.version) <> ''
+      AND pr.sha IS NOT NULL
+      AND btrim(pr.sha) <> ''
+      AND (
+          (length(btrim(rp.version)) <= length(btrim(pr.sha))
+           AND left(lower(btrim(pr.sha)), length(btrim(rp.version))) = lower(btrim(rp.version)))
+          OR
+          (length(btrim(pr.sha)) < length(btrim(rp.version))
+           AND left(lower(btrim(rp.version)), length(btrim(pr.sha))) = lower(btrim(pr.sha)))
+      )
+)
+SELECT DISTINCT ON (l.ask)
+    l.ask,
+    l.version,
+    l.occurred_at
+FROM linked l
+WHERE mt_version_compare('gitlink', l.parent_version, l.required_version) >= 0
+ORDER BY l.ask, l.occurred_at ASC, l.version ASC
 `
 
-type EarliestGitlinkAdoptionParams struct {
-	ParentRepository string
-	Repository       string
-	RequiredVersion  string
+type EarliestGitlinkAdoptionsParams struct {
+	Repositories       []string
+	ParentRepositories []string
+	RequiredVersions   []string
 }
 
-type EarliestGitlinkAdoptionRow struct {
+type EarliestGitlinkAdoptionsRow struct {
+	Ask        int32
 	Version    string
 	OccurredAt time.Time
 }
 
-// Earliest mt_release of repository whose GITLINK pin for parent_repository resolves via
-// abbreviation-tolerant SHA match to a release of parent_repository >= required_version.
-func (q *Queries) EarliestGitlinkAdoption(ctx context.Context, arg EarliestGitlinkAdoptionParams) (EarliestGitlinkAdoptionRow, error) {
-	row := q.db.QueryRow(ctx, earliestGitlinkAdoption, arg.ParentRepository, arg.Repository, arg.RequiredVersion)
-	var i EarliestGitlinkAdoptionRow
-	err := row.Scan(&i.Version, &i.OccurredAt)
-	return i, err
+// Per ask the earliest mt_release of its repository whose GITLINK pin for the parent
+// repository resolves via abbreviation-tolerant SHA match to a release of the parent
+// >= required_version.
+// The parent releases that were pinned at all: few repositories have a submodule, so
+// few versions are left to compare. MATERIALIZED keeps the comparison after this join.
+func (q *Queries) EarliestGitlinkAdoptions(ctx context.Context, arg EarliestGitlinkAdoptionsParams) ([]EarliestGitlinkAdoptionsRow, error) {
+	rows, err := q.db.Query(ctx, earliestGitlinkAdoptions, arg.Repositories, arg.ParentRepositories, arg.RequiredVersions)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EarliestGitlinkAdoptionsRow
+	for rows.Next() {
+		var i EarliestGitlinkAdoptionsRow
+		if err := rows.Scan(&i.Ask, &i.Version, &i.OccurredAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const earliestReleasePinAdoption = `-- name: EarliestReleasePinAdoption :one
-SELECT
-    r.version,
-    r.occurred_at
-FROM mt_release_pin rp
-JOIN mt_release r ON r.id = rp.release_id
-WHERE r.repository = $1::text
-  AND r.occurred_at IS NOT NULL
-  AND LOWER(rp.ecosystem) = LOWER($2::text)
-  AND rp.name = $3::text
-  AND rp.version IS NOT NULL
-  AND btrim(rp.version) <> ''
-  AND mt_version_compare($2::text, rp.version, $4::text) >= 0
-ORDER BY r.occurred_at ASC, r.version ASC
-LIMIT 1
+const earliestReleasePinAdoptions = `-- name: EarliestReleasePinAdoptions :many
+WITH asks AS (
+    SELECT
+        generate_series(1, cardinality($1::text[]))::integer AS ask,
+        unnest($1::text[]) AS repository,
+        LOWER(unnest($2::text[])) AS ecosystem,
+        unnest($3::text[]) AS name,
+        unnest($4::text[]) AS required_version
+),
+coordinates AS MATERIALIZED (
+    SELECT DISTINCT ecosystem, name FROM asks
+),
+carriers AS MATERIALIZED (
+    SELECT DISTINCT ON (r.repository, k.ecosystem, k.name, rp.version)
+        r.repository,
+        k.ecosystem,
+        k.name,
+        rp.version AS carried_version,
+        r.version,
+        r.occurred_at
+    FROM coordinates k
+    JOIN mt_release_pin rp ON rp.name = k.name AND LOWER(rp.ecosystem) = k.ecosystem
+    JOIN mt_release r ON r.id = rp.release_id
+    WHERE r.occurred_at IS NOT NULL
+      AND rp.version IS NOT NULL
+      AND btrim(rp.version) <> ''
+    ORDER BY r.repository, k.ecosystem, k.name, rp.version, r.occurred_at ASC, r.version ASC
+),
+pairs AS MATERIALIZED (
+    SELECT DISTINCT q.ecosystem, q.required_version, c.carried_version
+    FROM asks q
+    JOIN carriers c ON c.repository = q.repository AND c.ecosystem = q.ecosystem AND c.name = q.name
+),
+enough AS MATERIALIZED (
+    SELECT p.ecosystem, p.required_version, p.carried_version
+    FROM pairs p
+    WHERE mt_version_compare(p.ecosystem, p.carried_version, p.required_version) >= 0
+)
+SELECT DISTINCT ON (q.ask)
+    q.ask,
+    c.version,
+    c.occurred_at
+FROM asks q
+JOIN carriers c ON c.repository = q.repository AND c.ecosystem = q.ecosystem AND c.name = q.name
+JOIN enough e
+  ON e.ecosystem = q.ecosystem AND e.required_version = q.required_version AND e.carried_version = c.carried_version
+ORDER BY q.ask, c.occurred_at ASC, c.version ASC
 `
 
-type EarliestReleasePinAdoptionParams struct {
-	Repository      string
-	Ecosystem       string
-	Name            string
-	RequiredVersion string
+type EarliestReleasePinAdoptionsParams struct {
+	Repositories     []string
+	Ecosystems       []string
+	Names            []string
+	RequiredVersions []string
 }
 
-type EarliestReleasePinAdoptionRow struct {
+type EarliestReleasePinAdoptionsRow struct {
+	Ask        int32
 	Version    string
 	OccurredAt time.Time
 }
 
-// Earliest mt_release of repository whose tree declared (ecosystem, name) >= required_version.
-func (q *Queries) EarliestReleasePinAdoption(ctx context.Context, arg EarliestReleasePinAdoptionParams) (EarliestReleasePinAdoptionRow, error) {
-	row := q.db.QueryRow(ctx, earliestReleasePinAdoption,
-		arg.Repository,
-		arg.Ecosystem,
-		arg.Name,
-		arg.RequiredVersion,
+// Per ask the earliest mt_release of its repository whose tree declared
+// (ecosystem, name) >= required_version.
+// One row per repository, coordinate and pinned version: the first release to pin it.
+// MATERIALIZED, or the comparison moves below the DISTINCT.
+func (q *Queries) EarliestReleasePinAdoptions(ctx context.Context, arg EarliestReleasePinAdoptionsParams) ([]EarliestReleasePinAdoptionsRow, error) {
+	rows, err := q.db.Query(ctx, earliestReleasePinAdoptions,
+		arg.Repositories,
+		arg.Ecosystems,
+		arg.Names,
+		arg.RequiredVersions,
 	)
-	var i EarliestReleasePinAdoptionRow
-	err := row.Scan(&i.Version, &i.OccurredAt)
-	return i, err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EarliestReleasePinAdoptionsRow
+	for rows.Next() {
+		var i EarliestReleasePinAdoptionsRow
+		if err := rows.Scan(&i.Ask, &i.Version, &i.OccurredAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
-const earliestSbomAdoption = `-- name: EarliestSbomAdoption :one
+const earliestSbomAdoptions = `-- name: EarliestSbomAdoptions :many
+
 WITH repo_ranked AS (
     SELECT
         name,
@@ -120,7 +202,7 @@ catalog_winners AS (
     FROM repo_ranked
     WHERE rn = 1
 ),
-spelling_map AS (
+spelling_map AS MATERIALIZED (
     SELECT catalog_id AS spelling, live_name AS canonical
     FROM catalog_winners
     UNION ALL
@@ -130,49 +212,119 @@ spelling_map AS (
     WHERE UPPER(r.status) IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
       AND w.live_name <> r.name
       AND UPPER(w.winner_status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+asks AS (
+    SELECT
+        generate_series(1, cardinality($1::text[]))::integer AS ask,
+        unnest($1::text[]) AS repository,
+        LOWER(unnest($2::text[])) AS ecosystem,
+        unnest($3::text[]) AS name,
+        unnest($4::text[]) AS required_version
+),
+coordinates AS MATERIALIZED (
+    SELECT DISTINCT ecosystem, name FROM asks
+),
+published AS MATERIALIZED (
+    SELECT DISTINCT ON (a.repository, k.ecosystem, k.name, c.version)
+        a.repository,
+        k.ecosystem,
+        k.name,
+        c.version AS carried_version,
+        a.version,
+        a.occurred_at
+    FROM coordinates k
+    CROSS JOIN LATERAL (
+        SELECT mc.artifact_id, mc.version
+        FROM mt_artifact_component mc
+        WHERE mc.name = k.name
+          AND LOWER(mc.ecosystem) = k.ecosystem
+          AND mc.version IS NOT NULL
+          AND btrim(mc.version) <> ''
+        OFFSET 0
+    ) c
+    JOIN mt_artifact a ON a.id = c.artifact_id
+    WHERE a.occurred_at IS NOT NULL
+      AND UPPER(a.sbom_status) = 'INGESTED'
+    ORDER BY a.repository, k.ecosystem, k.name, c.version, a.occurred_at ASC, a.version ASC
+),
+carriers AS MATERIALIZED (
+    SELECT
+        COALESCE(sm.canonical, p.repository) AS repository,
+        p.ecosystem,
+        p.name,
+        p.carried_version,
+        p.version,
+        p.occurred_at
+    FROM published p
+    LEFT JOIN spelling_map sm ON sm.spelling = p.repository
+),
+pairs AS MATERIALIZED (
+    SELECT DISTINCT q.ecosystem, q.required_version, c.carried_version
+    FROM asks q
+    JOIN carriers c ON c.repository = q.repository AND c.ecosystem = q.ecosystem AND c.name = q.name
+),
+enough AS MATERIALIZED (
+    SELECT p.ecosystem, p.required_version, p.carried_version
+    FROM pairs p
+    WHERE mt_version_compare(p.ecosystem, p.carried_version, p.required_version) >= 0
 )
-SELECT
-    a.version,
-    a.occurred_at
-FROM mt_artifact_component c
-JOIN mt_artifact a ON a.id = c.artifact_id
-LEFT JOIN spelling_map sm ON sm.spelling = a.repository
-WHERE LOWER(c.ecosystem) = LOWER($1::text)
-  AND c.name = $2::text
-  AND a.occurred_at IS NOT NULL
-  AND UPPER(a.sbom_status) = 'INGESTED'
-  AND COALESCE(sm.canonical, a.repository) = $3::text
-  AND c.version IS NOT NULL
-  AND btrim(c.version) <> ''
-  AND mt_version_compare($1::text, c.version, $4::text) >= 0
-ORDER BY a.occurred_at ASC, a.version ASC
-LIMIT 1
+SELECT DISTINCT ON (q.ask)
+    q.ask,
+    c.version,
+    c.occurred_at
+FROM asks q
+JOIN carriers c ON c.repository = q.repository AND c.ecosystem = q.ecosystem AND c.name = q.name
+JOIN enough e
+  ON e.ecosystem = q.ecosystem AND e.required_version = q.required_version AND e.carried_version = c.carried_version
+ORDER BY q.ask, c.occurred_at ASC, c.version ASC
 `
 
-type EarliestSbomAdoptionParams struct {
-	Ecosystem       string
-	Name            string
-	Repository      string
-	RequiredVersion string
+type EarliestSbomAdoptionsParams struct {
+	Repositories     []string
+	Ecosystems       []string
+	Names            []string
+	RequiredVersions []string
 }
 
-type EarliestSbomAdoptionRow struct {
+type EarliestSbomAdoptionsRow struct {
+	Ask        int32
 	Version    string
 	OccurredAt time.Time
 }
 
-// Earliest ingested mt_artifact of canonical repository whose SBOM carries (ecosystem, name)
-// at a version >= required_version, ranked in that ecosystem's own version order.
-func (q *Queries) EarliestSbomAdoption(ctx context.Context, arg EarliestSbomAdoptionParams) (EarliestSbomAdoptionRow, error) {
-	row := q.db.QueryRow(ctx, earliestSbomAdoption,
-		arg.Ecosystem,
-		arg.Name,
-		arg.Repository,
-		arg.RequiredVersion,
+// The three Earliest...Adoptions queries answer many asks (parallel arrays) at once
+// and name the ask by its 1-based position; an ask nobody meets has no row. Comparing
+// versions is by far the dearest part, so each pair of versions is compared once,
+// however many repositories carry it and are asked about (qits-4801).
+// Per ask the earliest ingested mt_artifact of its canonical repository whose SBOM carries
+// (ecosystem, name) at a version >= required_version, in that ecosystem's own version order.
+// One row per publishing spelling, coordinate and carried version: the first artifact to
+// carry it. LATERAL ... OFFSET 0 keeps the lookup by name, on idx_mt_artifact_component_name:
+// the planner would rather read every component of every SBOM.
+// MATERIALIZED, or the comparison moves below the DISTINCT.
+func (q *Queries) EarliestSbomAdoptions(ctx context.Context, arg EarliestSbomAdoptionsParams) ([]EarliestSbomAdoptionsRow, error) {
+	rows, err := q.db.Query(ctx, earliestSbomAdoptions,
+		arg.Repositories,
+		arg.Ecosystems,
+		arg.Names,
+		arg.RequiredVersions,
 	)
-	var i EarliestSbomAdoptionRow
-	err := row.Scan(&i.Version, &i.OccurredAt)
-	return i, err
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EarliestSbomAdoptionsRow
+	for rows.Next() {
+		var i EarliestSbomAdoptionsRow
+		if err := rows.Scan(&i.Ask, &i.Version, &i.OccurredAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const hasReleaseVersion = `-- name: HasReleaseVersion :one
