@@ -19,7 +19,8 @@ const (
 	KindReactor    = "REACTOR"
 	KindUnresolved = "UNRESOLVED"
 
-	// LocationPrefixProperty marks a Maven pin versioned by a declared property.
+	// LocationPrefixProperty marks a Maven pin versioned by a declared property:
+	// a pom property, or a version.ref into a Gradle version catalog.
 	LocationPrefixProperty = "property:"
 	// LocationPrefixPactAdopt marks a transient first-pin pact adoption change.
 	LocationPrefixPactAdopt = "pact-adopt:"

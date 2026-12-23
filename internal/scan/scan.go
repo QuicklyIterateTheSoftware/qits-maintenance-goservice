@@ -1194,6 +1194,13 @@ func (s Service) readManifests(ctx context.Context, project, repo, ref string, t
 				p, _ := manifest.ParsePom(te.Path, content, s.Ownership, rootProps)
 				parsedPins = append(parsedPins, p...)
 			}
+		case manifest.IsGradleCatalog(te.Path):
+			if ignored[version.EcosystemMaven] {
+				continue
+			}
+			if content, ok := read(te.Path); ok {
+				parsedPins = append(parsedPins, manifest.ParseGradleCatalog(te.Path, content, s.Ownership)...)
+			}
 		case base == "package.json":
 			if ignored[version.EcosystemNPM] {
 				continue

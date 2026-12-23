@@ -1,6 +1,7 @@
 // Package manifest parses dependency manifests (pom.xml, package.json,
-// package-lock.json, Dockerfile, go.mod, .gitmodules) and repository config
-// files (.config/qits/release.yml, .config/qits/maintenance.yml).
+// package-lock.json, Dockerfile, go.mod, .gitmodules, Gradle version catalogs)
+// and repository config files (.config/qits/release.yml,
+// .config/qits/maintenance.yml).
 package manifest
 
 import (
