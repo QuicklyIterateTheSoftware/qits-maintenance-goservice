@@ -41,7 +41,7 @@ func TestWriteInventoryError(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			writeInventoryError(rec, nil, "get thing failed", c.err)
+			writeInventoryError(rec, httptest.NewRequest(http.MethodGet, "/", nil), nil, "get thing failed", c.err)
 			if rec.Code != c.status {
 				t.Fatalf("status %d, want %d", rec.Code, c.status)
 			}
@@ -67,7 +67,7 @@ func TestWriteDeployedPactsError(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			writeDeployedPactsError(rec, nil, "list pacts failed", c.err)
+			writeDeployedPactsError(rec, httptest.NewRequest(http.MethodGet, "/", nil), nil, "list pacts failed", c.err)
 			if rec.Code != c.status {
 				t.Fatalf("status %d, want %d", rec.Code, c.status)
 			}

@@ -3,6 +3,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -113,7 +114,7 @@ func Register(mux Mux, d Deps) {
 		name := r.PathValue("name")
 		closure, err := d.Graph.Downstream(r.Context(), name)
 		if err != nil {
-			logError(d.Log, "downstream failed", err)
+			logError(r, d.Log, "downstream failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to compute downstream closure")
 			return
 		}
@@ -134,7 +135,7 @@ func Register(mux Mux, d Deps) {
 		all := strings.EqualFold(r.URL.Query().Get("all"), "true")
 		resp, err := d.Graph.Dependents(r.Context(), eco, name, all)
 		if err != nil {
-			logError(d.Log, "dependents failed", err)
+			logError(r, d.Log, "dependents failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to query dependents")
 			return
 		}
@@ -147,7 +148,7 @@ func Register(mux Mux, d Deps) {
 			items, err = artifactsOf(r.Context(), d.Inventory.Q, items, r.URL.Query().Get("repository"))
 		}
 		if err != nil {
-			logError(d.Log, "list artifacts failed", err)
+			logError(r, d.Log, "list artifacts failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to list artifacts")
 			return
 		}
@@ -172,7 +173,7 @@ func Register(mux Mux, d Deps) {
 		name = d.Sbom.ArtifactName(strings.ToLower(typ), name)
 		items, err := d.Graph.ArtifactVersions(r.Context(), typ, name)
 		if err != nil {
-			logError(d.Log, "list artifact versions failed", err)
+			logError(r, d.Log, "list artifact versions failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to list artifact versions")
 			return
 		}
@@ -183,7 +184,7 @@ func Register(mux Mux, d Deps) {
 		name := r.PathValue("name")
 		resp, err := d.Graph.RepositoryDependents(r.Context(), name)
 		if err != nil {
-			logError(d.Log, "repository dependents failed", err)
+			logError(r, d.Log, "repository dependents failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to query repository dependents")
 			return
 		}
@@ -194,7 +195,7 @@ func Register(mux Mux, d Deps) {
 		name := r.PathValue("name")
 		resp, err := d.Graph.ArchiveBlockers(r.Context(), name)
 		if err != nil {
-			logError(d.Log, "archive blockers failed", err)
+			logError(r, d.Log, "archive blockers failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to compute archive blockers")
 			return
 		}
@@ -209,7 +210,7 @@ func Register(mux Mux, d Deps) {
 			return
 		}
 		if err != nil {
-			logError(d.Log, "get scan failed", err)
+			logError(r, d.Log, "get scan failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to read scan")
 			return
 		}
@@ -223,7 +224,7 @@ func Register(mux Mux, d Deps) {
 			return
 		}
 		if err != nil {
-			logError(d.Log, "get sbom check failed", err)
+			logError(r, d.Log, "get sbom check failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to read sbom check report")
 			return
 		}
@@ -242,7 +243,7 @@ func Register(mux Mux, d Deps) {
 		}
 		resp, err := d.Adoption.ByRelease(r.Context(), repo, ver)
 		if err != nil {
-			logError(d.Log, "adoption by-release failed", err)
+			logError(r, d.Log, "adoption by-release failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to compute release adoption")
 			return
 		}
@@ -256,7 +257,7 @@ func Register(mux Mux, d Deps) {
 		}
 		resp, err := d.Adoption.Latest(r.Context(), project)
 		if err != nil {
-			logError(d.Log, "adoption latest failed", err)
+			logError(r, d.Log, "adoption latest failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to compute latest adoption")
 			return
 		}
@@ -267,7 +268,7 @@ func Register(mux Mux, d Deps) {
 	mux.Handle("GET /maintenance/api/repositories", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
 		resp, err := d.Inventory.Repositories(r.Context())
 		if err != nil {
-			logError(d.Log, "list repositories failed", err)
+			logError(r, d.Log, "list repositories failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to list repositories")
 			return
 		}
@@ -278,7 +279,7 @@ func Register(mux Mux, d Deps) {
 		name := r.PathValue("name")
 		resp, err := d.Inventory.Repository(r.Context(), name)
 		if err != nil {
-			writeInventoryError(w, d.Log, "get repository failed", err)
+			writeInventoryError(w, r, d.Log, "get repository failed", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -301,7 +302,7 @@ func Register(mux Mux, d Deps) {
 		}
 		resp, err := d.Inventory.Dependencies(r.Context(), nameGlob, kind)
 		if err != nil {
-			logError(d.Log, "list dependencies failed", err)
+			logError(r, d.Log, "list dependencies failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to list dependencies")
 			return
 		}
@@ -311,7 +312,7 @@ func Register(mux Mux, d Deps) {
 	mux.Handle("GET /maintenance/api/pins", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
 		resp, err := d.Inventory.Pins(r.Context())
 		if err != nil {
-			writeInventoryError(w, d.Log, "list dependency pins failed", err)
+			writeInventoryError(w, r, d.Log, "list dependency pins failed", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -320,7 +321,7 @@ func Register(mux Mux, d Deps) {
 	mux.Handle("GET /maintenance/api/pins/images", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
 		resp, err := d.Inventory.Images(r.Context())
 		if err != nil {
-			writeInventoryError(w, d.Log, "list image pins failed", err)
+			writeInventoryError(w, r, d.Log, "list image pins failed", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -350,7 +351,7 @@ func Register(mux Mux, d Deps) {
 		name = d.Sbom.ArtifactName(typ, name)
 		id, err := d.Sbom.Requeue(r.Context(), typ, name, ver, nil)
 		if err != nil {
-			logError(d.Log, "ingest artifact sbom failed", err)
+			logError(r, d.Log, "ingest artifact sbom failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to queue sbom ingest")
 			return
 		}
@@ -361,7 +362,7 @@ func Register(mux Mux, d Deps) {
 		provider := r.URL.Query().Get("provider")
 		resp, err := d.DeployedPacts.Of(r.Context(), provider)
 		if err != nil {
-			writeDeployedPactsError(w, d.Log, "list deployed pacts failed", err)
+			writeDeployedPactsError(w, r, d.Log, "list deployed pacts failed", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -371,7 +372,7 @@ func Register(mux Mux, d Deps) {
 		provider := r.URL.Query().Get("provider")
 		resp, err := d.DeployedPacts.Interactions(r.Context(), provider)
 		if err != nil {
-			writeDeployedPactsError(w, d.Log, "list deployed pact interactions failed", err)
+			writeDeployedPactsError(w, r, d.Log, "list deployed pact interactions failed", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -382,7 +383,7 @@ func Register(mux Mux, d Deps) {
 		interaction := r.URL.Query().Get("interaction")
 		resp, err := d.DeployedPacts.Traces(r.Context(), consumer, interaction)
 		if err != nil {
-			writeDeployedPactsError(w, d.Log, "list userflow traces failed", err)
+			writeDeployedPactsError(w, r, d.Log, "list userflow traces failed", err)
 			return
 		}
 		writeJSON(w, http.StatusOK, resp)
@@ -395,7 +396,7 @@ func Register(mux Mux, d Deps) {
 				writeError(w, http.StatusBadGateway, err.Error())
 				return
 			}
-			logError(d.Log, "run sbom check failed", err)
+			logError(r, d.Log, "run sbom check failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to run sbom check")
 			return
 		}
@@ -424,7 +425,7 @@ func Register(mux Mux, d Deps) {
 			return
 		}
 		if err != nil {
-			logError(d.Log, "request scan failed", err)
+			logError(r, d.Log, "request scan failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to queue scan")
 			return
 		}
@@ -439,7 +440,7 @@ func Register(mux Mux, d Deps) {
 		}
 		resp, err := d.MemoryLimits.DecisionsOf(r.Context(), r.URL.Query().Get("repository"), r.URL.Query().Get("application"))
 		if err != nil {
-			logError(d.Log, "memory-limit decisions failed", err)
+			logError(r, d.Log, "memory-limit decisions failed", err)
 			writeError(w, http.StatusServiceUnavailable, "memory-limit decisions could not be made: "+err.Error())
 			return
 		}
@@ -452,12 +453,12 @@ func Register(mux Mux, d Deps) {
 			Repository: r.URL.Query().Get("repository"),
 		})
 		if errors.Is(err, bump.ErrProjectsUnreadable) {
-			logError(d.Log, "get bump standing failed", err)
+			logError(r, d.Log, "get bump standing failed", err)
 			writeError(w, http.StatusServiceUnavailable, bump.ErrProjectsUnreadable.Error())
 			return
 		}
 		if err != nil {
-			logError(d.Log, "get bump standing failed", err)
+			logError(r, d.Log, "get bump standing failed", err)
 			writeError(w, http.StatusInternalServerError, "failed to compute bump standing")
 			return
 		}
@@ -471,7 +472,7 @@ func knownDependencyEcosystem(eco string) bool {
 	return sbom.Addressable(eco) || strings.EqualFold(strings.TrimSpace(eco), version.EcosystemGitlink)
 }
 
-func writeDeployedPactsError(w http.ResponseWriter, log *slog.Logger, msg string, err error) {
+func writeDeployedPactsError(w http.ResponseWriter, r *http.Request, log *slog.Logger, msg string, err error) {
 	switch {
 	case errors.Is(err, deployedpacts.ErrBadRequest):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -480,12 +481,12 @@ func writeDeployedPactsError(w http.ResponseWriter, log *slog.Logger, msg string
 	case errors.Is(err, deployedpacts.ErrDeploymentsDown):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
-		logError(log, msg, err)
+		logError(r, log, msg, err)
 		writeError(w, http.StatusInternalServerError, msg)
 	}
 }
 
-func writeInventoryError(w http.ResponseWriter, log *slog.Logger, msg string, err error) {
+func writeInventoryError(w http.ResponseWriter, r *http.Request, log *slog.Logger, msg string, err error) {
 	switch {
 	case errors.Is(err, inventory.ErrNotFound):
 		writeError(w, http.StatusNotFound, err.Error())
@@ -495,7 +496,7 @@ func writeInventoryError(w http.ResponseWriter, log *slog.Logger, msg string, er
 		errors.Is(err, inventory.ErrUnrecordedDeployment):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
-		logError(log, msg, err)
+		logError(r, log, msg, err)
 		writeError(w, http.StatusInternalServerError, msg)
 	}
 }
@@ -510,8 +511,17 @@ func writeError(w http.ResponseWriter, status int, message string) {
 	writeJSON(w, status, map[string]string{"message": message})
 }
 
-func logError(log *slog.Logger, msg string, err error) {
-	if log != nil {
-		log.Error(msg, "error", err)
+// logError logs why a door failed r. When r's own caller went away and err is
+// that cancellation, nothing is broken, so it is logged at debug (qits-4743).
+// A call beneath that was cancelled or timed out while the caller waits stays
+// an error.
+func logError(r *http.Request, log *slog.Logger, msg string, err error) {
+	if log == nil {
+		return
 	}
+	if errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+		log.Debug(msg, "error", err)
+		return
+	}
+	log.Error(msg, "error", err)
 }

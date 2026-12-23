@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
+	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
@@ -381,8 +383,12 @@ func brokenDeps(t *testing.T) server.Deps {
 	t.Helper()
 	pool := testkit.OpenDB(t)
 	pool.Close()
+	return depsOn(pool, slog.New(slog.NewTextHandler(io.Discard, nil)))
+}
+
+// depsOn wires every service over pool, without an auth validator or probes.
+func depsOn(pool *db.Pool, log *slog.Logger) server.Deps {
 	q := store.New(pool)
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	g := graph.Service{Q: q, Log: log}
 	sb := sbom.Service{Q: q, Graph: g, Submit: func(string, func(context.Context)) {}, Log: log}
 	dp := &deployedpacts.Service{Q: q, Log: log}
@@ -401,44 +407,54 @@ func brokenDeps(t *testing.T) server.Deps {
 	}
 }
 
+// failingDoors are the doors that log and answer a query's failure, with that
+// answer's status.
+var failingDoors = []struct {
+	method string
+	path   string
+	body   string
+	status int
+}{
+	{"GET", "/maintenance/api/repositories/x/downstream", "", 500},
+	{"GET", "/maintenance/api/dependencies/dependents?ecosystem=maven&name=x", "", 500},
+	{"GET", "/maintenance/api/artifacts", "", 500},
+	{"GET", "/maintenance/api/artifacts/versions?type=maven&name=x", "", 500},
+	{"GET", "/maintenance/api/repositories/x/dependents", "", 500},
+	{"GET", "/maintenance/api/repositories/x/archive-blockers", "", 500},
+	{"GET", "/maintenance/api/scans/" + unknownID, "", 500},
+	{"GET", "/maintenance/api/sbom-check", "", 500},
+	{"GET", "/maintenance/api/adoption/by-release?repository=x&version=1", "", 500},
+	{"GET", "/maintenance/api/adoption/latest", "", 500},
+	{"GET", "/maintenance/api/repositories", "", 500},
+	{"GET", "/maintenance/api/repositories/x", "", 500},
+	{"GET", "/maintenance/api/dependencies", "", 500},
+	{"GET", "/maintenance/api/pins", "", 500},
+	{"GET", "/maintenance/api/pins/images", "", 500},
+	{"POST", "/maintenance/api/artifacts/ingest", `{"ecosystem":"maven","name":"g:a","version":"1"}`, 500},
+	{"GET", "/maintenance/api/deployed-pacts?provider=x", "", 500},
+	{"GET", "/maintenance/api/deployed-pacts/interactions?provider=x", "", 500},
+	{"GET", "/maintenance/api/userflows/traces?consumer=x", "", 500},
+	{"POST", "/maintenance/api/sbom-check/runs", "", 500},
+	{"POST", "/maintenance/api/scans", `{"scope":"ALL"}`, 500},
+	{"GET", "/maintenance/api/memory-limits", "", 503},
+	{"GET", "/maintenance/api/bumps/standing", "", 500},
+}
+
 func TestInternalErrors(t *testing.T) {
 	srv := httptest.NewServer(server.New(brokenDeps(t)))
 	defer srv.Close()
 	c := client{t: t, url: srv.URL}
 
-	cases := []struct {
+	cases := append(slices.Clip(failingDoors), []struct {
 		method string
 		path   string
 		body   string
 		status int
 	}{
-		{"GET", "/maintenance/api/repositories/x/downstream", "", 500},
-		{"GET", "/maintenance/api/dependencies/dependents?ecosystem=maven&name=x", "", 500},
-		{"GET", "/maintenance/api/artifacts", "", 500},
-		{"GET", "/maintenance/api/artifacts/versions?type=maven&name=x", "", 500},
-		{"GET", "/maintenance/api/repositories/x/dependents", "", 500},
-		{"GET", "/maintenance/api/repositories/x/archive-blockers", "", 500},
-		{"GET", "/maintenance/api/scans/" + unknownID, "", 500},
-		{"GET", "/maintenance/api/sbom-check", "", 500},
-		{"GET", "/maintenance/api/adoption/by-release?repository=x&version=1", "", 500},
-		{"GET", "/maintenance/api/adoption/latest", "", 500},
-		{"GET", "/maintenance/api/repositories", "", 500},
-		{"GET", "/maintenance/api/repositories/x", "", 500},
-		{"GET", "/maintenance/api/dependencies", "", 500},
-		{"GET", "/maintenance/api/pins", "", 500},
-		{"GET", "/maintenance/api/pins/images", "", 500},
-		{"POST", "/maintenance/api/artifacts/ingest", `{"ecosystem":"maven","name":"g:a","version":"1"}`, 500},
-		{"GET", "/maintenance/api/deployed-pacts?provider=x", "", 500},
-		{"GET", "/maintenance/api/deployed-pacts/interactions?provider=x", "", 500},
-		{"GET", "/maintenance/api/userflows/traces?consumer=x", "", 500},
-		{"POST", "/maintenance/api/sbom-check/runs", "", 500},
-		{"POST", "/maintenance/api/scans", `{"scope":"ALL"}`, 500},
-		{"GET", "/maintenance/api/memory-limits", "", 503},
-		{"GET", "/maintenance/api/bumps/standing", "", 500},
 		// Without a probes registry only the started probe is mounted.
 		{"GET", "/maintenance/q/health/started", "", 200},
 		{"GET", "/maintenance/q/health/ready", "", 404},
-	}
+	}...)
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			status, body := c.do(tc.method, tc.path, tc.body)

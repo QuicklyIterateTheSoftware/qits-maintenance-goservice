@@ -36,7 +36,7 @@ func projectID(w http.ResponseWriter, r *http.Request, d Deps, ref string) (stri
 	ids, err := d.Projects.ProjectIDs(r.Context(), ref)
 	switch {
 	case err != nil:
-		logError(d.Log, "a project could not be looked up", err)
+		logError(r, d.Log, "a project could not be looked up", err)
 		writeError(w, http.StatusServiceUnavailable, "qits-projects could not be asked for the project "+ref+"; try again shortly")
 	case len(ids) == 0:
 		writeError(w, http.StatusNotFound, "no project "+ref)
