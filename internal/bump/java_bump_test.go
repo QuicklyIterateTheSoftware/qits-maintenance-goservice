@@ -207,7 +207,7 @@ func TestJavaSystemTarget(t *testing.T) {
 			d := newDispatcher(e, nil, fixedRoom{Readable: true, Targets: c.targets}, &now)
 			d.Cfg.BumpReservePerNode = c.reserve
 			s := standing(t, d)
-			if s.Outcome != c.outcome || s.Free == nil || *s.Free != c.free {
+			if s.Outcome != c.outcome || s.Free == nil || int(*s.Free) != c.free {
 				t.Fatalf("standing = %s free %v %q, want %s free %d", s.Outcome, deref(s.Free), s.Summary, c.outcome, c.free)
 			}
 			if len(s.Picks) != c.free {

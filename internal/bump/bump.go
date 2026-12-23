@@ -17,6 +17,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
@@ -25,39 +26,13 @@ import (
 
 // --- DTOs matching GET /maintenance/api/bumps/standing verbatim --------------
 
-type StandingChangeDTO struct {
-	Ecosystem string  `json:"ecosystem"`
-	Name      string  `json:"name"`
-	From      *string `json:"from"`
-	To        string  `json:"to"`
-}
-
-type StandingEntryDTO struct {
-	Repository string              `json:"repository"`
-	Reason     string              `json:"reason"`
-	BlockedBy  []string            `json:"blockedBy"`
-	Changes    []StandingChangeDTO `json:"changes"`
-	OwedSince  *time.Time          `json:"owedSince"`
-}
-
-type StandingPickDTO struct {
-	Repository  string   `json:"repository"`
-	CycleBroken bool     `json:"cycleBroken"`
-	BlockedBy   []string `json:"blockedBy"`
-}
-
-type StandingDTO struct {
-	Outcome  string             `json:"outcome"`
-	Summary  string             `json:"summary"`
-	Capacity *int               `json:"capacity"`
-	Free     *int               `json:"free"`
-	CIQueued *int               `json:"ciQueued"`
-	Owed     int                `json:"owed"`
-	Held     int                `json:"held"`
-	Picks    []StandingPickDTO  `json:"picks"`
-	Standing []StandingEntryDTO `json:"standing"`
-	Refused  []string           `json:"refused"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	StandingChangeDTO = apigen.StandingChangeDto
+	StandingEntryDTO  = apigen.StandingEntryDto
+	StandingPickDTO   = apigen.StandingPickDto
+	StandingDTO       = apigen.BumpStandingDto
+)
 
 // --- External peer interfaces for BumpDispatcher -----------------------------
 
@@ -496,15 +471,23 @@ func (d *Dispatcher) Standing(ctx context.Context) (StandingDTO, error) {
 	return StandingDTO{
 		Outcome:  dec.outcome,
 		Summary:  dec.summary,
-		Capacity: dec.capacity,
-		Free:     dec.free,
-		CIQueued: dec.ciQueued,
-		Owed:     len(candidates),
-		Held:     heldCount,
+		Capacity: int32Of(dec.capacity),
+		Free:     int32Of(dec.free),
+		CiQueued: int32Of(dec.ciQueued),
+		Owed:     int32(len(candidates)),
+		Held:     int32(heldCount),
 		Picks:    picks,
 		Standing: standingEntries,
 		Refused:  refusedList,
 	}, nil
+}
+
+func int32Of(n *int) *int32 {
+	if n == nil {
+		return nil
+	}
+	v := int32(*n)
+	return &v
 }
 
 // Tick evaluates standing, updates owed_since stamps, and opens main-only release requests for picks.

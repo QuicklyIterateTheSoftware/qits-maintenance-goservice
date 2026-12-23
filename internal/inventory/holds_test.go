@@ -36,14 +36,14 @@ func TestPendingCountsHonourHoldsAndThePublishedVersions(t *testing.T) {
 		listed := -1
 		for _, r := range repos {
 			if r.Name == "prov" {
-				listed = r.Pending
+				listed = int(r.Pending)
 			}
 		}
 		d, err := svc.Repository(context.Background(), "prov")
 		if err != nil {
 			t.Fatal(err)
 		}
-		if d.Pending != listed {
+		if int(d.Pending) != listed {
 			t.Fatalf("the page counts %d, the estate list %d", d.Pending, listed)
 		}
 		return listed, d
@@ -131,14 +131,14 @@ func TestPendingCountsASharedPropertyOnce(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(repos) != 1 || repos[0].Pending != tc.want {
+			if len(repos) != 1 || int(repos[0].Pending) != tc.want {
 				t.Fatalf("estate list = %+v, want %d pending", repos, tc.want)
 			}
 			d, err := svc.Repository(context.Background(), "app")
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d.Pending != tc.want {
+			if int(d.Pending) != tc.want {
 				t.Fatalf("page pending = %d, want %d", d.Pending, tc.want)
 			}
 		})

@@ -1197,8 +1197,8 @@ func TestTracesUnreadablePactsAndErrors(t *testing.T) {
 			t.Fatal(err)
 		}
 		const why = "the pact eu.wohlben.qits:qits-projects-service-pacts-qits-githost-service:2026.1201.1 could not be read: no such jar in the registry"
-		if !sliceHas(got.Unreadable, why) {
-			t.Fatalf("unreadable = %v", got.Unreadable)
+		if !sliceHas(got.Unresolved, why) {
+			t.Fatalf("unreadable = %v", got.Unresolved)
 		}
 		var found bool
 		for _, c := range got.Traces[0].Calls {

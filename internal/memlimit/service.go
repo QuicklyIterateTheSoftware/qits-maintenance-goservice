@@ -40,20 +40,20 @@ type Service struct {
 // deployment file declares: a retired service still in the window, or one
 // the scan has not read yet. It is reported, never proposed.
 type Unclaimed struct {
-	Service             string `json:"service"`
-	LimitBytes          *int64 `json:"limitBytes"`
-	PeakBytes           *int64 `json:"peakBytes"`
-	WorkingSetPeakBytes *int64 `json:"workingSetPeakBytes"`
-	LastDay             string `json:"lastDay"`
+	Service             string
+	LimitBytes          *int64
+	PeakBytes           *int64
+	WorkingSetPeakBytes *int64
+	LastDay             string
 }
 
 // Answer is the decisions answer.
 type Answer struct {
-	EvaluatedAt string      `json:"evaluatedAt"`
-	Window      Window      `json:"window"`
-	Budget      Budget      `json:"budget"`
-	Decisions   []Decision  `json:"decisions"`
-	Unclaimed   []Unclaimed `json:"unclaimed"`
+	EvaluatedAt string
+	Window      Window
+	Budget      Budget
+	Decisions   []Decision
+	Unclaimed   []Unclaimed
 }
 
 func (s Service) now() time.Time {

@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
@@ -27,45 +28,21 @@ const (
 	StatePending = "PENDING"
 )
 
-// PackageDTO is one released coordinate carried by a release.
-type PackageDTO struct {
-	Ecosystem string `json:"ecosystem"`
-	Name      string `json:"name"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	PackageDTO     = apigen.PackageDto
+	AdopterDTO     = apigen.AdopterDto
+	LatestEntryDTO = apigen.EntryDto
+	LatestDTO      = apigen.LatestAdoptionDto
+)
 
-// AdopterDTO is one downstream repository's adoption state.
-type AdopterDTO struct {
-	Repository       string     `json:"repository"`
-	RepositoryStatus *string    `json:"repositoryStatus"`
-	Archetype        *string    `json:"archetype"`
-	Depth            int        `json:"depth"`
-	Via              []string   `json:"via"`
-	State            string     `json:"state"`
-	AdoptedVersion   *string    `json:"adoptedVersion"`
-	AdoptedAt        *time.Time `json:"adoptedAt"`
-}
-
-// JourneyDTO is the wire shape of GET /maintenance/api/adoption/by-release.
+// JourneyDTO is one release and who adopted it.
 type JourneyDTO struct {
-	Repository string       `json:"repository"`
-	CatalogID  *string      `json:"-"` // for LatestEntryDTO
-	Version    string       `json:"version"`
-	Packages   []PackageDTO `json:"packages"`
-	Adopters   []AdopterDTO `json:"adopters"`
-}
-
-// LatestEntryDTO is one library's latest-release adoption summary.
-type LatestEntryDTO struct {
-	Repository string  `json:"repository"`
-	CatalogID  *string `json:"catalogId"`
-	Version    string  `json:"version"`
-	Adopted    int     `json:"adopted"`
-	Adopters   int     `json:"adopters"`
-}
-
-// LatestDTO is the wire shape of GET /maintenance/api/adoption/latest.
-type LatestDTO struct {
-	Repositories []LatestEntryDTO `json:"repositories"`
+	Repository string
+	CatalogID  *string // for LatestEntryDTO
+	Version    string
+	Packages   []PackageDTO
+	Adopters   []AdopterDTO
 }
 
 // Service implements adoption queries backed by PostgreSQL.
@@ -231,7 +208,7 @@ func (j *journey) advance(ctx context.Context, entry graph.DownstreamEntry, stat
 	adopter := AdopterDTO{
 		Repository: entry.Repository,
 		Archetype:  entry.Archetype,
-		Depth:      int(entry.Depth),
+		Depth:      entry.Depth,
 		Via:        entry.Via,
 		State:      StatePending,
 	}
@@ -412,8 +389,8 @@ func (s Service) computeLatest(ctx context.Context, project string) (LatestDTO, 
 			Repository: journey.Repository,
 			CatalogID:  journey.CatalogID,
 			Version:    journey.Version,
-			Adopted:    adoptedCount,
-			Adopters:   len(journey.Adopters),
+			Adopted:    int32(adoptedCount),
+			Adopters:   int32(len(journey.Adopters)),
 		})
 	}
 	return LatestDTO{Repositories: entries}, nil

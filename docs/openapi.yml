@@ -1,17 +1,21 @@
-# Edit by hand. internal/contracts (TestOpenAPI, TestRoles) holds it to the code.
+# Edit by hand, then run openapigen (README.md): internal/apigen, the types and routes the
+# service is made of, is generated from it. Properties stand in the order they are sent,
+# and required says that a field is always there.
 ---
 openapi: 3.1.0
 components:
   schemas:
     AdopterDto:
       type: object
+      required: [repository, repositoryStatus, archetype, depth, via, state, adoptedVersion,
+        adoptedAt]
       properties:
         repository:
           type: string
         repositoryStatus:
-          type: string
+          type: [string, "null"]
         archetype:
-          type: string
+          type: [string, "null"]
         depth:
           type: integer
           format: int32
@@ -22,11 +26,13 @@ components:
         state:
           type: string
         adoptedVersion:
-          type: string
+          type: [string, "null"]
         adoptedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
     AdoptionJourneyDto:
       type: object
+      required: [repository, version, packages, adopters]
       properties:
         repository:
           type: string
@@ -42,6 +48,7 @@ components:
             $ref: "#/components/schemas/AdopterDto"
     ArchiveBlockersDto:
       type: object
+      required: [repository, blocked, blockers]
       properties:
         repository:
           type: string
@@ -53,28 +60,31 @@ components:
             $ref: "#/components/schemas/BlockerDto"
     ArtifactDependentsDto:
       type: object
+      required: [ecosystem, name, latest, dependents]
       properties:
         ecosystem:
           type: string
         name:
           type: string
         latest:
-          type: string
+          type: [string, "null"]
         dependents:
           type: array
           items:
             $ref: "#/components/schemas/DependentDto"
     ArtifactDto:
       type: object
+      required: [ecosystem, name, repository, latest, version, occurredAt, sbomStatus,
+        dependentCount, behindCount]
       properties:
         ecosystem:
           type: string
         name:
           type: string
         repository:
-          type: string
+          type: [string, "null"]
         latest:
-          type: string
+          type: [string, "null"]
         version:
           type: string
         occurredAt:
@@ -89,6 +99,7 @@ components:
           format: int32
     ArtifactPinDto:
       type: object
+      required: [ecosystem, name, version, repository, manifestPath, via]
       properties:
         ecosystem:
           type: string
@@ -101,24 +112,27 @@ components:
         manifestPath:
           type: string
         via:
-          type: string
+          type: [string, "null"]
     ArtifactVersionDto:
       type: object
+      required: [version, repository, occurredAt, sbomStatus, sbomError, ingestedAt]
       properties:
         version:
           type: string
         repository:
-          type: string
+          type: [string, "null"]
         occurredAt:
           $ref: "#/components/schemas/Instant"
         sbomStatus:
           type: string
         sbomError:
-          type: string
+          type: [string, "null"]
         ingestedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
     BlockerDto:
       type: object
+      required: [repository, pacts, pins]
       properties:
         repository:
           type: string
@@ -130,19 +144,20 @@ components:
             type: string
     BumpStandingDto:
       type: object
+      required: [outcome, summary, capacity, free, ciQueued, owed, held, picks, standing, refused]
       properties:
         outcome:
           type: string
         summary:
           type: string
         capacity:
-          type: integer
+          type: [integer, "null"]
           format: int32
         free:
-          type: integer
+          type: [integer, "null"]
           format: int32
         ciQueued:
-          type: integer
+          type: [integer, "null"]
           format: int32
         owed:
           type: integer
@@ -164,13 +179,15 @@ components:
             type: string
     CallDto:
       type: object
+      required: [consumer, provider, operationId, method, path, states, pactVersion, via,
+        eventsRecorded, publishes, calls, unresolved, cycle]
       properties:
         consumer:
           type: string
         provider:
           type: string
         operationId:
-          type: string
+          type: [string, "null"]
         method:
           type: string
         path:
@@ -182,7 +199,7 @@ components:
         pactVersion:
           type: string
         via:
-          type: string
+          type: [string, "null"]
         eventsRecorded:
           type: boolean
         publishes:
@@ -194,11 +211,12 @@ components:
           items:
             $ref: "#/components/schemas/CallDto"
         unresolved:
-          type: string
+          type: [string, "null"]
         cycle:
           type: boolean
     ConsumerPactDto:
       type: object
+      required: [consumerRepository, pactVersion, deployedVersions, interactions]
       properties:
         consumerRepository:
           type: string
@@ -214,23 +232,26 @@ components:
             $ref: "#/components/schemas/InteractionDto"
     DependencyDto:
       type: object
+      required: [ecosystem, name, latest, checkedAt, error, pins]
       properties:
         ecosystem:
           type: string
         name:
           type: string
         latest:
-          type: string
+          type: [string, "null"]
         checkedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         error:
-          type: string
+          type: [string, "null"]
         pins:
           type: array
           items:
             $ref: "#/components/schemas/DependencyPinDto"
     DependencyPinDto:
       type: object
+      required: [repository, version, manifestPath, pending]
       properties:
         repository:
           type: string
@@ -242,6 +263,8 @@ components:
           type: boolean
     DependentDto:
       type: object
+      required: [artifactEcosystem, artifactName, artifactVersion, repository, embeddedVersion,
+        direct, occurredAt, sbomStatus]
       properties:
         artifactEcosystem:
           type: string
@@ -250,9 +273,9 @@ components:
         artifactVersion:
           type: string
         repository:
-          type: string
+          type: [string, "null"]
         embeddedVersion:
-          type: string
+          type: [string, "null"]
         direct:
           type: boolean
         occurredAt:
@@ -261,19 +284,21 @@ components:
           type: string
     DependentsDto:
       type: object
+      required: [ecosystem, name, latest, dependents]
       properties:
         ecosystem:
           type: string
         name:
           type: string
         latest:
-          type: string
+          type: [string, "null"]
         dependents:
           type: array
           items:
             $ref: "#/components/schemas/DependentDto"
     DeployedPactDto:
       type: object
+      required: [consumerRepository, groupId, artifactId, pactVersion, deployedVersions]
       properties:
         consumerRepository:
           type: string
@@ -289,6 +314,7 @@ components:
             type: string
     DeployedPactInteractionsDto:
       type: object
+      required: [provider, pacts]
       properties:
         provider:
           type: string
@@ -298,6 +324,7 @@ components:
             $ref: "#/components/schemas/ConsumerPactDto"
     DeployedPactsDto:
       type: object
+      required: [provider, pacts]
       properties:
         provider:
           type: string
@@ -307,6 +334,7 @@ components:
             $ref: "#/components/schemas/DeployedPactDto"
     DownstreamDto:
       type: object
+      required: [repository, downstream]
       properties:
         repository:
           type: string
@@ -320,11 +348,12 @@ components:
             ones are missing from downstream. Left out when the closure is complete."
     EntryDto:
       type: object
+      required: [repository, catalogId, version, adopted, adopters]
       properties:
         repository:
           type: string
         catalogId:
-          type: string
+          type: [string, "null"]
         version:
           type: string
         adopted:
@@ -335,11 +364,12 @@ components:
           format: int32
     EntryDto1:
       type: object
+      required: [repository, archetype, depth, via]
       properties:
         repository:
           type: string
         archetype:
-          type: string
+          type: [string, "null"]
         depth:
           type: integer
           format: int32
@@ -349,11 +379,12 @@ components:
             type: string
     EntryDto2:
       type: object
+      required: [project, repository, ecosystem, name, version, reason]
       properties:
         project:
           type: string
         repository:
-          type: string
+          type: [string, "null"]
         ecosystem:
           type: string
         name:
@@ -364,24 +395,26 @@ components:
           type: string
     GroupDto:
       type: object
+      required: [name, source, kind, branch, state, headSha, pending]
       properties:
         name:
           type: string
         source:
           type: string
         kind:
-          type: string
+          type: [string, "null"]
         branch:
           type: string
         state:
           type: string
         headSha:
-          type: string
+          type: [string, "null"]
         pending:
           type: integer
           format: int32
     ImagePinDto:
       type: object
+      required: [name, version]
       properties:
         name:
           type: string
@@ -389,11 +422,14 @@ components:
           type: string
     IngestRequest:
       type: object
+      required: [ecosystem, name, version]
       properties:
         ecosystem:
           type: string
           enum: [maven, npm, docker, go, daemon]
           description: "The package ecosystem, in any case."
+          # Read as it was sent, as the enum takes one case only.
+          x-qits-raw: true
         name:
           type: string
           description: "The artifact's name, as the ecosystem spells it (eu.wohlben.qits:qits-eventstream)."
@@ -407,28 +443,37 @@ components:
       - 2022-03-10T16:15:50Z
     InteractionDto:
       type: object
+      required: [method, path, operationId, providerStates]
       properties:
         method:
           type: string
         path:
           type: string
         operationId:
-          type: string
+          type: [string, "null"]
         providerStates:
           type: array
           items:
             $ref: "#/components/schemas/ProviderStateDto"
     LatestAdoptionDto:
       type: object
+      required: [repositories]
       properties:
         repositories:
           type: array
           items:
             $ref: "#/components/schemas/EntryDto"
+    Message:
+      type: object
+      required: [message]
+      properties:
+        message:
+          type: string
     MemoryLimitBudgetDto:
       type: object
       description: "The bounds on a raise: the summed declared limits may not pass\
         \ budgetBytes (percent of nodeBytes), nor one limit maxLimitBytes"
+      required: [nodeBytes, percent, budgetBytes, maxLimitBytes, declaredBytes, afterRaisesBytes]
       properties:
         nodeBytes:
           type: integer
@@ -452,6 +497,10 @@ components:
       type: object
       description: "What the memory-limit rule decides for one application: the\
         \ declared limit, the step its working set asks for, and why"
+      required: [repository, file, application, current, currentBytes, proposed, proposedBytes,
+        step, reason, heldBecause, explanation, peakBytes, workingSetPeakBytes, effectivePeakBytes,
+        headroomBytes, oomKills, limitHits, squeezedDays, window, version, versionFirstSeenAt,
+        firstSeenEstimated, gateOpensAt, floor, problem]
       properties:
         repository:
           type: string
@@ -560,6 +609,7 @@ components:
       type: object
       description: A service qits-observability measures that no deployment file
         declares
+      required: [service, limitBytes, peakBytes, workingSetPeakBytes, lastDay]
       properties:
         service:
           type: string
@@ -582,6 +632,7 @@ components:
           type: string
     MemoryLimitWindowDto:
       type: object
+      required: [from, until]
       properties:
         from:
           type: string
@@ -589,6 +640,7 @@ components:
           type: string
     MemoryLimitsDto:
       type: object
+      required: [evaluatedAt, window, budget, decisions, unclaimed]
       properties:
         evaluatedAt:
           type: string
@@ -607,6 +659,7 @@ components:
             $ref: "#/components/schemas/MemoryLimitUnclaimedDto"
     PackageDto:
       type: object
+      required: [ecosystem, name]
       properties:
         ecosystem:
           type: string
@@ -614,6 +667,8 @@ components:
           type: string
     PinDto:
       type: object
+      required: [manifestPath, ecosystem, name, version, range, kind, latest, latestError, pending,
+        held, group, location, scope]
       properties:
         manifestPath:
           type: string
@@ -624,26 +679,27 @@ components:
         version:
           type: string
         range:
-          type: string
+          type: [string, "null"]
         kind:
           type: string
         latest:
-          type: string
+          type: [string, "null"]
         latestError:
-          type: string
+          type: [string, "null"]
         pending:
           type: boolean
         held:
           type: boolean
           description: The pin is behind and maintenance.yml's hold list matches its name, so no bump moves it.
         group:
-          type: string
+          type: [string, "null"]
         location:
-          type: string
+          type: [string, "null"]
         scope:
           type: string
     PinSourceDto:
       type: object
+      required: [generatedAt, repositories, pins]
       properties:
         generatedAt:
           $ref: "#/components/schemas/Instant"
@@ -657,15 +713,17 @@ components:
             $ref: "#/components/schemas/ArtifactPinDto"
     ProviderStateDto:
       type: object
+      required: [name, params]
       properties:
         name:
-          type: string
+          type: [string, "null"]
         params:
           type: object
           additionalProperties:
             type: string
     PublishedEventDto:
       type: object
+      required: [event, reactions, cycle]
       properties:
         event:
           type: string
@@ -678,11 +736,13 @@ components:
     QueuedDto:
       type: object
       description: What was queued
+      required: [id]
       properties:
         id:
           type: string
     RepositoryDependentsDto:
       type: object
+      required: [repository, artifacts]
       properties:
         repository:
           type: string
@@ -692,21 +752,24 @@ components:
             $ref: "#/components/schemas/ArtifactDependentsDto"
     RepositoryDetailDto:
       type: object
+      required: [name, project, archetype, lastScanAt, headSha, status, message, pending, groups,
+        pins, transitives]
       properties:
         name:
           type: string
         project:
-          type: string
+          type: [string, "null"]
         archetype:
-          type: string
+          type: [string, "null"]
         lastScanAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         headSha:
-          type: string
+          type: [string, "null"]
         status:
           type: string
         message:
-          type: string
+          type: [string, "null"]
         pending:
           type: integer
           format: int32
@@ -724,21 +787,23 @@ components:
             $ref: "#/components/schemas/TransitiveDto"
     RepositoryDto:
       type: object
+      required: [name, project, archetype, lastScanAt, headSha, status, message, pending, groups]
       properties:
         name:
           type: string
         project:
-          type: string
+          type: [string, "null"]
         archetype:
-          type: string
+          type: [string, "null"]
         lastScanAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         headSha:
-          type: string
+          type: [string, "null"]
         status:
           type: string
         message:
-          type: string
+          type: [string, "null"]
         pending:
           type: integer
           format: int32
@@ -748,17 +813,20 @@ components:
             $ref: "#/components/schemas/GroupDto"
     RepositoryStateDto:
       type: object
+      required: [name, status, lastScanAt, headSha]
       properties:
         name:
           type: string
         status:
           type: string
         lastScanAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         headSha:
-          type: string
+          type: [string, "null"]
     SbomCheckReportDto:
       type: object
+      required: [ranAt, filed, entries, warnings, tickets]
       properties:
         ranAt:
           $ref: "#/components/schemas/Instant"
@@ -778,13 +846,14 @@ components:
             $ref: "#/components/schemas/TicketDto"
     ScanDto:
       type: object
+      required: [id, scope, repository, trigger, status, startedAt, finishedAt, message]
       properties:
         id:
           $ref: "#/components/schemas/UUID"
         scope:
           type: string
         repository:
-          type: string
+          type: [string, "null"]
         trigger:
           type: string
         status:
@@ -792,22 +861,25 @@ components:
         startedAt:
           $ref: "#/components/schemas/Instant"
         finishedAt:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
         message:
-          type: string
+          type: [string, "null"]
     StandingChangeDto:
       type: object
+      required: [ecosystem, name, from, to]
       properties:
         ecosystem:
           type: string
         name:
           type: string
         from:
-          type: string
+          type: [string, "null"]
         to:
           type: string
     StandingEntryDto:
       type: object
+      required: [repository, reason, blockedBy, changes, owedSince]
       properties:
         repository:
           type: string
@@ -822,9 +894,11 @@ components:
           items:
             $ref: "#/components/schemas/StandingChangeDto"
         owedSince:
-          $ref: "#/components/schemas/Instant"
+          type: [string, "null"]
+          format: date-time
     StandingPickDto:
       type: object
+      required: [repository, cycleBroken, blockedBy]
       properties:
         repository:
           type: string
@@ -837,12 +911,18 @@ components:
     StartScanRequest:
       type: object
       properties:
+        # Read as they were sent: a value of another type counts as not given.
         scope:
           type: string
+          description: "INTERNAL, EXTERNAL or ALL, in any case. Default: ALL."
+          x-qits-raw: true
         repository:
           type: string
+          description: "Only this repository. Default: every one."
+          x-qits-raw: true
     TicketDto:
       type: object
+      required: [project, ecosystem, name, ticketId, ticketSlug, openedAt, versions]
       properties:
         project:
           type: string
@@ -850,14 +930,19 @@ components:
           type: string
         name:
           type: string
-        ticketSlug:
+        ticketId:
           type: string
+        ticketSlug:
+          type: [string, "null"]
+        openedAt:
+          $ref: "#/components/schemas/Instant"
         versions:
           type: array
           items:
             type: string
     TraceDto:
       type: object
+      required: [interaction, routes, calls]
       properties:
         interaction:
           type: string
@@ -871,15 +956,16 @@ components:
             $ref: "#/components/schemas/CallDto"
     TransitiveDto:
       type: object
+      required: [ecosystem, name, version, via, behind]
       properties:
         ecosystem:
-          type: string
+          type: [string, "null"]
         name:
-          type: string
+          type: [string, "null"]
         version:
-          type: string
+          type: [string, "null"]
         via:
-          type: string
+          type: [string, "null"]
         behind:
           type: boolean
     UUID:
@@ -888,6 +974,7 @@ components:
       pattern: "[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}"
     UserflowTracesDto:
       type: object
+      required: [consumer, traces, unresolved]
       properties:
         consumer:
           type: string
@@ -949,6 +1036,10 @@ paths:
                 $ref: "#/components/schemas/AdoptionJourneyDto"
         "400":
           description: Both repository and version are required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1003,10 +1094,22 @@ paths:
           description: Not Allowed
         "404":
           description: No such project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "409":
           description: Several projects have the name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "503":
           description: The project could not be looked up in qits-projects
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
       tags:
       - Adoption Controller
       security:
@@ -1099,6 +1202,10 @@ paths:
                 $ref: "#/components/schemas/QueuedDto"
         "400":
           description: "Unknown ecosystem, or no name or version"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1143,6 +1250,11 @@ paths:
         in: query
         schema:
           type: string
+      - name: type
+        description: "Another name for ecosystem. It wins when both are given."
+        in: query
+        schema:
+          type: string
       responses:
         "200":
           description: "The versions, newest release first"
@@ -1154,6 +1266,10 @@ paths:
                   $ref: "#/components/schemas/ArtifactVersionDto"
         "400":
           description: "Unknown ecosystem, or no name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1220,6 +1336,10 @@ paths:
                 $ref: "#/components/schemas/BumpStandingDto"
         "503":
           description: The project's slug or name could not be looked up in qits-projects
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1277,6 +1397,10 @@ paths:
                   $ref: "#/components/schemas/DependencyDto"
         "400":
           description: kind is neither INTERNAL nor EXTERNAL
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1340,6 +1464,10 @@ paths:
                 $ref: "#/components/schemas/DependentsDto"
         "400":
           description: "Unknown ecosystem, or no name"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1373,8 +1501,16 @@ paths:
                 $ref: "#/components/schemas/DeployedPactsDto"
         "400":
           description: No provider named
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "503":
           description: The deployed versions could not be read from qits-deployments or qits-system
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1409,10 +1545,22 @@ paths:
                 $ref: "#/components/schemas/DeployedPactInteractionsDto"
         "400":
           description: No provider named
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "502":
           description: A deployed consumer's pact jar could not be read
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "503":
           description: The deployed versions could not be read from qits-deployments or qits-system
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1472,6 +1620,10 @@ paths:
                 $ref: "#/components/schemas/MemoryLimitsDto"
         "503":
           description: The memory report could not be read from qits-observability
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1501,6 +1653,10 @@ paths:
           description: "The answer would not be complete: the inventory holds no repository\
             \ at all, the deployed versions could not be read, or a deployed or rollback\
             \ release of a repository this inventory holds is not in the release ledger"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1532,6 +1688,10 @@ paths:
         "503":
           description: "The answer would not be complete: every case listDependencyPins\
             \ refuses, and an empty set, which would evict every mirrored tag"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1609,6 +1769,10 @@ paths:
                 $ref: "#/components/schemas/RepositoryDetailDto"
         "404":
           description: No such repository in the inventory
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1755,6 +1919,7 @@ paths:
     get:
       summary: The last SBOM check's report
       operationId: getSbomCheckReport
+      x-qits-raw: "the report, handed on as the check stored it"
       responses:
         "200":
           description: The report
@@ -1764,6 +1929,10 @@ paths:
                 $ref: "#/components/schemas/SbomCheckReportDto"
         "404":
           description: No check has run yet
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1791,6 +1960,10 @@ paths:
                 $ref: "#/components/schemas/SbomCheckReportDto"
         "502":
           description: qits-artifacts could not be asked; nothing stored
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1813,7 +1986,7 @@ paths:
           application/json:
             schema:
               $ref: "#/components/schemas/StartScanRequest"
-        required: true
+        required: false
       responses:
         "202":
           description: Queued
@@ -1823,8 +1996,16 @@ paths:
                 $ref: "#/components/schemas/QueuedDto"
         "400":
           description: Unknown scope
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "503":
           description: The work queue is full; the scan was recorded and closed FAILED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1857,6 +2038,10 @@ paths:
                 $ref: "#/components/schemas/ScanDto"
         "404":
           description: No such scan
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":
@@ -1894,8 +2079,16 @@ paths:
                 $ref: "#/components/schemas/UserflowTracesDto"
         "400":
           description: No consumer named
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "503":
           description: The deployed versions could not be read from qits-deployments or qits-system
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
         "401":
           description: Not Authorized
         "403":

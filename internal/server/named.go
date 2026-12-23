@@ -18,34 +18,30 @@ var (
 )
 
 // projectID is the id of the project ref names, by its slug, name or id. An id
-// passes as it is and costs no call. When ref leads nowhere, the refusal is
-// written.
-func projectID(w http.ResponseWriter, r *http.Request, d Deps, ref string) (string, bool) {
+// passes as it is and costs no call. When ref leads nowhere, the status of the
+// refusal and why.
+func (a *api) projectID(ctx context.Context, ref string) (id string, status int, why string) {
 	ref = strings.TrimSpace(ref)
 	if ref == "" || uuidForm.MatchString(ref) {
-		return ref, true
+		return ref, 0, ""
 	}
 	if !projectForm.MatchString(ref) {
-		writeError(w, http.StatusNotFound, "no such project")
-		return "", false
+		return "", http.StatusNotFound, "no such project"
 	}
-	if d.Projects == nil {
-		writeError(w, http.StatusServiceUnavailable, "qits-projects is not configured; give the project's id")
-		return "", false
+	if a.d.Projects == nil {
+		return "", http.StatusServiceUnavailable, "qits-projects is not configured; give the project's id"
 	}
-	ids, err := d.Projects.ProjectIDs(r.Context(), ref)
+	ids, err := a.d.Projects.ProjectIDs(ctx, ref)
 	switch {
 	case err != nil:
-		logError(r, d.Log, "a project could not be looked up", err)
-		writeError(w, http.StatusServiceUnavailable, "qits-projects could not be asked for the project "+ref+"; try again shortly")
+		logError(ctx, a.d.Log, "a project could not be looked up", err)
+		return "", http.StatusServiceUnavailable, "qits-projects could not be asked for the project " + ref + "; try again shortly"
 	case len(ids) == 0:
-		writeError(w, http.StatusNotFound, "no project "+ref)
+		return "", http.StatusNotFound, "no project " + ref
 	case len(ids) > 1:
-		writeError(w, http.StatusConflict, "several projects are named "+ref+"; give a slug, or one of these ids: "+strings.Join(ids, ", "))
-	default:
-		return ids[0], true
+		return "", http.StatusConflict, "several projects are named " + ref + "; give a slug, or one of these ids: " + strings.Join(ids, ", ")
 	}
-	return "", false
+	return ids[0], 0, ""
 }
 
 // artifactsOf keeps the artifacts a repository releases. It finds the

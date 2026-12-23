@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 )
@@ -56,35 +57,12 @@ type TicketClient interface {
 	Drop(ctx context.Context, ticketID string) error
 }
 
-// EntryDTO is one artifact version without a usable SBOM.
-type EntryDTO struct {
-	Project    string  `json:"project"`
-	Repository *string `json:"repository"`
-	Ecosystem  string  `json:"ecosystem"`
-	Name       string  `json:"name"`
-	Version    string  `json:"version"`
-	Reason     string  `json:"reason"`
-}
-
-// TicketDTO is one open SBOM ticket tracked in mt_sbom_ticket.
-type TicketDTO struct {
-	Project    string    `json:"project"`
-	Ecosystem  string    `json:"ecosystem"`
-	Name       string    `json:"name"`
-	TicketID   string    `json:"ticketId"`
-	TicketSlug *string   `json:"ticketSlug"`
-	OpenedAt   time.Time `json:"openedAt"`
-	Versions   []string  `json:"versions"`
-}
-
-// ReportDTO is the wire shape of GET/POST /maintenance/api/sbom-check.
-type ReportDTO struct {
-	RanAt    time.Time   `json:"ranAt"`
-	Filed    bool        `json:"filed"`
-	Entries  []EntryDTO  `json:"entries"`
-	Warnings []string    `json:"warnings"`
-	Tickets  []TicketDTO `json:"tickets"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	EntryDTO  = apigen.EntryDto2
+	TicketDTO = apigen.TicketDto
+	ReportDTO = apigen.SbomCheckReportDto
+)
 
 type countedFinding struct {
 	row    store.MtArtifact

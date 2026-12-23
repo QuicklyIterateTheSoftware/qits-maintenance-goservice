@@ -270,10 +270,11 @@ func TestStandingOutcomes(t *testing.T) {
 				t.Fatalf("outcome %s %q, want %s containing %q", s.Outcome, s.Summary, c.outcome, c.summary)
 			}
 			for _, f := range []struct {
-				name      string
-				got, want *int
-			}{{"capacity", s.Capacity, c.capacity}, {"free", s.Free, c.free}, {"ciQueued", s.CIQueued, c.ciQueued}} {
-				if (f.got == nil) != (f.want == nil) || (f.got != nil && *f.got != *f.want) {
+				name string
+				got  *int32
+				want *int
+			}{{"capacity", s.Capacity, c.capacity}, {"free", s.Free, c.free}, {"ciQueued", s.CiQueued, c.ciQueued}} {
+				if (f.got == nil) != (f.want == nil) || (f.got != nil && int(*f.got) != *f.want) {
 					t.Fatalf("%s = %v, want %v", f.name, deref(f.got), deref(f.want))
 				}
 			}
@@ -295,7 +296,7 @@ func TestStandingOutcomes(t *testing.T) {
 					t.Fatalf("changes = %+v", ch)
 				}
 			}
-			if s.Owed != wantOwed || len(s.Standing) != wantOwed {
+			if int(s.Owed) != wantOwed || len(s.Standing) != wantOwed {
 				t.Fatalf("owed = %d standing = %d, want %d", s.Owed, len(s.Standing), wantOwed)
 			}
 		})
@@ -304,7 +305,7 @@ func TestStandingOutcomes(t *testing.T) {
 
 func iptr(i int) *int { return &i }
 
-func deref(p *int) any {
+func deref[T any](p *T) any {
 	if p == nil {
 		return nil
 	}

@@ -98,11 +98,11 @@ func TestStandingOf(t *testing.T) {
 			if !reflect.DeepEqual(rows, c.standing) || !reflect.DeepEqual(picks, c.picks) || !reflect.DeepEqual(refused, c.refuse) {
 				t.Errorf("standing %v picks %v refused %v", rows, picks, refused)
 			}
-			if got.Owed != len(c.standing) || got.Held != c.held {
+			if int(got.Owed) != len(c.standing) || int(got.Held) != c.held {
 				t.Errorf("owed %d held %d", got.Owed, got.Held)
 			}
 			if got.Outcome != all.Outcome || got.Summary != all.Summary || !reflect.DeepEqual(got.Capacity, all.Capacity) ||
-				!reflect.DeepEqual(got.Free, all.Free) || !reflect.DeepEqual(got.CIQueued, all.CIQueued) {
+				!reflect.DeepEqual(got.Free, all.Free) || !reflect.DeepEqual(got.CiQueued, all.CiQueued) {
 				t.Errorf("the platform's numbers changed: %+v", got)
 			}
 		})

@@ -180,7 +180,7 @@ func TestInventoryPendingAgreesWithDispatchedChanges(t *testing.T) {
 	}
 	pendingByRepo := map[string]int{}
 	for _, r := range repos {
-		pendingByRepo[r.Name] = r.Pending
+		pendingByRepo[r.Name] = int(r.Pending)
 	}
 
 	rel := tick(t, e, published)

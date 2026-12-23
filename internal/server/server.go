@@ -10,18 +10,19 @@ import (
 	"net/http"
 	"strings"
 
+	"qits.wohlben.eu/qits-integrations-golib/apicall"
 	"qits.wohlben.eu/qits-integrations-golib/apidocs"
 	"qits.wohlben.eu/qits-integrations-golib/auth"
 	"qits.wohlben.eu/qits-integrations-golib/health"
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-maintenance-goservice/docs"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/adoption"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
-	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/reads"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbomcheck"
@@ -99,371 +100,53 @@ func Register(mux Mux, d Deps) {
 	})
 	mux.Handle("/maintenance/q/", http.StripPrefix("/maintenance", q))
 
-	protect := func(roles []string, h http.Handler) http.Handler {
-		if d.Auth != nil {
-			h = d.Auth.Middleware(roles...)(h)
-		}
-		return h
+	require := func(...string) func(http.Handler) http.Handler {
+		return func(next http.Handler) http.Handler { return next }
 	}
-	gate := func(roles []string, goHandler http.HandlerFunc) http.Handler {
-		return protect(roles, goHandler)
+	if d.Auth != nil {
+		require = d.Auth.Middleware
 	}
+	a, gate := &api{d}, apicall.Roles(require, roles)
+	apigen.RegisterAdoptionController(mux, a, gate, a.failed, wire)
+	apigen.RegisterArtifactController(mux, a, gate, a.failed, wire)
+	apigen.RegisterBumpController(mux, a, gate, a.failed, wire)
+	apigen.RegisterDependencyController(mux, a, gate, a.failed, wire)
+	apigen.RegisterDeployedPactsController(mux, a, gate, a.failed, wire)
+	apigen.RegisterMemoryLimitController(mux, a, gate, a.failed, wire)
+	apigen.RegisterPinsController(mux, a, gate, a.failed, wire)
+	apigen.RegisterRepositoryController(mux, a, gate, a.failed, wire)
+	apigen.RegisterSbomCheckController(mux, a, gate, a.failed, wire)
+	apigen.RegisterScanController(mux, a, gate, a.failed, wire)
+	apigen.RegisterUserflowTracesController(mux, a, gate, a.failed, wire)
+}
 
-	// Graph & artifact endpoints implemented natively in PostgreSQL.
-	mux.Handle("GET /maintenance/api/repositories/{name}/downstream", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("name")
-		closure, err := d.Graph.Downstream(r.Context(), name)
-		if err != nil {
-			logError(r, d.Log, "downstream failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to compute downstream closure")
-			return
-		}
-		writeJSON(w, http.StatusOK, closure)
-	}))
+// wire is how callers know this service: text after a body's JSON is left unread.
+var wire = apicall.Options{TextAfterBody: true}
 
-	mux.Handle("GET /maintenance/api/dependencies/dependents", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		eco := strings.TrimSpace(r.URL.Query().Get("ecosystem"))
-		name := strings.TrimSpace(r.URL.Query().Get("name"))
-		if eco == "" || name == "" {
-			writeError(w, http.StatusBadRequest, "ecosystem and name query parameters are required")
-			return
-		}
-		if !knownDependencyEcosystem(eco) {
-			writeError(w, http.StatusBadRequest, "unknown ecosystem '"+eco+"'")
-			return
-		}
-		all := strings.EqualFold(r.URL.Query().Get("all"), "true")
-		resp, err := d.Graph.Dependents(r.Context(), eco, name, all)
-		if err != nil {
-			logError(r, d.Log, "dependents failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to query dependents")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/artifacts", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		items, err := d.Graph.Artifacts(r.Context())
-		if err == nil {
-			items, err = artifactsOf(r.Context(), d.Inventory.Q, items, r.URL.Query().Get("repository"))
-		}
-		if err != nil {
-			logError(r, d.Log, "list artifacts failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to list artifacts")
-			return
-		}
-		writeJSON(w, http.StatusOK, items)
-	}))
-
-	mux.Handle("GET /maintenance/api/artifacts/versions", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		typ := strings.TrimSpace(r.URL.Query().Get("type"))
-		if typ == "" {
-			typ = strings.TrimSpace(r.URL.Query().Get("ecosystem"))
-		}
-		name := strings.TrimSpace(r.URL.Query().Get("name"))
-		if typ == "" || name == "" {
-			writeError(w, http.StatusBadRequest, "type and name query parameters are required")
-			return
-		}
-		if !sbom.Addressable(typ) {
-			writeError(w, http.StatusBadRequest, "unknown ecosystem '"+typ+"'")
-			return
-		}
-		// A Go module is listed by its module path or by its declared name, as an ingest names it.
-		name = d.Sbom.ArtifactName(strings.ToLower(typ), name)
-		items, err := d.Graph.ArtifactVersions(r.Context(), typ, name)
-		if err != nil {
-			logError(r, d.Log, "list artifact versions failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to list artifact versions")
-			return
-		}
-		writeJSON(w, http.StatusOK, items)
-	}))
-
-	mux.Handle("GET /maintenance/api/repositories/{name}/dependents", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("name")
-		resp, err := d.Graph.RepositoryDependents(r.Context(), name)
-		if err != nil {
-			logError(r, d.Log, "repository dependents failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to query repository dependents")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/repositories/{name}/archive-blockers", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("name")
-		resp, err := d.Graph.ArchiveBlockers(r.Context(), name)
-		if err != nil {
-			logError(r, d.Log, "archive blockers failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to compute archive blockers")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/scans/{id}", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		id := r.PathValue("id")
-		resp, err := d.Reads.GetScan(r.Context(), id)
-		if errors.Is(err, reads.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "no such scan: "+id)
-			return
-		}
-		if err != nil {
-			logError(r, d.Log, "get scan failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to read scan")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/sbom-check", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		raw, err := d.Reads.LatestSbomCheckReport(r.Context())
-		if errors.Is(err, reads.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "no sbom check has run yet")
-			return
-		}
-		if err != nil {
-			logError(r, d.Log, "get sbom check failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to read sbom check report")
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		_, _ = w.Write(raw)
-	}))
-
-	// Adoption endpoints (PostgreSQL recursive closure + SQL adoption matching + mt_latest_adoption).
-	mux.Handle("GET /maintenance/api/adoption/by-release", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		repo := strings.TrimSpace(r.URL.Query().Get("repository"))
-		ver := strings.TrimSpace(r.URL.Query().Get("version"))
-		if repo == "" || ver == "" {
-			writeError(w, http.StatusBadRequest, "a by-release lookup names both a repository and a version")
-			return
-		}
-		resp, err := d.Adoption.ByRelease(r.Context(), repo, ver)
-		if err != nil {
-			logError(r, d.Log, "adoption by-release failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to compute release adoption")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/adoption/latest", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		project, ok := projectID(w, r, d, r.URL.Query().Get("project"))
-		if !ok {
-			return
-		}
-		resp, err := d.Adoption.Latest(r.Context(), project)
-		if err != nil {
-			logError(r, d.Log, "adoption latest failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to compute latest adoption")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	// Inventory, dependency, keep-set, and bump read endpoints.
-	mux.Handle("GET /maintenance/api/repositories", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		resp, err := d.Inventory.Repositories(r.Context())
-		if err != nil {
-			logError(r, d.Log, "list repositories failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to list repositories")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/repositories/{name}", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		name := r.PathValue("name")
-		resp, err := d.Inventory.Repository(r.Context(), name)
-		if err != nil {
-			writeInventoryError(w, r, d.Log, "get repository failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/dependencies", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		nameGlob := r.URL.Query().Get("name")
-		if strings.TrimSpace(nameGlob) == "" {
-			nameGlob = "*"
-		}
-		kindRaw := strings.TrimSpace(r.URL.Query().Get("kind"))
-		kind := ""
-		if kindRaw != "" {
-			upper := strings.ToUpper(kindRaw)
-			if upper != pending.KindInternal && upper != pending.KindExternal {
-				writeError(w, http.StatusBadRequest, "kind must be INTERNAL or EXTERNAL, not '"+kindRaw+"'")
-				return
-			}
-			kind = upper
-		}
-		resp, err := d.Inventory.Dependencies(r.Context(), nameGlob, kind)
-		if err != nil {
-			logError(r, d.Log, "list dependencies failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to list dependencies")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/pins", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		resp, err := d.Inventory.Pins(r.Context())
-		if err != nil {
-			writeInventoryError(w, r, d.Log, "list dependency pins failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/pins/images", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		resp, err := d.Inventory.Images(r.Context())
-		if err != nil {
-			writeInventoryError(w, r, d.Log, "list image pins failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("POST /maintenance/api/artifacts/ingest", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Ecosystem string `json:"ecosystem"`
-			Name      string `json:"name"`
-			Version   string `json:"version"`
-		}
-		if r.Body == nil || json.NewDecoder(r.Body).Decode(&req) != nil {
-			writeError(w, http.StatusBadRequest, "an ingest names an ecosystem, a name and a version")
-			return
-		}
-		if !sbom.Addressable(req.Ecosystem) {
-			writeError(w, http.StatusBadRequest, "unknown ecosystem '"+req.Ecosystem+"'")
-			return
-		}
-		typ := strings.ToLower(strings.TrimSpace(req.Ecosystem))
-		name := strings.TrimSpace(req.Name)
-		ver := strings.TrimSpace(req.Version)
-		if name == "" || ver == "" {
-			writeError(w, http.StatusBadRequest, "an ingest names both a name and a version")
-			return
-		}
-		name = d.Sbom.ArtifactName(typ, name)
-		id, err := d.Sbom.Requeue(r.Context(), typ, name, ver, nil)
-		if err != nil {
-			logError(r, d.Log, "ingest artifact sbom failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to queue sbom ingest")
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
-	}))
-
-	mux.Handle("GET /maintenance/api/deployed-pacts", gate(ReadWithCIRoles, func(w http.ResponseWriter, r *http.Request) {
-		provider := r.URL.Query().Get("provider")
-		resp, err := d.DeployedPacts.Of(r.Context(), provider)
-		if err != nil {
-			writeDeployedPactsError(w, r, d.Log, "list deployed pacts failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/deployed-pacts/interactions", gate(ReadWithCIRoles, func(w http.ResponseWriter, r *http.Request) {
-		provider := r.URL.Query().Get("provider")
-		resp, err := d.DeployedPacts.Interactions(r.Context(), provider)
-		if err != nil {
-			writeDeployedPactsError(w, r, d.Log, "list deployed pact interactions failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/userflows/traces", gate(ReadWithCIRoles, func(w http.ResponseWriter, r *http.Request) {
-		consumer := r.URL.Query().Get("consumer")
-		interaction := r.URL.Query().Get("interaction")
-		resp, err := d.DeployedPacts.Traces(r.Context(), consumer, interaction)
-		if err != nil {
-			writeDeployedPactsError(w, r, d.Log, "list userflow traces failed", err)
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("POST /maintenance/api/sbom-check/runs", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {
-		report, err := d.SbomCheck.Run(r.Context())
-		if err != nil {
-			if errors.Is(err, sbomcheck.ErrFailed) {
-				writeError(w, http.StatusBadGateway, err.Error())
-				return
-			}
-			logError(r, d.Log, "run sbom check failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to run sbom check")
-			return
-		}
-		writeJSON(w, http.StatusAccepted, report)
-	}))
-
-	mux.Handle("POST /maintenance/api/scans", gate(WriteRoles, func(w http.ResponseWriter, r *http.Request) {
-		var req struct {
-			Scope      string `json:"scope"`
-			Repository string `json:"repository"`
-		}
-		if r.Body != nil {
-			_ = json.NewDecoder(r.Body).Decode(&req)
-		}
-		scope := strings.ToUpper(strings.TrimSpace(req.Scope))
-		if scope == "" {
-			scope = "ALL"
-		}
-		if scope != "INTERNAL" && scope != "EXTERNAL" && scope != "ALL" {
-			writeError(w, http.StatusBadRequest, "scope must be INTERNAL, EXTERNAL or ALL, not '"+req.Scope+"'")
-			return
-		}
-		id, err := d.Scan.Request(r.Context(), scope, strings.TrimSpace(req.Repository), "MANUAL")
-		if errors.Is(err, scan.ErrQueueFull) {
-			writeError(w, http.StatusServiceUnavailable, "the work queue is full; scan "+id+" was closed FAILED")
-			return
-		}
-		if err != nil {
-			logError(r, d.Log, "request scan failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to queue scan")
-			return
-		}
-		writeJSON(w, http.StatusAccepted, map[string]string{"id": id})
-	}))
-
-	// The memory-limit decisions (qits-3831): a dry run, read-only.
-	mux.Handle("GET /maintenance/api/memory-limits", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		if d.MemoryLimits.Files == nil || d.MemoryLimits.Reports == nil {
-			writeError(w, http.StatusServiceUnavailable, "memory-limit decisions are not configured")
-			return
-		}
-		resp, err := d.MemoryLimits.DecisionsOf(r.Context(), r.URL.Query().Get("repository"), r.URL.Query().Get("application"))
-		if err != nil {
-			logError(r, d.Log, "memory-limit decisions failed", err)
-			writeError(w, http.StatusServiceUnavailable, "memory-limit decisions could not be made: "+err.Error())
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
-
-	mux.Handle("GET /maintenance/api/bumps/standing", gate(ReadRoles, func(w http.ResponseWriter, r *http.Request) {
-		resp, err := d.Bumps.StandingOf(r.Context(), bump.StandingFilter{
-			Project:    r.URL.Query().Get("project"),
-			Repository: r.URL.Query().Get("repository"),
-		})
-		if errors.Is(err, bump.ErrProjectsUnreadable) {
-			logError(r, d.Log, "get bump standing failed", err)
-			writeError(w, http.StatusServiceUnavailable, bump.ErrProjectsUnreadable.Error())
-			return
-		}
-		if err != nil {
-			logError(r, d.Log, "get bump standing failed", err)
-			writeError(w, http.StatusInternalServerError, "failed to compute bump standing")
-			return
-		}
-		writeJSON(w, http.StatusOK, resp)
-	}))
+var roles = map[apicall.Operation][]string{
+	apigen.OpGetAdoptionByRelease:         ReadRoles,
+	apigen.OpListLatestAdoption:           ReadRoles,
+	apigen.OpListArtifacts:                ReadRoles,
+	apigen.OpListArtifactVersions:         ReadRoles,
+	apigen.OpIngestArtifactSbom:           WriteRoles,
+	apigen.OpGetBumpStanding:              ReadRoles,
+	apigen.OpListDependencies:             ReadRoles,
+	apigen.OpListDependencyDependents:     ReadRoles,
+	apigen.OpListDeployedPacts:            ReadWithCIRoles,
+	apigen.OpListDeployedPactInteractions: ReadWithCIRoles,
+	apigen.OpListUserflowTraces:           ReadWithCIRoles,
+	apigen.OpGetMemoryLimits:              ReadRoles,
+	apigen.OpListDependencyPins:           ReadRoles,
+	apigen.OpListImagePins:                ReadRoles,
+	apigen.OpListRepositories:             ReadRoles,
+	apigen.OpGetRepository:                ReadRoles,
+	apigen.OpGetRepositoryArchiveBlockers: ReadRoles,
+	apigen.OpListRepositoryDependents:     ReadRoles,
+	apigen.OpGetRepositoryDownstream:      ReadRoles,
+	apigen.OpGetSbomCheckReport:           ReadRoles,
+	apigen.OpRunSbomCheck:                 WriteRoles,
+	apigen.OpRequestScan:                  WriteRoles,
+	apigen.OpGetScan:                      ReadRoles,
 }
 
 // knownDependencyEcosystem reports whether eco names an ecosystem a dependency
@@ -472,34 +155,51 @@ func knownDependencyEcosystem(eco string) bool {
 	return sbom.Addressable(eco) || strings.EqualFold(strings.TrimSpace(eco), version.EcosystemGitlink)
 }
 
-func writeDeployedPactsError(w http.ResponseWriter, r *http.Request, log *slog.Logger, msg string, err error) {
-	switch {
-	case errors.Is(err, deployedpacts.ErrBadRequest):
-		writeError(w, http.StatusBadRequest, err.Error())
-	case errors.Is(err, deployedpacts.ErrPactJarUnreadable):
-		writeError(w, http.StatusBadGateway, err.Error())
-	case errors.Is(err, deployedpacts.ErrDeploymentsDown), errors.Is(err, deployedpacts.ErrSystemDown):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-	default:
-		logError(r, log, msg, err)
-		writeError(w, http.StatusInternalServerError, msg)
-	}
+// failure is why an operation answers 500: what is logged, and what the caller reads.
+type failure struct {
+	log, text string
+	err       error
 }
 
-func writeInventoryError(w http.ResponseWriter, r *http.Request, log *slog.Logger, msg string, err error) {
+func (f *failure) Error() string { return f.log + ": " + f.err.Error() }
+func (f *failure) Unwrap() error { return f.err }
+
+// failed is the body of a 500.
+func (a *api) failed(r *http.Request, err error) any {
+	f := &failure{"request failed", "internal server error", err}
+	errors.As(err, &f)
+	logError(r.Context(), a.d.Log, f.log, f.err)
+	return said(f.text)
+}
+
+func said(text string) apigen.Message { return apigen.Message{Message: text} }
+
+// pactsStatus is the status of a refusal of the deployed pacts, 0 for any other error.
+func pactsStatus(err error) int {
+	switch {
+	case errors.Is(err, deployedpacts.ErrBadRequest):
+		return http.StatusBadRequest
+	case errors.Is(err, deployedpacts.ErrPactJarUnreadable):
+		return http.StatusBadGateway
+	case errors.Is(err, deployedpacts.ErrDeploymentsDown), errors.Is(err, deployedpacts.ErrSystemDown):
+		return http.StatusServiceUnavailable
+	}
+	return 0
+}
+
+// inventoryStatus is the status of a refusal of the inventory, 0 for any other error.
+func inventoryStatus(err error) int {
 	switch {
 	case errors.Is(err, inventory.ErrNotFound):
-		writeError(w, http.StatusNotFound, err.Error())
+		return http.StatusNotFound
 	case errors.Is(err, inventory.ErrEmptyInventory),
 		errors.Is(err, inventory.ErrEmptyImageKeepSet),
 		errors.Is(err, inventory.ErrDeploymentsUnanswered),
 		errors.Is(err, deployedpacts.ErrSystemDown), // the keep-set names the deployed pacts
 		errors.Is(err, inventory.ErrUnrecordedDeployment):
-		writeError(w, http.StatusServiceUnavailable, err.Error())
-	default:
-		logError(r, log, msg, err)
-		writeError(w, http.StatusInternalServerError, msg)
+		return http.StatusServiceUnavailable
 	}
+	return 0
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {
@@ -509,18 +209,18 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, map[string]string{"message": message})
+	writeJSON(w, status, said(message))
 }
 
-// logError logs why a door failed r. When r's own caller went away and err is
+// logError logs why a door failed the request of ctx. When its caller went away and err is
 // that cancellation, nothing is broken, so it is logged at debug (qits-4743).
 // A call beneath that was cancelled or timed out while the caller waits stays
 // an error.
-func logError(r *http.Request, log *slog.Logger, msg string, err error) {
+func logError(ctx context.Context, log *slog.Logger, msg string, err error) {
 	if log == nil {
 		return
 	}
-	if errors.Is(r.Context().Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+	if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) {
 		log.Debug(msg, "error", err)
 		return
 	}

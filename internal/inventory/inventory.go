@@ -16,6 +16,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/graph"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
@@ -93,102 +94,19 @@ type ReleaseLedgerHealer interface {
 
 // --- DTOs matching Java wire shapes verbatim ---------------------------------
 
-type GroupDTO struct {
-	Name    string  `json:"name"`
-	Source  string  `json:"source"`
-	Kind    *string `json:"kind"`
-	Branch  string  `json:"branch"`
-	State   string  `json:"state"`
-	HeadSha *string `json:"headSha"`
-	Pending int     `json:"pending"`
-}
-
-type RepositoryDTO struct {
-	Name       string     `json:"name"`
-	Project    *string    `json:"project"`
-	Archetype  *string    `json:"archetype"`
-	LastScanAt *time.Time `json:"lastScanAt"`
-	HeadSha    *string    `json:"headSha"`
-	Status     string     `json:"status"`
-	Message    *string    `json:"message"`
-	Pending    int        `json:"pending"`
-	Groups     []GroupDTO `json:"groups"`
-}
-
-type PinDTO struct {
-	ManifestPath string  `json:"manifestPath"`
-	Ecosystem    string  `json:"ecosystem"`
-	Name         string  `json:"name"`
-	Version      string  `json:"version"`
-	Range        *string `json:"range"`
-	Kind         string  `json:"kind"`
-	Latest       *string `json:"latest"`
-	LatestError  *string `json:"latestError"`
-	Pending      bool    `json:"pending"`
-	// Held: the pin is behind and maintenance.yml holds its name, so no bump
-	// moves it (qits-4318).
-	Held     bool    `json:"held"`
-	Group    *string `json:"group"`
-	Location *string `json:"location"`
-	Scope    string  `json:"scope"`
-}
-
-type RepositoryDetailDTO struct {
-	Name        string             `json:"name"`
-	Project     *string            `json:"project"`
-	Archetype   *string            `json:"archetype"`
-	LastScanAt  *time.Time         `json:"lastScanAt"`
-	HeadSha     *string            `json:"headSha"`
-	Status      string             `json:"status"`
-	Message     *string            `json:"message"`
-	Pending     int                `json:"pending"`
-	Groups      []GroupDTO         `json:"groups"`
-	Pins        []PinDTO           `json:"pins"`
-	Transitives []graph.Transitive `json:"transitives"`
-}
-
-type DependencyPinDTO struct {
-	Repository   string `json:"repository"`
-	Version      string `json:"version"`
-	ManifestPath string `json:"manifestPath"`
-	Pending      bool   `json:"pending"`
-}
-
-type DependencyDTO struct {
-	Ecosystem string             `json:"ecosystem"`
-	Name      string             `json:"name"`
-	Latest    *string            `json:"latest"`
-	CheckedAt *time.Time         `json:"checkedAt"`
-	Error     *string            `json:"error"`
-	Pins      []DependencyPinDTO `json:"pins"`
-}
-
-type RepositoryStateDTO struct {
-	Name       string     `json:"name"`
-	Status     string     `json:"status"`
-	LastScanAt *time.Time `json:"lastScanAt"`
-	HeadSha    *string    `json:"headSha"`
-}
-
-type ArtifactPinDTO struct {
-	Ecosystem    string  `json:"ecosystem"`
-	Name         string  `json:"name"`
-	Version      string  `json:"version"`
-	Repository   string  `json:"repository"`
-	ManifestPath string  `json:"manifestPath"`
-	Via          *string `json:"via"`
-}
-
-type PinSourceDTO struct {
-	GeneratedAt  time.Time            `json:"generatedAt"`
-	Repositories []RepositoryStateDTO `json:"repositories"`
-	Pins         []ArtifactPinDTO     `json:"pins"`
-}
-
-type ImagePinDTO struct {
-	Name    string `json:"name"`
-	Version string `json:"version"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	GroupDTO            = apigen.GroupDto
+	RepositoryDTO       = apigen.RepositoryDto
+	PinDTO              = apigen.PinDto
+	RepositoryDetailDTO = apigen.RepositoryDetailDto
+	DependencyPinDTO    = apigen.DependencyPinDto
+	DependencyDTO       = apigen.DependencyDto
+	RepositoryStateDTO  = apigen.RepositoryStateDto
+	ArtifactPinDTO      = apigen.ArtifactPinDto
+	PinSourceDTO        = apigen.PinSourceDto
+	ImagePinDTO         = apigen.ImagePinDto
+)
 
 type branchInfo struct {
 	branch  string
@@ -337,7 +255,7 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 			HeadSha:    r.HeadSha,
 			Status:     r.Status,
 			Message:    r.Message,
-			Pending:    totalPending,
+			Pending:    int32(totalPending),
 			Groups:     gDTOs,
 		})
 	}
@@ -479,7 +397,7 @@ func (s Service) Repository(ctx context.Context, name string) (RepositoryDetailD
 		HeadSha:     row.HeadSha,
 		Status:      row.Status,
 		Message:     row.Message,
-		Pending:     totalPending,
+		Pending:     int32(totalPending),
 		Groups:      groupDTOs,
 		Pins:        pinDTOs,
 		Transitives: transitives,
@@ -1231,7 +1149,7 @@ func buildGroupDTOs(groupRows []store.MtGroup, branches map[string]branchInfo, p
 			Branch:  branchName,
 			State:   branchState,
 			HeadSha: headSha,
-			Pending: cnt,
+			Pending: int32(cnt),
 		})
 	}
 	return out, total

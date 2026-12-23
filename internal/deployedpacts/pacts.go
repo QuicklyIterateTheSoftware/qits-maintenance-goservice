@@ -21,6 +21,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/manifest"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
@@ -89,76 +90,19 @@ type RunnerReader interface {
 
 // --- DTOs matching Java wire shapes verbatim ---------------------------------
 
-type DeployedPactDTO struct {
-	ConsumerRepository string   `json:"consumerRepository"`
-	GroupID            string   `json:"groupId"`
-	ArtifactID         string   `json:"artifactId"`
-	PactVersion        string   `json:"pactVersion"`
-	DeployedVersions   []string `json:"deployedVersions"`
-}
-
-type DeployedPactsDTO struct {
-	Provider string            `json:"provider"`
-	Pacts    []DeployedPactDTO `json:"pacts"`
-}
-
-type ProviderStateDTO struct {
-	Name   *string           `json:"name"`
-	Params map[string]string `json:"params"`
-}
-
-type InteractionDTO struct {
-	Method         string             `json:"method"`
-	Path           string             `json:"path"`
-	OperationID    *string            `json:"operationId"`
-	ProviderStates []ProviderStateDTO `json:"providerStates"`
-}
-
-type ConsumerPactDTO struct {
-	ConsumerRepository string           `json:"consumerRepository"`
-	PactVersion        string           `json:"pactVersion"`
-	DeployedVersions   []string         `json:"deployedVersions"`
-	Interactions       []InteractionDTO `json:"interactions"`
-}
-
-type DeployedPactInteractionsDTO struct {
-	Provider string            `json:"provider"`
-	Pacts    []ConsumerPactDTO `json:"pacts"`
-}
-
-type PublishedEventDTO struct {
-	Event     string    `json:"event"`
-	Reactions []CallDTO `json:"reactions"`
-	Cycle     bool      `json:"cycle"`
-}
-
-type CallDTO struct {
-	Consumer       string              `json:"consumer"`
-	Provider       string              `json:"provider"`
-	OperationID    *string             `json:"operationId"`
-	Method         string              `json:"method"`
-	Path           string              `json:"path"`
-	States         []string            `json:"states"`
-	PactVersion    string              `json:"pactVersion"`
-	Via            *string             `json:"via"`
-	EventsRecorded bool                `json:"eventsRecorded"`
-	Publishes      []PublishedEventDTO `json:"publishes"`
-	Calls          []CallDTO           `json:"calls"`
-	Unresolved     *string             `json:"unresolved"`
-	Cycle          bool                `json:"cycle"`
-}
-
-type TraceDTO struct {
-	Interaction string    `json:"interaction"`
-	Routes      []string  `json:"routes"`
-	Calls       []CallDTO `json:"calls"`
-}
-
-type UserflowTracesDTO struct {
-	Consumer   string     `json:"consumer"`
-	Traces     []TraceDTO `json:"traces"`
-	Unreadable []string   `json:"unresolved"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	DeployedPactDTO             = apigen.DeployedPactDto
+	DeployedPactsDTO            = apigen.DeployedPactsDto
+	ProviderStateDTO            = apigen.ProviderStateDto
+	InteractionDTO              = apigen.InteractionDto
+	ConsumerPactDTO             = apigen.ConsumerPactDto
+	DeployedPactInteractionsDTO = apigen.DeployedPactInteractionsDto
+	PublishedEventDTO           = apigen.PublishedEventDto
+	CallDTO                     = apigen.CallDto
+	TraceDTO                    = apigen.TraceDto
+	UserflowTracesDTO           = apigen.UserflowTracesDto
+)
 
 // --- Internal parsed jar & index types ---------------------------------------
 
@@ -500,7 +444,7 @@ func (s *Service) Traces(ctx context.Context, consumer, interactionFilter string
 	return UserflowTracesDTO{
 		Consumer:   name,
 		Traces:     traces,
-		Unreadable: sortedKeys(w.unreadableSet),
+		Unresolved: sortedKeys(w.unreadableSet),
 	}, nil
 }
 

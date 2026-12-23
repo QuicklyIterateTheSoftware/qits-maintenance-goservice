@@ -3,7 +3,6 @@ package graph_test
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -249,9 +248,6 @@ func TestDownstreamSaysThatItIsCut(t *testing.T) {
 	if got, want := closureLines(c), "1 z<root\n2 a<z\n"; got != want || !c.Truncated {
 		t.Errorf("cut closure: truncated=%v\n%s", c.Truncated, got)
 	}
-	if raw, _ := json.Marshal(c); !strings.Contains(string(raw), `"truncated":true`) {
-		t.Errorf("the answer does not say that it is cut: %s", raw)
-	}
 	if !strings.Contains(buf.String(), "repository bound") {
 		t.Errorf("expected repository bound WARN log, got %q", buf.String())
 	}
@@ -262,9 +258,8 @@ func TestDownstreamSaysThatItIsCut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, _ := json.Marshal(c)
-	if len(c.Downstream) != 4 || strings.Contains(string(raw), "truncated") || buf.Len() != 0 {
-		t.Errorf("a closure at the bound: log=%q answer=%s", buf.String(), raw)
+	if len(c.Downstream) != 4 || c.Truncated || buf.Len() != 0 {
+		t.Errorf("a complete closure: truncated=%v log=%q\n%s", c.Truncated, buf.String(), closureLines(c))
 	}
 }
 

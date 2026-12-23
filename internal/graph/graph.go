@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 )
 
@@ -21,74 +22,28 @@ const (
 	MaxRepositories = 500
 )
 
-// DownstreamEntry is one repository in a downstream closure.
-type DownstreamEntry struct {
-	Repository string   `json:"repository"`
-	Archetype  *string  `json:"archetype"`
-	Depth      int32    `json:"depth"`
-	Via        []string `json:"via"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	DownstreamEntry              = apigen.EntryDto1
+	Dependent                    = apigen.DependentDto
+	DependentsResponse           = apigen.DependentsDto
+	Transitive                   = apigen.TransitiveDto
+	Artifact                     = apigen.ArtifactDto
+	ArtifactVersion              = apigen.ArtifactVersionDto
+	RepositoryArtifactDependents = apigen.ArtifactDependentsDto
+	RepositoryDependentsResponse = apigen.RepositoryDependentsDto
+	ArchiveBlocker               = apigen.BlockerDto
+	ArchiveBlockersResponse      = apigen.ArchiveBlockersDto
+)
 
-// DownstreamClosure is the JSON wire response for GET /maintenance/api/repositories/{name}/downstream.
+// DownstreamClosure is everything downstream of one repository.
 type DownstreamClosure struct {
-	Repository string            `json:"repository"`
-	CatalogID  *string           `json:"-"` // for the adoption summary
-	Downstream []DownstreamEntry `json:"downstream"`
+	Repository string
+	CatalogID  *string // for the adoption summary
+	Downstream []DownstreamEntry
 	// Truncated says that the repository bound cut the closure: farther repositories
 	// are missing from Downstream. Left out of the answer when it is complete.
-	Truncated bool `json:"truncated,omitempty"`
-}
-
-// Dependent is one dependent artifact in GET /maintenance/api/dependencies/dependents.
-type Dependent struct {
-	ArtifactEcosystem string    `json:"artifactEcosystem"`
-	ArtifactName      string    `json:"artifactName"`
-	ArtifactVersion   string    `json:"artifactVersion"`
-	Repository        *string   `json:"repository"`
-	EmbeddedVersion   *string   `json:"embeddedVersion"`
-	Direct            bool      `json:"direct"`
-	OccurredAt        time.Time `json:"occurredAt"`
-	SbomStatus        string    `json:"sbomStatus"`
-}
-
-// DependentsResponse is the JSON wire response for GET /maintenance/api/dependencies/dependents.
-type DependentsResponse struct {
-	Ecosystem  string      `json:"ecosystem"`
-	Name       string      `json:"name"`
-	Latest     *string     `json:"latest"`
-	Dependents []Dependent `json:"dependents"`
-}
-
-// Transitive is one transitive dependency on a repository detail page.
-type Transitive struct {
-	Ecosystem *string `json:"ecosystem"`
-	Name      *string `json:"name"`
-	Version   *string `json:"version"`
-	Via       *string `json:"via"`
-	Behind    bool    `json:"behind"`
-}
-
-// Artifact is one entry in GET /maintenance/api/artifacts.
-type Artifact struct {
-	Ecosystem      string    `json:"ecosystem"`
-	Name           string    `json:"name"`
-	Repository     *string   `json:"repository"`
-	Latest         *string   `json:"latest"`
-	Version        string    `json:"version"`
-	OccurredAt     time.Time `json:"occurredAt"`
-	SbomStatus     string    `json:"sbomStatus"`
-	DependentCount int32     `json:"dependentCount"`
-	BehindCount    int32     `json:"behindCount"`
-}
-
-// ArtifactVersion is one entry in GET /maintenance/api/artifacts/versions.
-type ArtifactVersion struct {
-	Version    string     `json:"version"`
-	Repository *string    `json:"repository"`
-	OccurredAt time.Time  `json:"occurredAt"`
-	SbomStatus string     `json:"sbomStatus"`
-	SbomError  *string    `json:"sbomError"`
-	IngestedAt *time.Time `json:"ingestedAt"`
+	Truncated bool
 }
 
 // Service serves dependency graph reads and refreshes derived graph tables in PostgreSQL.
@@ -319,34 +274,6 @@ func nullableText(s string) *string {
 		return nil
 	}
 	return &s
-}
-
-// RepositoryArtifactDependents is one artifact entry in GET /maintenance/api/repositories/{name}/dependents.
-type RepositoryArtifactDependents struct {
-	Ecosystem  string      `json:"ecosystem"`
-	Name       string      `json:"name"`
-	Latest     *string     `json:"latest"`
-	Dependents []Dependent `json:"dependents"`
-}
-
-// RepositoryDependentsResponse is the JSON wire response for GET /maintenance/api/repositories/{name}/dependents.
-type RepositoryDependentsResponse struct {
-	Repository string                         `json:"repository"`
-	Artifacts  []RepositoryArtifactDependents `json:"artifacts"`
-}
-
-// ArchiveBlocker is one blocking consumer in GET /maintenance/api/repositories/{name}/archive-blockers.
-type ArchiveBlocker struct {
-	Repository string   `json:"repository"`
-	Pacts      bool     `json:"pacts"`
-	Pins       []string `json:"pins"`
-}
-
-// ArchiveBlockersResponse is the JSON wire response for GET /maintenance/api/repositories/{name}/archive-blockers.
-type ArchiveBlockersResponse struct {
-	Repository string           `json:"repository"`
-	Blocked    bool             `json:"blocked"`
-	Blockers   []ArchiveBlocker `json:"blockers"`
 }
 
 // RepositoryDependents answers GET /maintenance/api/repositories/{name}/dependents from PostgreSQL.

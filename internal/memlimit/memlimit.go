@@ -218,50 +218,50 @@ type Input struct {
 
 // Window is the days a decision read.
 type Window struct {
-	From  string `json:"from"`
-	Until string `json:"until"`
+	From  string
+	Until string
 }
 
 // Decision is the rule's answer for one application.
 type Decision struct {
-	Repository  string `json:"repository"`
-	File        string `json:"file"`
-	Application string `json:"application"`
+	Repository  string
+	File        string
+	Application string
 	// Current is the declared limit as the file spells it, null when none.
-	Current      *string `json:"current"`
-	CurrentBytes *int64  `json:"currentBytes"`
+	Current      *string
+	CurrentBytes *int64
 	// Proposed is the step the rule would write, null when it writes nothing.
-	Proposed      *string `json:"proposed"`
-	ProposedBytes *int64  `json:"proposedBytes"`
+	Proposed      *string
+	ProposedBytes *int64
 	// Step is the step the measurements ask for, proposed or not.
-	Step        *string `json:"step"`
-	Reason      Reason  `json:"reason"`
-	HeldBecause *string `json:"heldBecause"`
+	Step        *string
+	Reason      Reason
+	HeldBecause *string
 	// Explanation says in a sentence why, for a person and for the commit.
-	Explanation string `json:"explanation"`
+	Explanation string
 	// PeakBytes is memory.peak (page cache included) over the window, shown
 	// only; WorkingSetPeakBytes is the daily anonymous-memory maximum the
 	// rule judges; EffectivePeakBytes is what the rule took as the peak, the
 	// limit itself for a version that was OOM-killed or squeezed.
-	PeakBytes           *int64 `json:"peakBytes"`
-	WorkingSetPeakBytes *int64 `json:"workingSetPeakBytes"`
-	EffectivePeakBytes  *int64 `json:"effectivePeakBytes"`
+	PeakBytes           *int64
+	WorkingSetPeakBytes *int64
+	EffectivePeakBytes  *int64
 	// HeadroomBytes is the declared limit less the working-set peak.
-	HeadroomBytes *int64 `json:"headroomBytes"`
-	OOMKills      int64  `json:"oomKills"`
-	LimitHits     int64  `json:"limitHits"`
-	SqueezedDays  int    `json:"squeezedDays"`
-	Window        Window `json:"window"`
+	HeadroomBytes *int64
+	OOMKills      int64
+	LimitHits     int64
+	SqueezedDays  int
+	Window        Window
 	// Version is the newest version and VersionFirstSeenAt when it was first
 	// seen; FirstSeenEstimated says the sighting predates the column and the
 	// end of its first day stands in. GateOpensAt is 24 h after that.
-	Version            *string `json:"version"`
-	VersionFirstSeenAt *string `json:"versionFirstSeenAt"`
-	FirstSeenEstimated bool    `json:"firstSeenEstimated"`
-	GateOpensAt        *string `json:"gateOpensAt"`
-	Floor              *string `json:"floor"`
+	Version            *string
+	VersionFirstSeenAt *string
+	FirstSeenEstimated bool
+	GateOpensAt        *string
+	Floor              *string
 	// Problem says what in the repository's files could not be read as written.
-	Problem *string `json:"problem"`
+	Problem *string
 }
 
 // Raises reports whether d proposes a higher limit.
@@ -611,14 +611,14 @@ func mibString(b int64) string {
 // Budget bounds raises: the summed declared limits may not pass Bytes after a
 // raise, and no single limit may pass MaxLimit.
 type Budget struct {
-	NodeBytes int64 `json:"nodeBytes"`
-	Percent   int   `json:"percent"`
-	Bytes     int64 `json:"budgetBytes"`
-	MaxLimit  int64 `json:"maxLimitBytes"`
+	NodeBytes int64
+	Percent   int
+	Bytes     int64
+	MaxLimit  int64
 	// DeclaredBytes is the sum of every declared limit before any raise;
 	// AfterRaisesBytes the sum with every raise that fits.
-	DeclaredBytes    int64 `json:"declaredBytes"`
-	AfterRaisesBytes int64 `json:"afterRaisesBytes"`
+	DeclaredBytes    int64
+	AfterRaisesBytes int64
 }
 
 // NewBudget is percent of nodeBytes, with maxLimit per service.

@@ -10,23 +10,17 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 )
 
 // ErrNotFound signals a 404 entity lookup miss.
 var ErrNotFound = errors.New("not found")
 
-// ScanDTO matches GET /maintenance/api/scans/{id}.
-type ScanDTO struct {
-	ID         string     `json:"id"`
-	Scope      string     `json:"scope"`
-	Repository *string    `json:"repository"`
-	Trigger    string     `json:"trigger"`
-	Status     string     `json:"status"`
-	StartedAt  time.Time  `json:"startedAt"`
-	FinishedAt *time.Time `json:"finishedAt"`
-	Message    *string    `json:"message"`
-}
+// The answers, as docs/openapi.yml has them.
+type (
+	ScanDTO = apigen.ScanDto
+)
 
 // Service serves PostgreSQL operational reads.
 type Service struct {
