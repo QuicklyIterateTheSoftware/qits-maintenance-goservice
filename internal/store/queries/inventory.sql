@@ -304,6 +304,27 @@ FROM newest_docker n
 LEFT JOIN spelling_map sm ON sm.spelling = n.repository
 ORDER BY n.name ASC;
 
+-- name: ListCheckoutRunReleases :many
+-- The newest release of every command line tool whose releases carry nothing but
+-- contracts: a person runs it from a clone of its main, so no deployment, pin or
+-- image names the version in use (qits-4840).
+SELECT DISTINCT ON (r.name)
+    r.name AS repository,
+    rel.version
+FROM mt_repository r
+JOIN mt_release rel ON rel.repository = r.name
+WHERE UPPER(COALESCE(r.archetype, '')) = 'CLI'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM mt_repository s
+      JOIN mt_artifact a ON a.repository IN (s.name, s.catalog_id)
+      WHERE (s.name = r.name OR (btrim(r.catalog_id) <> '' AND s.catalog_id = r.catalog_id))
+        AND LOWER(COALESCE(a.section, '')) <> 'contracts'
+        AND a.name NOT LIKE '%-golden-masters'
+        AND NOT (LOWER(a.ecosystem) = 'maven' AND a.name LIKE 'eu.wohlben.qits:%-pacts-%')
+  )
+ORDER BY r.name ASC, rel.occurred_at DESC, rel.version DESC;
+
 -- name: ListArtifactsOfReleasesByEcosystem :many
 SELECT version, name
 FROM mt_artifact

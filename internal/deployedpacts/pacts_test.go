@@ -550,7 +550,7 @@ func TestOfEdgeCases(t *testing.T) {
 			t.Fatalf("got %+v", got)
 		}
 	})
-	for _, q := range []string{"ListRepositories", "ListArtifactsNamedWithSuffix", "ListApplicationProducers", "ListInternalRegistryPins", "ListCarrierProducers", "ListRepositorySpellings", "ListArtifactsOfReleasesByEcosystem"} {
+	for _, q := range []string{"ListRepositories", "ListArtifactsNamedWithSuffix", "ListApplicationProducers", "ListInternalRegistryPins", "ListCarrierProducers", "ListRepositorySpellings", "ListArtifactsOfReleasesByEcosystem", "ListCheckoutRunReleases"} {
 		t.Run("store failure "+q, func(t *testing.T) {
 			f := newFixture(t)
 			seedOf(f)
