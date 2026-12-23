@@ -3,6 +3,7 @@ package manifest
 import (
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
@@ -117,5 +118,27 @@ func TestParseGradleCatalogOfTheLandingApp(t *testing.T) {
 func TestParseGradleCatalogMalformed(t *testing.T) {
 	if pins := ParseGradleCatalog("gradle/libs.versions.toml", "[libraries\n", allRules); pins != nil {
 		t.Errorf("got %+v", pins)
+	}
+}
+
+// The parser's memory grows with the square of the nesting, so a catalog
+// nested deeper than any real one is not parsed.
+func TestParseGradleCatalogBoundsWhatItParses(t *testing.T) {
+	const good = "[libraries]\nx = \"eu.wohlben.qits:x:1.0\" # a.b.c.d.e.f.g.h.i.j.k\n"
+	if pins := ParseGradleCatalog("gradle/libs.versions.toml", good, allRules); len(pins) != 1 {
+		t.Fatalf("pins = %+v", pins)
+	}
+	for name, more := range map[string]string{
+		"a long dotted key":   strings.Repeat("a.", 1<<17) + "a = 1\n",
+		"deep tables":         "a = " + strings.Repeat("{\"a\"=", 1<<17),
+		"a multi-line string": "y = \"\"\"eu.wohlben.qits:y:1.0\"\"\"\n",
+		"an oversized file":   strings.Repeat(" ", maxCatalogBytes),
+	} {
+		if parsableCatalog(good + more) {
+			t.Errorf("%s: parsed", name)
+		}
+		if pins := ParseGradleCatalog("gradle/libs.versions.toml", good+more, allRules); pins != nil {
+			t.Errorf("%s: pins = %+v", name, pins)
+		}
 	}
 }

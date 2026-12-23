@@ -23,6 +23,14 @@ func IsGradleCatalog(path string) bool {
 // pin's readable version is taken in.
 var richVersionKeys = []string{"strictly", "require", "prefer", "reject", "rejectAll"}
 
+const (
+	// maxCatalogBytes bounds the catalog the parser is given.
+	maxCatalogBytes = 1 << 20
+	// maxCatalogDepth bounds the brackets and the dotted keys of a catalog:
+	// the parser's memory grows with the square of either.
+	maxCatalogDepth = 8
+)
+
 // catalogVersion is the version of one library entry as read.
 type catalogVersion struct {
 	value      string
@@ -41,8 +49,12 @@ type catalogVersion struct {
 // inline rich version it is the first string of strictly, require and prefer,
 // else "rich version". The "1.0!!" shorthand of strictly is rich too.
 //
-// [plugins] and [bundles] give no pins. A malformed entry is skipped.
+// [plugins] and [bundles] give no pins. A malformed entry is skipped. A file
+// that is no TOML, or that parsableCatalog refuses, gives no pin at all.
 func ParseGradleCatalog(manifestPath, content string, rules OwnershipRules) []ParsedPin {
+	if !parsableCatalog(content) {
+		return nil
+	}
 	var doc map[string]any
 	if _, err := toml.Decode(content, &doc); err != nil {
 		return nil
@@ -82,6 +94,51 @@ func ParseGradleCatalog(manifestPath, content string, rules OwnershipRules) []Pa
 		})
 	}
 	return pins
+}
+
+// parsableCatalog says whether the parser may read content. It refuses what no
+// catalog needs: a file over maxCatalogBytes, a multi-line string, and brackets
+// or a dotted key nested deeper than maxCatalogDepth. qits-release-service's bump
+// refuses the same.
+func parsableCatalog(content string) bool {
+	if len(content) > maxCatalogBytes {
+		return false
+	}
+	var quote byte
+	depth, dots, comment := 0, 0, false
+	for i := 0; i < len(content); i++ {
+		c := content[i]
+		switch {
+		case c == '\n':
+			quote, dots, comment = 0, 0, false
+		case comment:
+		case quote != 0:
+			if c == '\\' && quote == '"' {
+				i++
+			} else if c == quote {
+				quote = 0
+			}
+		case c == '#':
+			comment = true
+		case c == '"' || c == '\'':
+			if i+2 < len(content) && content[i+1] == c && content[i+2] == c {
+				return false
+			}
+			quote = c
+		case c == '[' || c == '{':
+			depth++
+		case c == ']' || c == '}':
+			depth--
+		case c == '.':
+			dots++
+		case c == ',' || c == '=':
+			dots = 0
+		}
+		if depth > maxCatalogDepth || dots > maxCatalogDepth {
+			return false
+		}
+	}
+	return true
 }
 
 // catalogLibrary reads one [libraries] entry: the "group:artifact:version"
