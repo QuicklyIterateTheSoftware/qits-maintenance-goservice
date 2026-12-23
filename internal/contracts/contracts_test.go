@@ -141,6 +141,20 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 				return nil
 			},
 		},
+		// The runner versions whose pacts count as deployed (qits-4737).
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("listDeployedPacts"),
+			State:       "targets with runner image pins exist",
+			OperationID: "listRunnerImagePins",
+			Client:      peersGetClient,
+			Consumes:    []string{"pins[*].image", "pins[*].version"},
+			AnyLength:   []string{"pins"}, // one per image and tag the targets keep
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{SystemURL: base}}
+				_, err := c.RunnerVersions(ctx)
+				return err
+			},
+		},
 	)
 }
 
