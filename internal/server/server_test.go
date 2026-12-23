@@ -250,6 +250,20 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 		}
 	})
 
+	// qits-orchestrator retries a 503 of the keep-set, not a 500 (qits-4737).
+	t.Run("qits-system answering garbage", func(t *testing.T) {
+		env.Peers.Answer("/system/api/pins", "not json")
+		defer env.Peers.Reset()
+		exec(t, env, `
+			INSERT INTO mt_artifact (id, ecosystem, name, version, repository, occurred_at, sbom_status)
+			VALUES ($1, 'maven', 'eu.wohlben.qits:qits-c-service-pacts-qits-p-service', '2026.1101.1', 'qits-c-service', now(), 'INGESTED')`,
+			uuid.NewString())
+		status, body := reader.get("/maintenance/api/pins")
+		if status != http.StatusServiceUnavailable || !strings.Contains(message(t, body), "qits-system") {
+			t.Fatalf("%d %s", status, body)
+		}
+	})
+
 	t.Run("an ingest is queued", func(t *testing.T) {
 		status, body := writer.post("/maintenance/api/artifacts/ingest",
 			`{"ecosystem":"MAVEN","name":" `+artifactNm+` ","version":"2026.902.1"}`)

@@ -190,6 +190,11 @@ func (f *FakePeers) Reset() {
 			ContentType: "application/json",
 			Body:        []byte(`{"pins":[]}`),
 		},
+		"/system/api/pins": {
+			Status:      http.StatusOK,
+			ContentType: "application/json",
+			Body:        []byte(`{"pins":[]}`),
+		},
 	}
 }
 
@@ -337,6 +342,7 @@ func Start(t *testing.T) *Env {
 	deployedPactsSvc := &deployedpacts.Service{
 		Q:        queries,
 		Deployed: peerClient,
+		Runners:  peerClient,
 		Jars:     peerClient,
 		GitHost:  peerClient,
 		Log:      log,

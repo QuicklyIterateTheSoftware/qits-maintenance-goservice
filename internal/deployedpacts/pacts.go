@@ -41,6 +41,7 @@ const (
 var (
 	ErrBadRequest        = errors.New("bad request")
 	ErrDeploymentsDown   = errors.New("qits-deployments unanswered")
+	ErrSystemDown        = errors.New("qits-system unanswered")
 	ErrPactJarUnreadable = errors.New("pact jar unreadable")
 )
 
@@ -77,6 +78,13 @@ type BlobLookup struct {
 // ReleaseBlobReader reads .config/qits/release.yml at refs/tags/<version> from githost.
 type ReleaseBlobReader interface {
 	ReadBlob(ctx context.Context, project, repo, ref, path string) BlobLookup
+}
+
+// RunnerReader reads the target-runner versions by image (qits/<name>, no
+// registry host) from qits-system: those that run on a target, and those pinned
+// for the service or a target, which run after the next move.
+type RunnerReader interface {
+	RunnerVersions(ctx context.Context) (map[string][]string, error)
 }
 
 // --- DTOs matching Java wire shapes verbatim ---------------------------------
@@ -190,6 +198,7 @@ func (idx gmIndex) isRead() bool { return idx.coordinate != "" && idx.reason == 
 type Service struct {
 	Q        *store.Queries
 	Deployed inventory.DeployedReader
+	Runners  RunnerReader
 	Jars     JarFetcher
 	GitHost  ReleaseBlobReader
 	Clock    func() time.Time
@@ -839,6 +848,19 @@ func (s *Service) readDeployed(ctx context.Context) (map[string][]string, error)
 	return byApp, nil
 }
 
+// readRunners fails like readDeployed: without the runner versions the answer
+// would lack their pacts, and a provider would release unchecked (qits-4737).
+func (s *Service) readRunners(ctx context.Context) (map[string][]string, error) {
+	if s.Runners == nil {
+		return map[string][]string{}, nil
+	}
+	byImage, err := s.Runners.RunnerVersions(ctx)
+	if err != nil {
+		return nil, &DomainError{Kind: ErrSystemDown, Message: err.Error()}
+	}
+	return byImage, nil
+}
+
 func (s *Service) deployedByRepository(ctx context.Context, byApp map[string][]string) (map[string][]string, error) {
 	byRepoSet := make(map[string]map[string]bool)
 	add := func(repo, ver string) {
@@ -848,17 +870,37 @@ func (s *Service) deployedByRepository(ctx context.Context, byApp map[string][]s
 		byRepoSet[repo][ver] = true
 	}
 
+	runners, err := s.readRunners(ctx)
+	if err != nil {
+		return nil, err
+	}
 	appProdRows, err := s.Q.ListApplicationProducers(ctx)
 	if err != nil {
 		return nil, err
 	}
+	published := make(map[string]bool, len(appProdRows))
 	for _, ap := range appProdRows {
+		published[ap.PackageName] = true
+		// The runners are no application of qits-deployments: qits-system starts
+		// them on the targets from their image. A runner reports no image, so a
+		// version may be listed under both; stillDeclared drops it for the
+		// repository that never released it.
+		for _, ver := range runners[ap.PackageName] {
+			add(ap.Repository, ver)
+		}
 		appName := inventory.ApplicationOf(ap.PackageName)
 		if appName == "" || ap.Repository == "" {
 			continue
 		}
 		for _, ver := range byApp[appName] {
 			add(ap.Repository, ver)
+		}
+	}
+
+	// An image no release published has no repository, so no pacts to name.
+	for image, vers := range runners {
+		if !published[image] && s.Log != nil {
+			s.Log.WarnContext(ctx, "no release is known to publish this runner image; its versions count for no repository", "image", image, "versions", vers)
 		}
 	}
 

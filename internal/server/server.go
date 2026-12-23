@@ -478,7 +478,7 @@ func writeDeployedPactsError(w http.ResponseWriter, r *http.Request, log *slog.L
 		writeError(w, http.StatusBadRequest, err.Error())
 	case errors.Is(err, deployedpacts.ErrPactJarUnreadable):
 		writeError(w, http.StatusBadGateway, err.Error())
-	case errors.Is(err, deployedpacts.ErrDeploymentsDown):
+	case errors.Is(err, deployedpacts.ErrDeploymentsDown), errors.Is(err, deployedpacts.ErrSystemDown):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:
 		logError(r, log, msg, err)
@@ -493,6 +493,7 @@ func writeInventoryError(w http.ResponseWriter, r *http.Request, log *slog.Logge
 	case errors.Is(err, inventory.ErrEmptyInventory),
 		errors.Is(err, inventory.ErrEmptyImageKeepSet),
 		errors.Is(err, inventory.ErrDeploymentsUnanswered),
+		errors.Is(err, deployedpacts.ErrSystemDown), // the keep-set names the deployed pacts
 		errors.Is(err, inventory.ErrUnrecordedDeployment):
 		writeError(w, http.StatusServiceUnavailable, err.Error())
 	default:

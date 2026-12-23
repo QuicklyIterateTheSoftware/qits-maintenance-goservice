@@ -82,3 +82,20 @@ func TestJavaDeployedPactsApi_ADeployerThatCannotAnswerIsARefusal(t *testing.T) 
 		})
 	}
 }
+
+// Without the runner versions the answer would lack their pacts, so an
+// unreadable qits-system is a refusal like an unreadable deployer (qits-4737).
+func TestDeployedPactsRefuseWhenQitsSystemCannotAnswer(t *testing.T) {
+	env := testkit.Start(t)
+	eJPSeedPact(t, env)
+	env.Peers.Answer("/system/api/pins", "not json")
+	reader := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:agent")}
+	for _, path := range []string{eJPDeployedPacts, eJPInteractions, eJPTraces} {
+		t.Run(path, func(t *testing.T) {
+			status, body := reader.get(path)
+			if status != http.StatusServiceUnavailable || !strings.Contains(message(t, body), "qits-system") {
+				t.Fatalf("%d %s", status, body)
+			}
+		})
+	}
+}

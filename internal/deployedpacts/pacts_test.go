@@ -40,6 +40,15 @@ func (f *fakeDeployed) ByApplication(context.Context) (map[string][]string, erro
 	return f.byApp, f.err
 }
 
+type fakeRunners struct {
+	byImage map[string][]string
+	err     error
+}
+
+func (f *fakeRunners) RunnerVersions(context.Context) (map[string][]string, error) {
+	return f.byImage, f.err
+}
+
 type fakeJars struct {
 	mu       sync.Mutex
 	jars     map[string][]byte // artifactID:version

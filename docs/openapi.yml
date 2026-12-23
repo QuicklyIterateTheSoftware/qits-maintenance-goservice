@@ -1382,7 +1382,7 @@ paths:
         "400":
           description: No provider named
         "503":
-          description: The deployed versions could not be read from qits-deployments
+          description: The deployed versions could not be read from qits-deployments or qits-system
         "401":
           description: Not Authorized
         "403":
@@ -1420,7 +1420,7 @@ paths:
         "502":
           description: A deployed consumer's pact jar could not be read
         "503":
-          description: The deployed versions could not be read from qits-deployments
+          description: The deployed versions could not be read from qits-deployments or qits-system
         "401":
           description: Not Authorized
         "403":
@@ -1903,7 +1903,7 @@ paths:
         "400":
           description: No consumer named
         "503":
-          description: The deployed versions could not be read from qits-deployments
+          description: The deployed versions could not be read from qits-deployments or qits-system
         "401":
           description: Not Authorized
         "403":
