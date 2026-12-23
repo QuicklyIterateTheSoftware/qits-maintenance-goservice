@@ -691,6 +691,7 @@ func (w *traceWalk) buildCall(k callKey, group []traceEntry, path []string, dept
 			Method: first.traced.interaction.Method, Path: first.traced.interaction.Path,
 			States: states, PactVersion: bestPactVer, Via: viaPtr, EventsRecorded: recorded,
 			Publishes: []PublishedEventDTO{}, Calls: []CallDTO{}, Cycle: true,
+			Unresolved: nil,
 		}, nil
 	}
 	if depth > TraceDepthCap {
@@ -700,6 +701,7 @@ func (w *traceWalk) buildCall(k callKey, group []traceEntry, path []string, dept
 			Method: first.traced.interaction.Method, Path: first.traced.interaction.Path,
 			States: states, PactVersion: bestPactVer, Via: viaPtr, EventsRecorded: recorded,
 			Publishes: []PublishedEventDTO{}, Calls: []CallDTO{}, Unresolved: &d,
+			Cycle: false,
 		}, nil
 	}
 

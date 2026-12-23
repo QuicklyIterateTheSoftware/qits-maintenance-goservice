@@ -206,11 +206,12 @@ func (j *journey) asks(entry graph.DownstreamEntry) []ask {
 // advance adds entry as an adopter, and what it passes on when it adopted.
 func (j *journey) advance(ctx context.Context, entry graph.DownstreamEntry, status string, found map[ask]*match, h *histories) error {
 	adopter := AdopterDTO{
-		Repository: entry.Repository,
-		Archetype:  entry.Archetype,
-		Depth:      entry.Depth,
-		Via:        entry.Via,
-		State:      StatePending,
+		Repository:       entry.Repository,
+		Archetype:        entry.Archetype,
+		Depth:            entry.Depth,
+		Via:              entry.Via,
+		State:            StatePending,
+		RepositoryStatus: nil, AdoptedVersion: nil, AdoptedAt: nil,
 	}
 	if status != "" {
 		adopter.RepositoryStatus = &status
@@ -290,7 +291,7 @@ func (s Service) cachedLatest(ctx context.Context, project string) (dto LatestDT
 	}
 	cached, err := s.Q.GetLatestAdoption(ctx, project)
 	if err != nil || cached.InputsGeneration != gen || json.Unmarshal([]byte(cached.Answer), &dto) != nil {
-		return LatestDTO{}, gen, false, nil
+		return LatestDTO{Repositories: nil}, gen, false, nil
 	}
 	if dto.Repositories == nil {
 		dto.Repositories = []LatestEntryDTO{}
