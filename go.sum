@@ -149,5 +149,5 @@ qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261224.1624 h1:5GpMw
 qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261224.1624/go.mod h1:TK3Kb+0pNOmi3qmuuzIhzm0aQ5oRnPSs8rkA1qwRlMc=
 qits.wohlben.eu/qits-release-golden-masters v0.20261223.112808 h1:AdDwwpRbMqcgPp9SCAWVOFCE6tn8kSgInBmsYGheIPU=
 qits.wohlben.eu/qits-release-golden-masters v0.20261223.112808/go.mod h1:JMMGWRRDEzylo8OPoTt4WH3gcuG+eOiZZTXpGRVDBYw=
-qits.wohlben.eu/qits-system-golden-masters v0.20261223.213716 h1:Gx+I5xUnhftKbO5dhieJwLWuCI3uP7xpCBRWVFSQ4wM=
-qits.wohlben.eu/qits-system-golden-masters v0.20261223.213716/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
+qits.wohlben.eu/qits-system-golden-masters v0.20261224.2216 h1:pnXtFiOVLcgz+q8cKPA/gYsG8TKGpMdwCQgGBZWUGi8=
+qits.wohlben.eu/qits-system-golden-masters v0.20261224.2216/go.mod h1:OwHtCpguTY0POF1QxZp+uCFvVXN5nEK4BBrxcI0YY20=
