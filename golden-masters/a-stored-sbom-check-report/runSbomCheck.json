@@ -4,6 +4,7 @@
   "entries": [
     {
       "project": "qits",
+      "projectSlug": "qits",
       "repository": "contract-service",
       "ecosystem": "maven",
       "name": "eu.wohlben.qits:contract-no-sbom",

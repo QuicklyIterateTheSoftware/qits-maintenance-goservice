@@ -229,3 +229,13 @@ SELECT f.* FROM mt_deployment_file f
 JOIN mt_repository r ON r.name = f.repository
 WHERE r.status = 'OK'
 ORDER BY f.repository ASC, f.path ASC;
+
+-- name: UpsertProjects :exec
+-- The projects the catalog names: ids[n] has slugs[n]. An id may stand once.
+INSERT INTO mt_project (id, slug)
+SELECT unnest(sqlc.arg(ids)::text[]), unnest(sqlc.arg(slugs)::text[])
+ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug
+WHERE mt_project.slug <> EXCLUDED.slug;
+
+-- name: ListProjects :many
+SELECT * FROM mt_project ORDER BY id ASC;

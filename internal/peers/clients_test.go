@@ -481,8 +481,8 @@ func TestScanRepoAdapterDelegates(t *testing.T) {
 func TestListRepositories(t *testing.T) {
 	const route = "GET /githost/api/repository-records"
 	p := newPeer(t, map[string]reply{route: {body: `{"repositories":[
-		{"id":" id-1 ","name":" qits-ci-service ","projectId":" qits ","archetype":" SERVICE ","mainBranch":" trunk ","declared":false,"archived":true},
-		{"id":"id-2","name":"lib","project":"other"},
+		{"id":" id-1 ","name":" qits-ci-service ","projectId":" qits ","projectSlug":" qits-slug ","archetype":" SERVICE ","mainBranch":" trunk ","declared":false,"archived":true},
+		{"id":"id-2","name":"lib","project":"other","projectSlug":null},
 		{"id":"id-3","name":"  ","projectId":"qits"},
 		{"id":"id-4","name":"orphan"}
 	]}`}})
@@ -491,7 +491,7 @@ func TestListRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []scan.CatalogEntry{
-		{Name: "qits-ci-service", Project: "qits", CatalogID: "id-1", Archetype: "SERVICE", MainBranch: "trunk", Declared: false, Archived: true},
+		{Name: "qits-ci-service", Project: "qits", ProjectSlug: "qits-slug", CatalogID: "id-1", Archetype: "SERVICE", MainBranch: "trunk", Declared: false, Archived: true},
 		{Name: "lib", Project: "other", CatalogID: "id-2", MainBranch: "main", Declared: true},
 	}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {

@@ -116,8 +116,16 @@ func (s *providerStates) setUp(t *testing.T, state string) map[string]any {
 		t.Fatalf("no provider state %q", state)
 	}
 	s.t = t
-	s.env.Reset(t)
+	s.reset(t)
 	return setup()
+}
+
+// reset empties the service, but for the projects a scan has heard of. The
+// states that know no better call a project "qits" where the platform has a UUID.
+func (s *providerStates) reset(t testing.TB) {
+	s.env.Reset(t)
+	s.exec(`INSERT INTO mt_project (id, slug) VALUES ($1, 'contract'), ($2, 'other'), ('qits', 'qits')`,
+		constProjectID, constOtherProjectID)
 }
 
 func (s *providerStates) handlers() map[string]func() map[string]any {

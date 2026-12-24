@@ -59,6 +59,49 @@ func TestScanAndSbomCheck(t *testing.T) {
 	}
 }
 
+// A stored report answers with the slugs known by now; what it says already stays.
+func TestLatestSbomCheckReportNamesTheProjects(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	q := store.New(pool)
+	svc := reads.Service{Q: q}
+	stored := func(report string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, `DELETE FROM mt_sbom_check_run`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO mt_sbom_check_run (id, ran_at, filed, report) VALUES ($1, now(), true, $2)`, ids.New(), report); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answers := func(step, want string) {
+		t.Helper()
+		if got, err := svc.LatestSbomCheckReport(ctx); err != nil || string(got) != want {
+			t.Fatalf("%s: %v\n got %s\nwant %s", step, err, got, want)
+		}
+	}
+	report := func(p1, p2, ticket string) string {
+		return `{"ranAt":"2026-01-01T00:00:00Z","filed":true,"entries":[` +
+			`{"project":"p-1",` + p1 + `"repository":null,"ecosystem":"maven","name":"g:a","version":"1","reason":"MISSING"},` +
+			`{"project":"p-2",` + p2 + `"repository":"svc","ecosystem":"maven","name":"g:b","version":"1","reason":"FAILED"}],` +
+			`"warnings":[],"tickets":[{"project":"p-1",` + ticket + `"ecosystem":"maven","name":"g:a","ticketId":"t-1","ticketSlug":null,` +
+			`"openedAt":"2026-01-01T00:00:00Z","versions":["1"]}]}`
+	}
+	const null, one, two = `"projectSlug":null,`, `"projectSlug":"one",`, `"projectSlug":"two",`
+
+	// Stored before the reports had the field.
+	stored(report("", "", ""))
+	answers("no project is known", report(null, null, null))
+	if err := q.UpsertProjects(ctx, store.UpsertProjectsParams{Ids: []string{"p-1"}, Slugs: []string{"one"}}); err != nil {
+		t.Fatal(err)
+	}
+	answers("one project is known", report(one, null, one))
+	stored(report(one, two, one))
+	answers("the report names them all", report(one, two, one))
+	stored(`[]`)
+	answers("no report", `[]`)
+}
+
 func TestGetScanNotFoundAndUnfinished(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	ctx := context.Background()

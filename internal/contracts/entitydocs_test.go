@@ -49,6 +49,7 @@ var entityDocs = entitydocs.Options{
 			"getRepositoryArchiveBlockers", "listDependencies",
 			"listDependencyPins", "listImagePins", "listRepositories",
 		),
+		"mt_project": entitydocs.Projection("qits-projects:Project"),
 		"mt_provider_claim": entitydocs.Technical(
 			"A scan-derived index of the provider names each repository's release.yml serves " +
 				"(contracts.provider, defaulting to itself, and contracts.former-providers), replaced " +
@@ -79,8 +80,8 @@ var entityDocs = entitydocs.Options{
 		"mt_sbom_ticket_version": entitydocs.Domain("getSbomCheckReport", "runSbomCheck"),
 		"mt_scan":                entitydocs.Domain("getScan"),
 		// New PostgreSQL-native graph & derived tables (qits-4039)
-		"mt_deployment_file": entitydocs.Domain("getMemoryLimits"),
-		"mt_dependency_edge": entitydocs.Domain("getRepositoryDownstream", "getAdoptionByRelease", "listLatestAdoption"),
+		"mt_deployment_file":            entitydocs.Domain("getMemoryLimits"),
+		"mt_dependency_edge":            entitydocs.Domain("getRepositoryDownstream", "getAdoptionByRelease", "listLatestAdoption"),
 		"mt_artifact_dependent_summary": entitydocs.Domain("listArtifacts"),
 		"mt_adoption_generation": entitydocs.Technical(
 			"Monotonic counter of adoption-input writes so mt_latest_adoption staleness survives restarts without an in-process map.",

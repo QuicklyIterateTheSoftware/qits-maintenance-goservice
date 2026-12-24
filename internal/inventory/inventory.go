@@ -242,21 +242,26 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 		behindByRepo[prov] = append(behindByRepo[prov], adopts...)
 	}
 
+	slugs, err := s.Q.ProjectSlugs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	published := s.published(ctx)
 	out := make([]RepositoryDTO, 0, len(repos))
 	for _, r := range repos {
 		gs := groupsByRepo[r.Name]
 		gDTOs, totalPending := buildGroupDTOs(gs, branchesByRepo[r.Name], behindByRepo[r.Name], latestIndex, pending.HoldsFromJSON(r.Holds), published)
 		out = append(out, RepositoryDTO{
-			Name:       r.Name,
-			Project:    r.Project,
-			Archetype:  r.Archetype,
-			LastScanAt: utcPtr(r.LastScanAt),
-			HeadSha:    r.HeadSha,
-			Status:     r.Status,
-			Message:    r.Message,
-			Pending:    int32(totalPending),
-			Groups:     gDTOs,
+			Name:        r.Name,
+			Project:     r.Project,
+			ProjectSlug: slugs.Of(deref(r.Project)),
+			Archetype:   r.Archetype,
+			LastScanAt:  utcPtr(r.LastScanAt),
+			HeadSha:     r.HeadSha,
+			Status:      r.Status,
+			Message:     r.Message,
+			Pending:     int32(totalPending),
+			Groups:      gDTOs,
 		})
 	}
 	return out, nil
@@ -388,10 +393,15 @@ func (s Service) Repository(ctx context.Context, name string) (RepositoryDetailD
 	if err != nil {
 		return RepositoryDetailDTO{}, err
 	}
+	slugs, err := s.Q.ProjectSlugs(ctx)
+	if err != nil {
+		return RepositoryDetailDTO{}, err
+	}
 
 	return RepositoryDetailDTO{
 		Name:        row.Name,
 		Project:     row.Project,
+		ProjectSlug: slugs.Of(deref(row.Project)),
 		Archetype:   row.Archetype,
 		LastScanAt:  utcPtr(row.LastScanAt),
 		HeadSha:     row.HeadSha,

@@ -368,14 +368,15 @@ func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, err
 	}
 	var wrapped struct {
 		Repositories []struct {
-			ID         string `json:"id"`
-			Name       string `json:"name"`
-			ProjectID  string `json:"projectId"`
-			Project    string `json:"project"`
-			Archetype  string `json:"archetype"`
-			MainBranch string `json:"mainBranch"`
-			Declared   *bool  `json:"declared"`
-			Archived   bool   `json:"archived"`
+			ID          string `json:"id"`
+			Name        string `json:"name"`
+			ProjectID   string `json:"projectId"`
+			ProjectSlug string `json:"projectSlug"`
+			Project     string `json:"project"`
+			Archetype   string `json:"archetype"`
+			MainBranch  string `json:"mainBranch"`
+			Declared    *bool  `json:"declared"`
+			Archived    bool   `json:"archived"`
 		} `json:"repositories"`
 	}
 	if err := json.Unmarshal(body, &wrapped); err != nil || wrapped.Repositories == nil {
@@ -399,13 +400,14 @@ func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, err
 			mb = "main"
 		}
 		out = append(out, scan.CatalogEntry{
-			Name:       strings.TrimSpace(r.Name),
-			Project:    proj,
-			CatalogID:  strings.TrimSpace(r.ID),
-			Archetype:  strings.TrimSpace(r.Archetype),
-			MainBranch: mb,
-			Declared:   declared,
-			Archived:   r.Archived,
+			Name:        strings.TrimSpace(r.Name),
+			Project:     proj,
+			ProjectSlug: strings.TrimSpace(r.ProjectSlug),
+			CatalogID:   strings.TrimSpace(r.ID),
+			Archetype:   strings.TrimSpace(r.Archetype),
+			MainBranch:  mb,
+			Declared:    declared,
+			Archived:    r.Archived,
 		})
 	}
 	return out, nil

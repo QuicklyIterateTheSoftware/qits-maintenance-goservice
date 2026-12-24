@@ -123,7 +123,8 @@ func (a *api) GetScan(ctx context.Context, call apigen.GetScanCall) (none apigen
 	return apigen.GetScan200(resp), nil
 }
 
-// GetSbomCheckReport is raw: the report's JSON as the check stored it.
+// GetSbomCheckReport is raw: the report's JSON as the check stored it, with
+// the project slugs known by now.
 func (a *api) GetSbomCheckReport(w http.ResponseWriter, r *http.Request) {
 	raw, err := a.d.Reads.LatestSbomCheckReport(r.Context())
 	if errors.Is(err, reads.ErrNotFound) {

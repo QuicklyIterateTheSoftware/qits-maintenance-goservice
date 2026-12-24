@@ -567,6 +567,16 @@
       ]
     },
     {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtProject",
+      "table": "mt_project",
+      "marking": "projection",
+      "reason": null,
+      "projectionOf": "qits-projects:Project",
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtProviderClaim",
       "table": "mt_provider_claim",
       "marking": "technical",

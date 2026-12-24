@@ -84,7 +84,7 @@ func TestConsumerPacts(t *testing.T) {
 				env.Work.AwaitIdle()
 				return nil, nil
 			}
-			env.Reset(t)
+			s.reset(t)
 			return models.ProviderStateResponse(setup()), nil
 		}
 	}
@@ -216,7 +216,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			OperationID: "listRepositoryRecords",
 			Client:      peersGetClient,
 			Consumes: []string{
-				"repositories[].id", "repositories[].name", "repositories[].projectId", "repositories[].archetype",
+				"repositories[].id", "repositories[].name", "repositories[].projectId", "repositories[].projectSlug", "repositories[].archetype",
 				"repositories[].mainBranch", "repositories[].declared", "repositories[].archived",
 			},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -227,6 +227,9 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 				for _, e := range list {
 					if e.CatalogID == "" || e.Project != op.Params["projectId"] {
 						return fmt.Errorf("a catalog row lost an id: %+v", e)
+					}
+					if e.ProjectSlug != op.Params["projectSlug"] {
+						return fmt.Errorf("a catalog row lost its project's slug: %+v", e)
 					}
 				}
 				if len(list) == 0 {

@@ -559,6 +559,30 @@ func (q *Queries) ListPinsByRepository(ctx context.Context, repository string) (
 	return items, nil
 }
 
+const listProjects = `-- name: ListProjects :many
+SELECT id, slug FROM mt_project ORDER BY id ASC
+`
+
+func (q *Queries) ListProjects(ctx context.Context) ([]MtProject, error) {
+	rows, err := q.db.Query(ctx, listProjects)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MtProject
+	for rows.Next() {
+		var i MtProject
+		if err := rows.Scan(&i.ID, &i.Slug); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRepositories = `-- name: ListRepositories :many
 
 SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since, holds FROM mt_repository
@@ -790,6 +814,24 @@ func (q *Queries) UpsertLatestAdoption(ctx context.Context, arg UpsertLatestAdop
 		arg.ComputedAt,
 		arg.InputsGeneration,
 	)
+	return err
+}
+
+const upsertProjects = `-- name: UpsertProjects :exec
+INSERT INTO mt_project (id, slug)
+SELECT unnest($1::text[]), unnest($2::text[])
+ON CONFLICT (id) DO UPDATE SET slug = EXCLUDED.slug
+WHERE mt_project.slug <> EXCLUDED.slug
+`
+
+type UpsertProjectsParams struct {
+	Ids   []string
+	Slugs []string
+}
+
+// The projects the catalog names: ids[n] has slugs[n]. An id may stand once.
+func (q *Queries) UpsertProjects(ctx context.Context, arg UpsertProjectsParams) error {
+	_, err := q.db.Exec(ctx, upsertProjects, arg.Ids, arg.Slugs)
 	return err
 }
 

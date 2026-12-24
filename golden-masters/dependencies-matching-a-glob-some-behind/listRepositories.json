@@ -2,6 +2,7 @@
   {
     "name": "contract-frontend",
     "project": "00000000-0000-4000-8000-000000000001",
+    "projectSlug": "contract",
     "archetype": "FRONTEND",
     "lastScanAt": "2026-01-01T00:00:00Z",
     "headSha": "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80",
@@ -32,6 +33,7 @@
   {
     "name": "contract-service",
     "project": "00000000-0000-4000-8000-000000000001",
+    "projectSlug": "contract",
     "archetype": "SERVICE",
     "lastScanAt": "2026-01-01T00:00:00Z",
     "headSha": "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80",
@@ -62,6 +64,7 @@
   {
     "name": "contract-tooling",
     "project": "00000000-0000-4000-8000-000000000001",
+    "projectSlug": "contract",
     "archetype": "FRONTEND",
     "lastScanAt": "2026-01-01T00:00:00Z",
     "headSha": "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80",
@@ -92,6 +95,7 @@
   {
     "name": "other-project-service",
     "project": "00000000-0000-4000-8000-000000000002",
+    "projectSlug": "other",
     "archetype": "SERVICE",
     "lastScanAt": "2026-01-01T00:00:00Z",
     "headSha": "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80",
