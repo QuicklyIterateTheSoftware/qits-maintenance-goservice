@@ -10,7 +10,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
 )
 
-// Both answers name a repository's project by its slug beside its id: null for
+// Both answers name a repository's project by its slug: null for
 // a project no scan has heard of, and for a repository without one.
 func TestRepositoriesNameTheirProjectBySlug(t *testing.T) {
 	ctx := context.Background()

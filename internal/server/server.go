@@ -208,10 +208,6 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func writeError(w http.ResponseWriter, status int, message string) {
-	writeJSON(w, status, said(message))
-}
-
 // logError logs why a door failed the request of ctx. When its caller went away and err is
 // that cancellation, nothing is broken, so it is logged at debug (qits-4743).
 // A call beneath that was cancelled or timed out while the caller waits stays

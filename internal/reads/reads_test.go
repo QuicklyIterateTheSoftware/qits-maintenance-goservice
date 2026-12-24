@@ -2,7 +2,9 @@ package reads_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,13 +55,15 @@ func TestScanAndSbomCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := svc.LatestSbomCheckReport(ctx)
-	if err != nil || len(raw) == 0 {
-		t.Fatalf("expected sbom check report, got %q err=%v", string(raw), err)
+	report, err := svc.LatestSbomCheckReport(ctx)
+	if err != nil || report.RanAt.IsZero() {
+		t.Fatalf("expected sbom check report, got %+v err=%v", report, err)
 	}
 }
 
 // A stored report answers with the slugs known by now; what it says already stays.
+// The ids it was stored with, of the projects and in older ones of the tickets, are
+// not answered (qits-4890).
 func TestLatestSbomCheckReportNamesTheProjects(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	ctx := context.Background()
@@ -76,7 +80,11 @@ func TestLatestSbomCheckReportNamesTheProjects(t *testing.T) {
 	}
 	answers := func(step, want string) {
 		t.Helper()
-		if got, err := svc.LatestSbomCheckReport(ctx); err != nil || string(got) != want {
+		report, err := svc.LatestSbomCheckReport(ctx)
+		if err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		if got, err := json.Marshal(report); err != nil || string(got) != want {
 			t.Fatalf("%s: %v\n got %s\nwant %s", step, err, got, want)
 		}
 	}
@@ -87,19 +95,23 @@ func TestLatestSbomCheckReportNamesTheProjects(t *testing.T) {
 			`"warnings":[],"tickets":[{"project":"p-1",` + ticket + `"ecosystem":"maven","name":"g:a","ticketId":"t-1","ticketSlug":null,` +
 			`"openedAt":"2026-01-01T00:00:00Z","versions":["1"]}]}`
 	}
+	drop := strings.NewReplacer(`"project":"p-1",`, "", `"project":"p-2",`, "", `"ticketId":"t-1",`, "")
+	answer := func(p1, p2, ticket string) string { return drop.Replace(report(p1, p2, ticket)) }
 	const null, one, two = `"projectSlug":null,`, `"projectSlug":"one",`, `"projectSlug":"two",`
 
 	// Stored before the reports had the field.
 	stored(report("", "", ""))
-	answers("no project is known", report(null, null, null))
+	answers("no project is known", answer(null, null, null))
 	if err := q.UpsertProjects(ctx, store.UpsertProjectsParams{Ids: []string{"p-1"}, Slugs: []string{"one"}}); err != nil {
 		t.Fatal(err)
 	}
-	answers("one project is known", report(one, null, one))
+	answers("one project is known", answer(one, null, one))
 	stored(report(one, two, one))
-	answers("the report names them all", report(one, two, one))
+	answers("the report names them all", answer(one, two, one))
 	stored(`[]`)
-	answers("no report", `[]`)
+	if _, err := svc.LatestSbomCheckReport(ctx); err == nil || errors.Is(err, reads.ErrNotFound) {
+		t.Fatalf("a stored text that is no report: %v", err)
+	}
 }
 
 func TestGetScanNotFoundAndUnfinished(t *testing.T) {

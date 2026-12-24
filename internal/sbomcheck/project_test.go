@@ -44,7 +44,7 @@ func TestJavaSoftwareReleaseListener_AUuidReleaseAndASlugReleaseOfOnePackageKeyO
 	if len(rep.Entries) != 2 {
 		t.Fatalf("entries = %+v", rep.Entries)
 	}
-	for _, e := range rep.Entries {
+	for _, e := range r.stored().Entries {
 		if e.Project != project {
 			t.Errorf("%s reports under %q, want the project UUID", e.Version, e.Project)
 		}

@@ -123,22 +123,15 @@ func (a *api) GetScan(ctx context.Context, call apigen.GetScanCall) (none apigen
 	return apigen.GetScan200(resp), nil
 }
 
-// GetSbomCheckReport is raw: the report's JSON as the check stored it, with
-// the project slugs known by now.
-func (a *api) GetSbomCheckReport(w http.ResponseWriter, r *http.Request) {
-	raw, err := a.d.Reads.LatestSbomCheckReport(r.Context())
+func (a *api) GetSbomCheckReport(ctx context.Context, _ apigen.GetSbomCheckReportCall) (none apigen.GetSbomCheckReportAnswer, _ error) {
+	report, err := a.d.Reads.LatestSbomCheckReport(ctx)
 	if errors.Is(err, reads.ErrNotFound) {
-		writeError(w, http.StatusNotFound, "no sbom check has run yet")
-		return
+		return apigen.GetSbomCheckReport404(said("no sbom check has run yet")), nil
 	}
 	if err != nil {
-		logError(r.Context(), a.d.Log, "get sbom check failed", err)
-		writeError(w, http.StatusInternalServerError, "failed to read sbom check report")
-		return
+		return none, &failure{"get sbom check failed", "failed to read sbom check report", err}
 	}
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write(raw)
+	return apigen.GetSbomCheckReport200(report), nil
 }
 
 func (a *api) GetAdoptionByRelease(ctx context.Context, call apigen.GetAdoptionByReleaseCall) (none apigen.GetAdoptionByReleaseAnswer, _ error) {

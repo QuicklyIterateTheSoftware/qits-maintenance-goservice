@@ -64,6 +64,49 @@ type (
 	ReportDTO = apigen.SbomCheckReportDto
 )
 
+// StoredReport is a report as mt_sbom_check_run keeps it: the answer, and the
+// id of the project of each finding and ticket, which leads to a slug that a
+// scan hears of only later.
+type StoredReport struct {
+	RanAt    time.Time      `json:"ranAt"`
+	Filed    bool           `json:"filed"`
+	Entries  []StoredEntry  `json:"entries"`
+	Warnings []string       `json:"warnings"`
+	Tickets  []StoredTicket `json:"tickets"`
+}
+
+// StoredEntry is a finding and its project's id.
+type StoredEntry struct {
+	Project string `json:"project"`
+	EntryDTO
+}
+
+// StoredTicket is an open ticket and its project's id.
+type StoredTicket struct {
+	Project string `json:"project"`
+	TicketDTO
+}
+
+// Answer is the report without the projects' ids. A project stored without a
+// slug has the one slugs knows.
+func (r StoredReport) Answer(slugs store.ProjectSlugs) ReportDTO {
+	entries := make([]EntryDTO, 0, len(r.Entries))
+	for _, e := range r.Entries {
+		if e.ProjectSlug == nil {
+			e.ProjectSlug = slugs.Of(e.Project)
+		}
+		entries = append(entries, e.EntryDTO)
+	}
+	tickets := make([]TicketDTO, 0, len(r.Tickets))
+	for _, t := range r.Tickets {
+		if t.ProjectSlug == nil {
+			t.ProjectSlug = slugs.Of(t.Project)
+		}
+		tickets = append(tickets, t.TicketDTO)
+	}
+	return ReportDTO{RanAt: r.RanAt, Filed: r.Filed, Entries: entries, Warnings: append([]string{}, r.Warnings...), Tickets: tickets}
+}
+
 type countedFinding struct {
 	row    store.MtArtifact
 	proj   string
@@ -253,31 +296,30 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 		}
 	}
 
-	entries := make([]EntryDTO, 0, len(findings))
+	entries := make([]StoredEntry, 0, len(findings))
 	for _, f := range findings {
-		entries = append(entries, EntryDTO{
-			Project:     f.proj,
+		entries = append(entries, StoredEntry{Project: f.proj, EntryDTO: EntryDTO{
 			ProjectSlug: slugs.Of(f.proj),
 			Repository:  f.row.Repository,
 			Ecosystem:   f.row.Ecosystem,
 			Name:        f.row.Name,
 			Version:     f.row.Version,
 			Reason:      f.reason,
-		})
+		}})
 	}
 	if warnings == nil {
 		warnings = []string{}
 	}
-	ticketsDTO, err := s.openTicketsDTO(ctx, slugs)
+	tickets, err := s.openTickets(ctx, slugs)
 	if err != nil {
 		return ReportDTO{}, err
 	}
-	report := ReportDTO{
+	report := StoredReport{
 		RanAt:    now,
 		Filed:    s.FileTickets,
 		Entries:  entries,
 		Warnings: warnings,
-		Tickets:  ticketsDTO,
+		Tickets:  tickets,
 	}
 	raw, err := json.Marshal(report)
 	if err != nil {
@@ -291,7 +333,7 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 	}); err != nil {
 		return ReportDTO{}, err
 	}
-	return report, nil
+	return report.Answer(slugs), nil
 }
 
 func (s *Service) reason(row *store.MtArtifact, now time.Time) string {
@@ -421,12 +463,12 @@ func (s *Service) closeTicket(ctx context.Context, tk store.MtSbomTicket, now ti
 	return s.Q.CloseSbomTicket(ctx, store.CloseSbomTicketParams{ID: tk.ID, ClosedAt: &now})
 }
 
-func (s *Service) openTicketsDTO(ctx context.Context, slugs store.ProjectSlugs) ([]TicketDTO, error) {
+func (s *Service) openTickets(ctx context.Context, slugs store.ProjectSlugs) ([]StoredTicket, error) {
 	rows, err := s.Q.ListOpenSbomTickets(ctx)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]TicketDTO, 0, len(rows))
+	out := make([]StoredTicket, 0, len(rows))
 	for _, tk := range rows {
 		verRows, _ := s.Q.ListSbomTicketVersions(ctx, tk.ID)
 		vers := make([]string, 0, len(verRows))
@@ -434,16 +476,14 @@ func (s *Service) openTicketsDTO(ctx context.Context, slugs store.ProjectSlugs) 
 			vers = append(vers, vr.Version)
 		}
 		sort.Strings(vers)
-		out = append(out, TicketDTO{
-			Project:     tk.ProjectID,
+		out = append(out, StoredTicket{Project: tk.ProjectID, TicketDTO: TicketDTO{
 			ProjectSlug: slugs.Of(tk.ProjectID),
 			Ecosystem:   tk.Ecosystem,
 			Name:        tk.Name,
-			TicketID:    tk.TicketID,
 			TicketSlug:  tk.TicketSlug,
 			OpenedAt:    tk.OpenedAt.UTC(),
 			Versions:    vers,
-		})
+		}})
 	}
 	return out, nil
 }

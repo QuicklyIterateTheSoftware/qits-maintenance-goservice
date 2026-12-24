@@ -253,7 +253,6 @@ func (s Service) Repositories(ctx context.Context) ([]RepositoryDTO, error) {
 		gDTOs, totalPending := buildGroupDTOs(gs, branchesByRepo[r.Name], behindByRepo[r.Name], latestIndex, pending.HoldsFromJSON(r.Holds), published)
 		out = append(out, RepositoryDTO{
 			Name:        r.Name,
-			Project:     r.Project,
 			ProjectSlug: slugs.Of(deref(r.Project)),
 			Archetype:   r.Archetype,
 			LastScanAt:  utcPtr(r.LastScanAt),
@@ -400,7 +399,6 @@ func (s Service) Repository(ctx context.Context, name string) (RepositoryDetailD
 
 	return RepositoryDetailDTO{
 		Name:        row.Name,
-		Project:     row.Project,
 		ProjectSlug: slugs.Of(deref(row.Project)),
 		Archetype:   row.Archetype,
 		LastScanAt:  utcPtr(row.LastScanAt),
