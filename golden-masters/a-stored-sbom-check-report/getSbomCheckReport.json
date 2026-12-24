@@ -3,7 +3,6 @@
   "filed": false,
   "entries": [
     {
-      "project": "qits",
       "projectSlug": "qits",
       "repository": "contract-service",
       "ecosystem": "maven",

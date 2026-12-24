@@ -45,7 +45,7 @@ func TestAnOpenTicketIsKeptAndDroppedByTheIDItsRowHolds(t *testing.T) {
 			if c := r.tickets.comments[tc.ticketID]; len(c) != 1 || !strings.Contains(c[0], "1.1") {
 				t.Fatalf("comments = %v", r.tickets.comments)
 			}
-			if len(rep.Tickets) != 1 || rep.Tickets[0].TicketID != tc.ticketID {
+			if len(rep.Tickets) != 1 || (rep.Tickets[0].TicketSlug == nil) != (tc.slug == nil) || tc.slug != nil && *rep.Tickets[0].TicketSlug != *tc.slug {
 				t.Fatalf("tickets = %+v", rep.Tickets)
 			}
 

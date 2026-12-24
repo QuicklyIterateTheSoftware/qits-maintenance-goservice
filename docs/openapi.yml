@@ -379,10 +379,8 @@ components:
             type: string
     EntryDto2:
       type: object
-      required: [project, projectSlug, repository, ecosystem, name, version, reason]
+      required: [projectSlug, repository, ecosystem, name, version, reason]
       properties:
-        project:
-          type: string
         projectSlug:
           type: [string, "null"]
           description: The project's slug. Null until the first scan that hears of the project
@@ -756,17 +754,15 @@ components:
             $ref: "#/components/schemas/ArtifactDependentsDto"
     RepositoryDetailDto:
       type: object
-      required: [name, project, projectSlug, archetype, lastScanAt, headSha, status, message,
-        pending, groups, pins, transitives]
+      required: [name, projectSlug, archetype, lastScanAt, headSha, status, message, pending,
+        groups, pins, transitives]
       properties:
         name:
           type: string
-        project:
-          type: [string, "null"]
         projectSlug:
           type: [string, "null"]
-          description: The project's slug. Null when project is null, or until the first scan
-            that hears of the project from qits-githost.
+          description: The project's slug. Null for a repository of no project, or until the
+            first scan that hears of its project from qits-githost.
         archetype:
           type: [string, "null"]
         lastScanAt:
@@ -795,17 +791,15 @@ components:
             $ref: "#/components/schemas/TransitiveDto"
     RepositoryDto:
       type: object
-      required: [name, project, projectSlug, archetype, lastScanAt, headSha, status, message,
-        pending, groups]
+      required: [name, projectSlug, archetype, lastScanAt, headSha, status, message, pending,
+        groups]
       properties:
         name:
           type: string
-        project:
-          type: [string, "null"]
         projectSlug:
           type: [string, "null"]
-          description: The project's slug. Null when project is null, or until the first scan
-            that hears of the project from qits-githost.
+          description: The project's slug. Null for a repository of no project, or until the
+            first scan that hears of its project from qits-githost.
         archetype:
           type: [string, "null"]
         lastScanAt:
@@ -935,10 +929,8 @@ components:
           x-qits-raw: true
     TicketDto:
       type: object
-      required: [project, projectSlug, ecosystem, name, ticketId, ticketSlug, openedAt, versions]
+      required: [projectSlug, ecosystem, name, ticketSlug, openedAt, versions]
       properties:
-        project:
-          type: string
         projectSlug:
           type: [string, "null"]
           description: The project's slug. Null until the first scan that hears of the project
@@ -947,10 +939,6 @@ components:
           type: string
         name:
           type: string
-        ticketId:
-          type: string
-          description: The ticket's qualified id (`qits-123`); the UUID of a ticket filed before
-            the service kept the qualified id. qits-projects takes both.
         ticketSlug:
           type: [string, "null"]
         openedAt:
@@ -1938,7 +1926,6 @@ paths:
     get:
       summary: The last SBOM check's report
       operationId: getSbomCheckReport
-      x-qits-raw: "the report as the check stored it, with the project slugs known by now"
       responses:
         "200":
           description: The report

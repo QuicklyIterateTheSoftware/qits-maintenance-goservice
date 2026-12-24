@@ -222,6 +222,19 @@ func (r *rig) run() sbomcheck.ReportDTO {
 	return rep
 }
 
+// stored is the report as the last run stored it.
+func (r *rig) stored() (rep sbomcheck.StoredReport) {
+	r.t.Helper()
+	raw, err := r.svc.LastReport(r.ctx)
+	if err == nil {
+		err = json.Unmarshal(raw, &rep)
+	}
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return rep
+}
+
 func hasWarning(rep sbomcheck.ReportDTO, frag string) bool {
 	for _, w := range rep.Warnings {
 		if strings.Contains(w, frag) {
@@ -264,7 +277,7 @@ func TestRunFilesOneTicketPerCoordinateAndStoresReport(t *testing.T) {
 	var got []e
 	for _, en := range rep.Entries {
 		got = append(got, e{en.Name, en.Version, en.Reason})
-		if en.Project != "qits" || en.Ecosystem != "maven" {
+		if en.Ecosystem != "maven" {
 			t.Errorf("entry = %+v", en)
 		}
 	}
@@ -288,19 +301,12 @@ func TestRunFilesOneTicketPerCoordinateAndStoresReport(t *testing.T) {
 		t.Fatalf("tickets = %+v", rep.Tickets)
 	}
 	tk := rep.Tickets[0]
-	if tk.Name != "g:a" || tk.TicketID != tid(1) || tk.TicketSlug == nil || *tk.TicketSlug != "qits-1" || strings.Join(tk.Versions, ",") != "1.0,1.1" || !tk.OpenedAt.Equal(now) {
+	if tk.Name != "g:a" || tk.TicketSlug == nil || *tk.TicketSlug != "qits-1" || strings.Join(tk.Versions, ",") != "1.0,1.1" || !tk.OpenedAt.Equal(now) {
 		t.Errorf("ticket dto = %+v", tk)
 	}
 
-	raw, err := r.svc.LastReport(r.ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var stored sbomcheck.ReportDTO
-	if err := json.Unmarshal(raw, &stored); err != nil {
-		t.Fatal(err)
-	}
-	if len(stored.Entries) != 3 || len(stored.Tickets) != 2 || !stored.Filed {
+	stored := r.stored()
+	if len(stored.Entries) != 3 || stored.Entries[0].Project != "qits" || len(stored.Tickets) != 2 || stored.Tickets[0].Project != "qits" || !stored.Filed {
 		t.Fatalf("stored = %+v", stored)
 	}
 }
@@ -347,7 +353,7 @@ func TestRunFilesANewTicketWhenTheOldOneIsGone(t *testing.T) {
 			if len(r.tickets.creates) != 1 {
 				t.Fatalf("creates = %v", r.tickets.creates)
 			}
-			if len(rep.Tickets) != 1 || rep.Tickets[0].TicketID != tid(2) || strings.Join(rep.Tickets[0].Versions, ",") != "1.0" {
+			if len(rep.Tickets) != 1 || rep.Tickets[0].TicketSlug == nil || *rep.Tickets[0].TicketSlug != tid(2) || strings.Join(rep.Tickets[0].Versions, ",") != "1.0" {
 				t.Fatalf("tickets = %+v", rep.Tickets)
 			}
 		})
@@ -545,7 +551,7 @@ func TestRunResolvesTheProjectFromTheRepository(t *testing.T) {
 
 	rep := r.run()
 
-	if len(rep.Entries) != 1 || rep.Entries[0].Project != "qits" || rep.Entries[0].Repository == nil || *rep.Entries[0].Repository != "svc-a" {
+	if len(rep.Entries) != 1 || r.stored().Entries[0].Project != "qits" || rep.Entries[0].Repository == nil || *rep.Entries[0].Repository != "svc-a" {
 		t.Fatalf("entries = %+v", rep.Entries)
 	}
 	if a, _ := r.q.GetArtifact(r.ctx, id); a.ProjectID == nil || *a.ProjectID != "qits" {

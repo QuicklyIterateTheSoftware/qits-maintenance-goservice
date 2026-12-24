@@ -5,7 +5,6 @@ package apigen
 import (
 	"context"
 	"encoding/json"
-	"net/http"
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/apicall"
@@ -212,7 +211,6 @@ type EntryDto1 struct {
 
 // EntryDto2 is the document's schema.
 type EntryDto2 struct {
-	Project string `json:"project"`
 	// The project's slug. Null until the first scan that hears of the project from qits-githost;
 	// a stored report then answers with it too.
 	ProjectSlug *string `json:"projectSlug"`
@@ -461,10 +459,9 @@ type RepositoryDependentsDto struct {
 
 // RepositoryDetailDto is the document's schema.
 type RepositoryDetailDto struct {
-	Name    string  `json:"name"`
-	Project *string `json:"project"`
-	// The project's slug. Null when project is null, or until the first scan that hears of the
-	// project from qits-githost.
+	Name string `json:"name"`
+	// The project's slug. Null for a repository of no project, or until the first scan that hears
+	// of its project from qits-githost.
 	ProjectSlug *string         `json:"projectSlug"`
 	Archetype   *string         `json:"archetype"`
 	LastScanAt  *time.Time      `json:"lastScanAt"`
@@ -479,10 +476,9 @@ type RepositoryDetailDto struct {
 
 // RepositoryDto is the document's schema.
 type RepositoryDto struct {
-	Name    string  `json:"name"`
-	Project *string `json:"project"`
-	// The project's slug. Null when project is null, or until the first scan that hears of the
-	// project from qits-githost.
+	Name string `json:"name"`
+	// The project's slug. Null for a repository of no project, or until the first scan that hears
+	// of its project from qits-githost.
 	ProjectSlug *string    `json:"projectSlug"`
 	Archetype   *string    `json:"archetype"`
 	LastScanAt  *time.Time `json:"lastScanAt"`
@@ -556,18 +552,14 @@ type StartScanRequest struct {
 
 // TicketDto is the document's schema.
 type TicketDto struct {
-	Project string `json:"project"`
 	// The project's slug. Null until the first scan that hears of the project from qits-githost;
 	// a stored report then answers with it too.
-	ProjectSlug *string `json:"projectSlug"`
-	Ecosystem   string  `json:"ecosystem"`
-	Name        string  `json:"name"`
-	// The ticket's qualified id (`qits-123`); the UUID of a ticket filed before the service kept
-	// the qualified id. qits-projects takes both.
-	TicketID   string   `json:"ticketId"`
-	TicketSlug *string  `json:"ticketSlug"`
-	OpenedAt   Instant  `json:"openedAt"`
-	Versions   []string `json:"versions"`
+	ProjectSlug *string  `json:"projectSlug"`
+	Ecosystem   string   `json:"ecosystem"`
+	Name        string   `json:"name"`
+	TicketSlug  *string  `json:"ticketSlug"`
+	OpenedAt    Instant  `json:"openedAt"`
+	Versions    []string `json:"versions"`
 }
 
 // TraceDto is the document's schema.
@@ -1399,6 +1391,37 @@ func GetRepositoryDownstream403() GetRepositoryDownstreamAnswer {
 // OpGetSbomCheckReport is the operation getSbomCheckReport.
 var OpGetSbomCheckReport = apicall.Operation{ID: "getSbomCheckReport", Pattern: "GET /maintenance/api/sbom-check"}
 
+// GetSbomCheckReportCall is a call of getSbomCheckReport.
+type GetSbomCheckReportCall struct{ isGetSbomCheckReportCall apicall.Call }
+
+// GetSbomCheckReportAnswer is an answer of getSbomCheckReport. Only the functions below make one.
+type GetSbomCheckReportAnswer struct{ isGetSbomCheckReportAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a GetSbomCheckReportAnswer) With(name, value string) GetSbomCheckReportAnswer {
+	return GetSbomCheckReportAnswer{a.isGetSbomCheckReportAnswer.With(name, value)}
+}
+
+// GetSbomCheckReport200 answers 200. The report
+func GetSbomCheckReport200(body SbomCheckReportDto) GetSbomCheckReportAnswer {
+	return GetSbomCheckReportAnswer{apicall.JSON(200, body)}
+}
+
+// GetSbomCheckReport404 answers 404. No check has run yet
+func GetSbomCheckReport404(body Message) GetSbomCheckReportAnswer {
+	return GetSbomCheckReportAnswer{apicall.JSON(404, body)}
+}
+
+// GetSbomCheckReport401 answers 401. Not Authorized
+func GetSbomCheckReport401() GetSbomCheckReportAnswer {
+	return GetSbomCheckReportAnswer{apicall.Empty(401)}
+}
+
+// GetSbomCheckReport403 answers 403. Not Allowed
+func GetSbomCheckReport403() GetSbomCheckReportAnswer {
+	return GetSbomCheckReportAnswer{apicall.Empty(403)}
+}
+
 // OpRunSbomCheck is the operation runSbomCheck.
 var OpRunSbomCheck = apicall.Operation{ID: "runSbomCheck", Pattern: "POST /maintenance/api/sbom-check/runs"}
 
@@ -1765,8 +1788,7 @@ func RegisterRepositoryController(mux apicall.Mux, h RepositoryControllerEndpoin
 type SbomCheckControllerEndpoints interface {
 	// GetSbomCheckReport answers GET /maintenance/api/sbom-check.
 	// The last SBOM check's report
-	// It is raw: the report as the check stored it, with the project slugs known by now
-	GetSbomCheckReport(w http.ResponseWriter, r *http.Request)
+	GetSbomCheckReport(ctx context.Context, call GetSbomCheckReportCall) (GetSbomCheckReportAnswer, error)
 	// RunSbomCheck answers POST /maintenance/api/sbom-check/runs.
 	// Run the SBOM check now
 	RunSbomCheck(ctx context.Context, call RunSbomCheckCall) (RunSbomCheckAnswer, error)
@@ -1775,7 +1797,10 @@ type SbomCheckControllerEndpoints interface {
 // RegisterSbomCheckController registers them on mux, each behind gate. fail is the body of a 500.
 // options, one at most, say how calls are read and answers written.
 func RegisterSbomCheckController(mux apicall.Mux, h SbomCheckControllerEndpoints, gate apicall.Gate, fail apicall.Failure, options ...apicall.Options) {
-	mux.Handle(OpGetSbomCheckReport.Pattern, gate(OpGetSbomCheckReport, http.HandlerFunc(h.GetSbomCheckReport)))
+	mux.Handle(OpGetSbomCheckReport.Pattern, gate(OpGetSbomCheckReport, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.GetSbomCheckReport(ctx, GetSbomCheckReportCall{c})
+		return a.isGetSbomCheckReportAnswer, err
+	}, options...)))
 	mux.Handle(OpRunSbomCheck.Pattern, gate(OpRunSbomCheck, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.RunSbomCheck(ctx, RunSbomCheckCall{c})
 		return a.isRunSbomCheckAnswer, err

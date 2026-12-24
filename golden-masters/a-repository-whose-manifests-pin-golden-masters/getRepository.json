@@ -1,6 +1,5 @@
 {
   "name": "contract-service",
-  "project": "qits",
   "projectSlug": "qits",
   "archetype": "SERVICE",
   "lastScanAt": "2026-01-01T00:00:00Z",

@@ -1,7 +1,6 @@
 [
   {
     "name": "contract-frontend",
-    "project": "qits",
     "projectSlug": "qits",
     "archetype": "FRONTEND",
     "lastScanAt": "2026-01-01T00:00:00Z",
@@ -13,7 +12,6 @@
   },
   {
     "name": "contract-service",
-    "project": "qits",
     "projectSlug": "qits",
     "archetype": "SERVICE",
     "lastScanAt": "2026-01-01T00:00:00Z",
@@ -25,7 +23,6 @@
   },
   {
     "name": "contract-ui-jslib",
-    "project": "qits",
     "projectSlug": "qits",
     "archetype": "LIBRARY",
     "lastScanAt": "2026-01-01T00:00:00Z",
@@ -37,7 +34,6 @@
   },
   {
     "name": "qits-qits",
-    "project": "qits",
     "projectSlug": "qits",
     "archetype": "PROJECT",
     "lastScanAt": "2026-01-01T00:00:00Z",
