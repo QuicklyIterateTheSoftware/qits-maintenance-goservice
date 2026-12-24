@@ -343,6 +343,8 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 		Branch   string           `json:"branch"`
 		Priority string           `json:"priority"`
 		Changes  []pending.Change `json:"changes,omitempty"`
+		// Automatic is OpenMainOnly's mark (qits-5142).
+		Automatic bool `json:"automatic,omitempty"`
 	}) {
 		op, err := gm.Operation(state, "createReleaseRequest")
 		if err != nil {
@@ -355,6 +357,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 		return body
 	}
 	bumps, branch := ask(bumpState), ask(branchState)
+	branch.Automatic = true
 	bumpBody, _ := json.Marshal(bumps)
 	branchBody, _ := json.Marshal(branch)
 	return gm.Pact(t, "qits-maintenance-goservice", nil,

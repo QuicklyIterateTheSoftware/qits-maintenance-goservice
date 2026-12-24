@@ -953,21 +953,24 @@ func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestLi
 
 // RequestMainOnly asks qits-release for a LOWEST-priority main-only release request carrying changes.
 func (c *Client) RequestMainOnly(ctx context.Context, repoID, branch string, changes []pending.Change) bump.RequestOutcome {
-	return c.askRelease(ctx, repoID, branch, "LOWEST", changes)
+	return c.askRelease(ctx, repoID, branch, "LOWEST", changes, false)
 }
 
 // AskBump asks qits-release to carry changes in the repository's open release
 // request (qits-4064). It sends no priority, so main keeps the priority it has
 // in that request.
 func (c *Client) AskBump(ctx context.Context, repoID, branch string, changes []pending.Change) bump.RequestOutcome {
-	return c.askRelease(ctx, repoID, branch, "", changes)
+	return c.askRelease(ctx, repoID, branch, "", changes, false)
 }
 
 // OpenMainOnly asks qits-release for a LOWEST-priority main-only release
 // request with no changes (qits-3831): the request the memory-limit ask then
 // goes on. A repository with an open request answers that one (PRESENT).
+// It sends "automatic": the platform opened the request by itself, so
+// qits-deployments does not deploy a retired application for it (qits-5142).
+// A request with changes needs no mark: qits-release knows it is automatic.
 func (c *Client) OpenMainOnly(ctx context.Context, repoID, branch string) bump.RequestOutcome {
-	return c.askRelease(ctx, repoID, branch, "LOWEST", nil)
+	return c.askRelease(ctx, repoID, branch, "LOWEST", nil, true)
 }
 
 // AskMemoryLimit asks qits-release for the memory-limit automation on a
@@ -999,7 +1002,7 @@ func (c *Client) AskMemoryLimit(ctx context.Context, repoID, requestID string) m
 // askRelease posts an open with changes to
 // /release/api/repositories/{repoId}/release-requests. qits-release answers
 // {"request": {...}, "placement": {"outcome": ...}}.
-func (c *Client) askRelease(ctx context.Context, repoID, branch, priority string, changes []pending.Change) bump.RequestOutcome {
+func (c *Client) askRelease(ctx context.Context, repoID, branch, priority string, changes []pending.Change, automatic bool) bump.RequestOutcome {
 	if c.Cfg.ReleaseURL == "" {
 		return bump.RequestOutcome{Outcome: "RETRY", Message: "qits-release URL is not configured"}
 	}
@@ -1010,6 +1013,9 @@ func (c *Client) askRelease(ctx context.Context, repoID, branch, priority string
 	}
 	if priority != "" {
 		body["priority"] = priority
+	}
+	if automatic {
+		body["automatic"] = true
 	}
 	status, answer, err := c.postJSON(ctx, u, body)
 	if err != nil {

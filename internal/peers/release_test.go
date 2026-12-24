@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"testing"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
@@ -42,6 +43,9 @@ func TestAskBumpSendsNoPriorityAndReadsTheNestedRequest(t *testing.T) {
 	if got.Outcome != "REQUESTED" || got.RequestID != "csa-rr-1" || got.Placement != "JOINED" {
 		t.Fatalf("outcome = %+v", got)
 	}
+	if _, has := bodies[0]["automatic"]; has {
+		t.Fatalf("body = %v", bodies[0])
+	}
 	if _, has := bodies[0]["priority"]; has || bodies[0]["branch"] != "main" || bodies[0]["changes"] == nil {
 		t.Fatalf("body = %v", bodies[0])
 	}
@@ -54,19 +58,20 @@ func TestRequestMainOnlySendsLowestAndReadsTheNestedRequest(t *testing.T) {
 	if got.RequestID != "csa-rr-1" {
 		t.Fatalf("outcome = %+v", got)
 	}
-	if bodies[0]["priority"] != "LOWEST" {
+	if _, has := bodies[0]["automatic"]; has || bodies[0]["priority"] != "LOWEST" {
 		t.Fatalf("body = %v", bodies[0])
 	}
 }
 
-func TestOpenMainOnlySendsLowestAndNoChanges(t *testing.T) {
+func TestOpenMainOnlySendsLowestAutomaticAndNoChanges(t *testing.T) {
 	var bodies []map[string]any
 	c := releaseServer(t, &bodies)
 	got := c.OpenMainOnly(context.Background(), "repo-1", "main")
 	if got.Outcome != "REQUESTED" || got.RequestID != "csa-rr-1" {
 		t.Fatalf("outcome = %+v", got)
 	}
-	if _, has := bodies[0]["changes"]; has || bodies[0]["priority"] != "LOWEST" || bodies[0]["branch"] != "main" {
+	want := map[string]any{"branch": "main", "priority": "LOWEST", "automatic": true}
+	if !reflect.DeepEqual(bodies[0], want) {
 		t.Fatalf("body = %v", bodies[0])
 	}
 }
