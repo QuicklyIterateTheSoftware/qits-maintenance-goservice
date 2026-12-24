@@ -105,8 +105,13 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 12 {
-		t.Fatalf("Apply applied %d migrations, want 12", applied)
+	if applied != 13 {
+		t.Fatalf("Apply applied %d migrations, want 13", applied)
+	}
+	// V0013 (qits-4888) adds mt_project, empty until the first scan.
+	var projects int
+	if err := pool.QueryRow(ctx, "SELECT count(*) FROM mt_project").Scan(&projects); err != nil || projects != 0 {
+		t.Fatalf("mt_project holds %d rows, %v", projects, err)
 	}
 	// V0012 (qits-4336) drops mt_bump, which nothing wrote.
 	var bumps *string

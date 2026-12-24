@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -28,13 +29,14 @@ import (
 
 // CatalogEntry is one repository returned by qits-projects/githost catalog.
 type CatalogEntry struct {
-	Name       string
-	Project    string
-	CatalogID  string
-	Archetype  string
-	MainBranch string
-	Declared   bool
-	Archived   bool
+	Name        string
+	Project     string
+	ProjectSlug string // "" when the catalog names none
+	CatalogID   string
+	Archetype   string
+	MainBranch  string
+	Declared    bool
+	Archived    bool
 }
 
 // CatalogReader lists maintained repositories.
@@ -284,6 +286,7 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 		if err != nil {
 			return err
 		}
+		s.saveProjects(ctx, entries)
 		byName := catalogByName(entries)
 		for _, entry := range entries {
 			if onlyRepo != "" && entry.Name != onlyRepo {
@@ -432,6 +435,29 @@ func (s Service) unfinalized(ctx context.Context, eco, kind, name, latest string
 	return err == nil && held
 }
 
+// saveProjects keeps the slug of every project the catalog names, whichever
+// repository is scanned. A failed write costs the scan nothing: the slugs stay
+// as they were until the next one.
+func (s Service) saveProjects(ctx context.Context, entries []CatalogEntry) {
+	slugs := make(map[string]string)
+	for _, e := range entries {
+		if e.Project != "" && e.ProjectSlug != "" {
+			slugs[e.Project] = e.ProjectSlug
+		}
+	}
+	if len(slugs) == 0 {
+		return
+	}
+	var p store.UpsertProjectsParams
+	for _, id := range slices.Sorted(maps.Keys(slugs)) {
+		p.Ids = append(p.Ids, id)
+		p.Slugs = append(p.Slugs, slugs[id])
+	}
+	if err := s.Q.UpsertProjects(ctx, p); err != nil && s.Log != nil {
+		s.Log.Warn("the projects' slugs could not be stored", "error", err)
+	}
+}
+
 // unlistedMessage is the message on a row a full scan marks ABSENT.
 const unlistedMessage = "the catalog no longer lists this repository"
 
@@ -476,6 +502,7 @@ func (s Service) ScanOne(ctx context.Context, entry CatalogEntry) {
 	var byName map[string]CatalogEntry
 	if s.Catalog != nil {
 		if entries, err := s.Catalog.ListRepositories(ctx); err == nil {
+			s.saveProjects(ctx, entries)
 			byName = catalogByName(entries)
 		} else if s.Log != nil {
 			s.Log.Warn("the catalog could not be listed; the gitlinked npm pins are left as they were", "repository", entry.Name, "error", err)

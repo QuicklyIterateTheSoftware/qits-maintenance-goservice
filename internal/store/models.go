@@ -186,6 +186,11 @@ type MtPin struct {
 	Location     string
 }
 
+type MtProject struct {
+	ID   string
+	Slug string
+}
+
 type MtProviderClaim struct {
 	ID           string
 	Repository   string
