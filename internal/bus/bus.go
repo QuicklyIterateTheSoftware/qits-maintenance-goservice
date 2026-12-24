@@ -588,6 +588,7 @@ func retire(ctx context.Context, d Deps, names []string, status string) error {
 			drop func(context.Context, string) error
 		}{
 			{"pins", d.Q.DeletePinsByRepository},
+			{"gitlink pins", d.Q.DeleteGitlinkPinsByRepository},
 			{"groups", d.Q.DeleteGroupsByRepository},
 			{"deployment files", d.Q.DeleteDeploymentFilesByRepository},
 			{"memory-limit state", d.Q.DeleteMemoryLimitStateByRepository},
