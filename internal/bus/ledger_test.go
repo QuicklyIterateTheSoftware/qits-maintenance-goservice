@@ -116,7 +116,7 @@ func (g *fakeGitHost) ReadBlob(_ context.Context, _, _, ref, p string) (string, 
 	return c, ok, nil
 }
 
-func (g *fakeGitHost) Contains(context.Context, string, string, string) (bool, error) {
+func (g *fakeGitHost) Contains(context.Context, string, string, string, string) (bool, error) {
 	return false, errors.New("not asked here")
 }
 

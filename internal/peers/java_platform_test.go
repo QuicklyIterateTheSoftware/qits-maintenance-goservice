@@ -24,24 +24,24 @@ func TestJavaCatalogReader_Rows(t *testing.T) {
 		row  string
 		want scan.CatalogEntry
 	}{
-		{"archetype verbatim", `{"id":"i","name":"n","projectId":"p","archetype":"SERVICE","declared":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", Archetype: "SERVICE", MainBranch: "main", Declared: true}},
-		{"null archetype", `{"id":"i","name":"n","projectId":"p","archetype":null,"declared":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", MainBranch: "main", Declared: true}},
-		{"absent archetype", `{"id":"i","name":"n","projectId":"p","declared":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", MainBranch: "main", Declared: true}},
-		{"unknown archetype is carried", `{"id":"i","name":"n","projectId":"p","archetype":"HOLOGRAM","declared":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", Archetype: "HOLOGRAM", MainBranch: "main", Declared: true}},
-		{"archetype naming no deployable", `{"id":"i","name":"n","projectId":"p","archetype":"LIBRARY","declared":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", Archetype: "LIBRARY", MainBranch: "main", Declared: true}},
-		{"server rendered application", `{"id":"i","name":"n","projectId":"p","archetype":"SERVER_RENDERED_APPLICATION","declared":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", Archetype: "SERVER_RENDERED_APPLICATION", MainBranch: "main", Declared: true}},
-		{"declared false", `{"id":"i","name":"n","projectId":"p","declared":false}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", MainBranch: "main", Declared: false}},
-		{"archived absent is false", `{"id":"i","name":"n","projectId":"p","declared":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", MainBranch: "main", Declared: true, Archived: false}},
-		{"archived true", `{"id":"i","name":"n","projectId":"p","declared":true,"archived":true}`,
-			scan.CatalogEntry{Name: "n", Project: "p", CatalogID: "i", MainBranch: "main", Declared: true, Archived: true}},
+		{"archetype verbatim", `{"id":"i","name":"n","projectSlug":"p","archetype":"SERVICE","declared":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", Archetype: "SERVICE", MainBranch: "main", Declared: true}},
+		{"null archetype", `{"id":"i","name":"n","projectSlug":"p","archetype":null,"declared":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", MainBranch: "main", Declared: true}},
+		{"absent archetype", `{"id":"i","name":"n","projectSlug":"p","declared":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", MainBranch: "main", Declared: true}},
+		{"unknown archetype is carried", `{"id":"i","name":"n","projectSlug":"p","archetype":"HOLOGRAM","declared":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", Archetype: "HOLOGRAM", MainBranch: "main", Declared: true}},
+		{"archetype naming no deployable", `{"id":"i","name":"n","projectSlug":"p","archetype":"LIBRARY","declared":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", Archetype: "LIBRARY", MainBranch: "main", Declared: true}},
+		{"server rendered application", `{"id":"i","name":"n","projectSlug":"p","archetype":"SERVER_RENDERED_APPLICATION","declared":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", Archetype: "SERVER_RENDERED_APPLICATION", MainBranch: "main", Declared: true}},
+		{"declared false", `{"id":"i","name":"n","projectSlug":"p","declared":false}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", MainBranch: "main", Declared: false}},
+		{"archived absent is false", `{"id":"i","name":"n","projectSlug":"p","declared":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", MainBranch: "main", Declared: true, Archived: false}},
+		{"archived true", `{"id":"i","name":"n","projectSlug":"p","declared":true,"archived":true}`,
+			scan.CatalogEntry{Name: "n", ProjectSlug: "p", CatalogID: "i", MainBranch: "main", Declared: true, Archived: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := gJRead(t, `{"repositories":[`+tc.row+`]}`)
@@ -66,8 +66,8 @@ func TestJavaCatalogReader_FailedReads(t *testing.T) {
 	for name, body := range map[string]string{
 		"null repositories array":                  `{"repositories":null}`,
 		"no repositories array":                    `{"other":[]}`,
-		"declared that is not a boolean":           `{"repositories":[{"id":"i","name":"n","projectId":"p","declared":"yes"}]}`,
-		"nameless row with a non boolean declared": `{"repositories":[{"id":"i","projectId":"p","declared":"yes"}]}`,
+		"declared that is not a boolean":           `{"repositories":[{"id":"i","name":"n","projectSlug":"p","declared":"yes"}]}`,
+		"nameless row with a non boolean declared": `{"repositories":[{"id":"i","projectSlug":"p","declared":"yes"}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got, err := gJRead(t, body); err == nil {
@@ -77,12 +77,12 @@ func TestJavaCatalogReader_FailedReads(t *testing.T) {
 	}
 }
 
-func TestJavaCatalogReader_NamelessRowIsSkippedEvenWithAnArchetype(t *testing.T) {
+func TestJavaCatalogReader_NamelessRowIsAnsweredWithoutAName(t *testing.T) {
 	got, err := gJRead(t, `{"repositories":[
-		{"id":"a","projectId":"p","archetype":"SERVICE","declared":true},
-		{"id":"b","name":"","projectId":"p","archetype":"SERVICE","declared":true},
-		{"id":"c","name":"kept","projectId":"p","archetype":"SERVICE","declared":true}]}`)
-	if err != nil || len(got) != 1 || got[0].Name != "kept" {
+		{"id":"a","projectSlug":"p","archetype":"SERVICE","declared":true},
+		{"id":"b","name":"","projectSlug":"p","archetype":"SERVICE","declared":true},
+		{"id":"c","name":"kept","projectSlug":"p","archetype":"SERVICE","declared":true}]}`)
+	if err != nil || len(got) != 3 || got[0].Name != "" || got[0].CatalogID != "a" || got[1].Name != "" || got[2].Name != "kept" {
 		t.Fatalf("got %+v, %v", got, err)
 	}
 }

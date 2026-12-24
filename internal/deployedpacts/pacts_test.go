@@ -357,7 +357,11 @@ const ciProvider = "qits-ci-service"
 // floor selection, release.yml declaration checks, retirements and pin carriers.
 func seedOf(f *fixture) {
 	const landing = "qits-landing-app"
-	f.repo(landing, sp("qits"), sp("cat-landing"), "OK")
+	f.repo(landing, sp("p-1"), sp("cat-landing"), "OK")
+	// The git host is asked by the project's slug.
+	if err := f.q.UpsertProjects(f.ctx, store.UpsertProjectsParams{Ids: []string{"p-1"}, Slugs: []string{"qits"}}); err != nil {
+		f.t.Fatal(err)
+	}
 	// pact versions of landing (one recorded under its catalog spelling, one not calver)
 	f.artifact("maven", "eu.wohlben.qits:"+landing+"-pacts-"+ciProvider, "2026.1101.1", sp(landing), released)
 	f.artifact("maven", "eu.wohlben.qits:"+landing+"-pacts-"+ciProvider, "2026.1201.1", sp("cat-landing"), released)

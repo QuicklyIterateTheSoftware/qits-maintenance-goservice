@@ -32,6 +32,10 @@ func (s Service) RecordRelease(ctx context.Context, project, repo, tagVersion st
 	if s.GitHost == nil || project == "" || repo == "" || tagVersion == "" {
 		return nil
 	}
+	project, err := s.gitProject(ctx, project)
+	if err != nil {
+		return err
+	}
 	return s.recordTaggedRelease(ctx, project, repo, tagVersion, s.now())
 }
 
@@ -53,6 +57,10 @@ func (s Service) RecordResolvedRelease(ctx context.Context, project, repo, ver, 
 	if project == "" || repo == "" || ver == "" {
 		return fmt.Errorf("a release needs a project, a repository and a version (got %q, %q, %q)", project, repo, ver)
 	}
+	project, err := s.gitProject(ctx, project)
+	if err != nil {
+		return err
+	}
 	if occurredAt.IsZero() {
 		occurredAt = s.now()
 	}
@@ -60,6 +68,14 @@ func (s Service) RecordResolvedRelease(ctx context.Context, project, repo, ver, 
 		return s.recordTaggedRelease(ctx, project, repo, ver, occurredAt.UTC())
 	}
 	return s.recordReleaseAt(ctx, project, repo, ver, sha, occurredAt.UTC())
+}
+
+// gitProject is store.Queries.GitProject; without a store the project as given.
+func (s Service) gitProject(ctx context.Context, project string) (string, error) {
+	if s.Q == nil {
+		return project, nil
+	}
+	return s.Q.GitProject(ctx, project)
 }
 
 // recordTaggedRelease resolves refs/tags/<version>, then the bare tag name,

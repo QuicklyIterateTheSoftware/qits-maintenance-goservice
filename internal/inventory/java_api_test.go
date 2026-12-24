@@ -218,7 +218,7 @@ func (g *eJIGitHost) ReadBlob(_ context.Context, _, _, _, p string) (string, boo
 	return "", false, nil
 }
 
-func (g *eJIGitHost) Contains(context.Context, string, string, string) (bool, error) {
+func (g *eJIGitHost) Contains(context.Context, string, string, string, string) (bool, error) {
 	return false, nil
 }
 

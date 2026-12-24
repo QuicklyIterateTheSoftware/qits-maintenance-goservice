@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -199,8 +201,9 @@ func observabilityPact(t *testing.T) contracts.ConsumerPact {
 }
 
 // githostPact is what a scan reads of the githost: the catalog, whose ids the
-// inventory stores and later asks qits-release and the githost with, a tree with
-// its head, and whether main holds a release's commit. Read but not bound: a
+// inventory stores and later asks qits-release with, a tree with
+// its head, and whether main holds a release's commit. Every question names the
+// project by its slug and the repository by its name. Read but not bound: a
 // submodule entry's sha, as the Go kit cannot bind a key that only some
 // elements of an array have.
 func githostPact(t *testing.T) contracts.ConsumerPact {
@@ -216,7 +219,7 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 			OperationID: "listRepositoryRecords",
 			Client:      peersGetClient,
 			Consumes: []string{
-				"repositories[].id", "repositories[].name", "repositories[].projectId", "repositories[].projectSlug", "repositories[].archetype",
+				"repositories[].id", "repositories[].name", "repositories[].projectSlug", "repositories[].archetype",
 				"repositories[].mainBranch", "repositories[].declared", "repositories[].archived",
 			},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -225,8 +228,8 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 					return err
 				}
 				for _, e := range list {
-					if e.CatalogID == "" || e.Project != op.Params["projectId"] {
-						return fmt.Errorf("a catalog row lost an id: %+v", e)
+					if e.CatalogID == "" || e.Name == "" {
+						return fmt.Errorf("a catalog row lost its id or its name: %+v", e)
 					}
 					if e.ProjectSlug != op.Params["projectSlug"] {
 						return fmt.Errorf("a catalog row lost its project's slug: %+v", e)
@@ -240,13 +243,13 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		},
 		contracts.GoldenRow{
 			Trigger:     scans,
-			State:       "a wrapper repository with a submodule",
+			State:       "a wrapper repository with a submodule, asked for by its project's slug",
 			OperationID: "getRootTree",
 			Variant:     "entries",
 			Client:      peersGetClient,
 			Consumes:    []string{"entries[].path", "entries[].type"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				entries, err := client(base).ListTree(ctx, op.Params["projectId"], op.Params["repoName"], op.Params["rev"])
+				entries, err := client(base).ListTree(ctx, op.Params["projectSlug"], op.Params["repoName"], op.Params["rev"])
 				if err == nil && (len(entries) != 2 || entries[0].Path == "" || entries[0].Type == "") {
 					err = fmt.Errorf("the tree reads %+v", entries)
 				}
@@ -255,23 +258,23 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		},
 		contracts.GoldenRow{
 			Trigger:      scans,
-			State:        "a repository without a config directory",
+			State:        "a repository with files on main, asked for by its name",
 			OperationID:  "getRootTree",
 			Variant:      "head",
 			Client:       peersGetClient,
 			ReadsHeaders: []string{"Git-Commit-Sha"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				_, err := client(base).HeadSha(ctx, op.Params["projectId"], op.Params["repoName"], op.Params["rev"])
+				_, err := client(base).HeadSha(ctx, op.Params["projectSlug"], op.Params["repoName"], op.Params["sha"])
 				return err
 			},
 		},
 		contracts.GoldenRow{
 			Trigger:     scans,
-			State:       "a repository declaring its deployments",
+			State:       "a repository with files on main, asked for by its name",
 			OperationID: "getBlob",
 			Client:      peersGetClient,
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				b := client(base).ReadBlob(ctx, op.Params["projectId"], op.Params["repoName"], op.Params["rev"], op.Params["path"])
+				b := client(base).ReadBlob(ctx, op.Params["projectSlug"], op.Params["repoName"], op.Params["rev"], op.Params["path"])
 				if !b.Found {
 					return fmt.Errorf("the file reads as missing: %+v", b)
 				}
@@ -280,13 +283,13 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 		},
 		contracts.GoldenRow{
 			Trigger:     scans,
-			State:       "a repository whose main contains a commit",
+			State:       "a repository whose main contains a commit, asked for by its name",
 			OperationID: "containsCommit",
 			Client:      peersGetClient,
 			Consumes:    []string{"contains"},
 			Exact:       []string{"contains"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				held, err := client(base).Contains(ctx, op.Params["repositoryId"], op.Params["commit"], op.Params["in"])
+				held, err := client(base).Contains(ctx, op.Params["projectSlug"], op.Params["repoName"], op.Params["commit"], op.Params["in"])
 				if err == nil && !held {
 					err = errors.New("main reads as without the commit")
 				}
@@ -464,6 +467,23 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 				ids, err := c.ProjectIDs(ctx, op.Params["projectId"])
 				if err == nil && len(ids) != 1 {
 					err = fmt.Errorf("found %d projects, want 1", len(ids))
+				}
+				return err
+			},
+		},
+		// A scan stores each repository's project by its id, which it finds by the
+		// slug qits-githost's catalog names.
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("requestScan"),
+			State:       createState,
+			OperationID: "listProjects",
+			Client:      peersGetClient,
+			Consumes:    []string{"entries[*].project.id", "entries[*].project.slug"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				ids, err := c.ProjectIDsBySlug(ctx)
+				if err == nil && (len(ids) != 1 || slices.Collect(maps.Values(ids))[0] != op.Params["projectId"]) {
+					err = fmt.Errorf("the projects read %v", ids)
 				}
 				return err
 			},

@@ -78,7 +78,7 @@ func (f *fakeRepo) ReadBlob(_ context.Context, _, _, _, p string) (string, bool,
 	return c, ok, nil
 }
 
-func (f *fakeRepo) Contains(_ context.Context, _, commit, _ string) (bool, error) {
+func (f *fakeRepo) Contains(_ context.Context, _, _, commit, _ string) (bool, error) {
 	if ok, exists := f.contains[commit]; exists {
 		return ok, nil
 	}

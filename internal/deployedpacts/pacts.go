@@ -1007,7 +1007,11 @@ func (s *Service) stillDeclared(ctx context.Context, consumer, ver, provider str
 	if errors.Is(err, pgx.ErrNoRows) || err != nil || repoRow.Project == nil || strings.TrimSpace(*repoRow.Project) == "" {
 		return true
 	}
-	blob := s.GitHost.ReadBlob(ctx, *repoRow.Project, consumer, "refs/tags/"+ver, ".config/qits/release.yml")
+	project, err := s.Q.GitProject(ctx, *repoRow.Project)
+	if err != nil {
+		return true
+	}
+	blob := s.GitHost.ReadBlob(ctx, project, consumer, "refs/tags/"+ver, ".config/qits/release.yml")
 	var providers []string
 	switch {
 	case blob.Found:

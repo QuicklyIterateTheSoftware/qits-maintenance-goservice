@@ -50,7 +50,7 @@ func TestAScanInterruptedByShutdownEndsFailed(t *testing.T) {
 	cat := blockingCatalog{started: make(chan struct{})}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
-	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: cat, GitHost: emptyRepos{}, Open: scan.NewOpenScans(),
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: cat, GitHost: emptyRepos{}, Open: scan.NewOpenScans(),
 		Submit: func(_ string, fn func(context.Context)) {
 			go func() { defer close(done); fn(ctx) }()
 		}}
@@ -74,7 +74,7 @@ func TestAScanInterruptedByShutdownEndsFailed(t *testing.T) {
 func TestFailOwnOpenClosesAScanStillQueuedAtShutdown(t *testing.T) {
 	q := store.New(testkit.OpenDB(t))
 	var queued []func(context.Context)
-	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{}, GitHost: emptyRepos{}, Open: scan.NewOpenScans(),
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{}, GitHost: emptyRepos{}, Open: scan.NewOpenScans(),
 		Submit: func(_ string, fn func(context.Context)) { queued = append(queued, fn) }}
 	ctx := context.Background()
 	stuck, err := svc.Request(ctx, "INTERNAL", "", "MANUAL")

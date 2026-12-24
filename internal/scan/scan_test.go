@@ -27,6 +27,19 @@ func (c catalog) ListRepositories(context.Context) ([]scan.CatalogEntry, error) 
 	return c.entries, c.err
 }
 
+// projects answers each project's id by its slug, as qits-projects does.
+type projects map[string]string
+
+func (p projects) ProjectIDsBySlug(context.Context) (map[string]string, error) {
+	if p == nil {
+		return nil, errors.New("qits-projects answered 503")
+	}
+	return p, nil
+}
+
+// qitsProject is the one project of most tests, its id spelled as its slug.
+var qitsProject = projects{"qits": "qits"}
+
 // emptyRepos answers every repository with one commit and an empty tree.
 type emptyRepos struct{}
 
@@ -39,7 +52,7 @@ func (emptyRepos) ListTree(context.Context, string, string, string) ([]scan.Tree
 func (emptyRepos) ReadBlob(context.Context, string, string, string, string) (string, bool, error) {
 	return "", false, nil
 }
-func (emptyRepos) Contains(context.Context, string, string, string) (bool, error) {
+func (emptyRepos) Contains(context.Context, string, string, string, string) (bool, error) {
 	return false, nil
 }
 
@@ -60,7 +73,7 @@ func (b blobRepos) ReadBlob(_ context.Context, _, _, _, p string) (string, bool,
 	c, ok := b.files[p]
 	return c, ok, nil
 }
-func (blobRepos) Contains(context.Context, string, string, string) (bool, error) {
+func (blobRepos) Contains(context.Context, string, string, string, string) (bool, error) {
 	return false, nil
 }
 
@@ -117,7 +130,7 @@ func runScan(t *testing.T, pool *db.Pool, cat scan.CatalogReader, onlyRepo strin
 	t.Helper()
 	q := store.New(pool)
 	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
-	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: cat, GitHost: emptyRepos{}, Submit: now}
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: cat, GitHost: emptyRepos{}, Submit: now}
 	if _, err := svc.Request(context.Background(), "INTERNAL", onlyRepo, "MANUAL"); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +139,7 @@ func runScan(t *testing.T, pool *db.Pool, cat scan.CatalogReader, onlyRepo strin
 func listed(names ...string) []scan.CatalogEntry {
 	out := make([]scan.CatalogEntry, 0, len(names))
 	for _, n := range names {
-		out = append(out, scan.CatalogEntry{Name: n, Project: "qits", CatalogID: "cat-" + n, Archetype: "SERVICE", MainBranch: "main", Declared: true})
+		out = append(out, scan.CatalogEntry{Name: n, ProjectSlug: "qits", CatalogID: "cat-" + n, Archetype: "SERVICE", MainBranch: "main", Declared: true})
 	}
 	return out
 }
@@ -213,7 +226,7 @@ func scanPins(t *testing.T, files map[string]string) []pinRow {
 	q := store.New(pool)
 	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
 	svc := scan.Service{
-		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-service")},
+		Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-service")},
 		GitHost:   blobRepos{files: files},
 		Ownership: manifest.OwnershipRules{MavenGroups: []string{"eu.wohlben.qits"}},
 		Submit:    now,
@@ -276,7 +289,7 @@ func dockerPins(t *testing.T, pool *db.Pool, files map[string]string, run func(s
 	q := store.New(pool)
 	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
 	svc := scan.Service{
-		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-service")},
+		Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-service")},
 		GitHost:   blobRepos{files: files},
 		Ownership: manifest.OwnershipRules{ImagePrefixes: []string{"qits/"}, MavenGroups: []string{"eu.wohlben.qits"}},
 		Submit:    now,
@@ -416,7 +429,7 @@ func TestScanStoresProviderClaims(t *testing.T) {
 	scanWith := func(files map[string]string) []string {
 		t.Helper()
 		svc := scan.Service{
-			Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-goservice")},
+			Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-goservice")},
 			GitHost: blobRepos{files: files}, Submit: now,
 		}
 		if _, err := svc.Request(ctx, "INTERNAL", "", "MANUAL"); err != nil {
@@ -473,8 +486,8 @@ func (c *containsRepos) ListTree(context.Context, string, string, string) ([]sca
 func (c *containsRepos) ReadBlob(context.Context, string, string, string, string) (string, bool, error) {
 	return "", false, nil
 }
-func (c *containsRepos) Contains(_ context.Context, repoID, commit, in string) (bool, error) {
-	key := repoID + ":" + commit + ":" + in
+func (c *containsRepos) Contains(_ context.Context, project, repo, commit, in string) (bool, error) {
+	key := project + "/" + repo + ":" + commit + ":" + in
 	c.calls = append(c.calls, key)
 	ans, ok := c.answers[key]
 	if !ok {
@@ -504,10 +517,10 @@ func TestScanMarksReleasesOnMain(t *testing.T) {
 		onMain   bool
 	}{
 		{"2026.1220.1", "  " + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" + " ", false}, // matches headSha via SameGitlinkSha
-		{"2026.1220.2", ancestor, false},                                              // contained in headSha
-		{"2026.1220.3", sideSha, false},                                               // not contained
-		{"2026.1220.4", errSha, false},                                                // githost error -> fail closed
-		{"2026.1220.5", doneSha, true},                                                // already on_main -> skipped
+		{"2026.1220.2", ancestor, false},                                                // contained in headSha
+		{"2026.1220.3", sideSha, false},                                                 // not contained
+		{"2026.1220.4", errSha, false},                                                  // githost error -> fail closed
+		{"2026.1220.5", doneSha, true},                                                  // already on_main -> skipped
 	} {
 		if _, err := q.UpsertRelease(ctx, store.UpsertReleaseParams{
 			ID: ids.New().String(), Repository: repo, Version: r.ver, Sha: r.sha, OccurredAt: nowTime, OnMain: r.onMain,
@@ -522,16 +535,16 @@ func TestScanMarksReleasesOnMain(t *testing.T) {
 			ok  bool
 			err error
 		}{
-			catalogID + ":" + ancestor + ":" + headSha: {ok: true},
-			catalogID + ":" + sideSha + ":" + headSha:  {ok: false},
-			catalogID + ":" + errSha + ":" + headSha:   {err: errors.New("githost contains answered 404")},
+			"qits/" + repo + ":" + ancestor + ":" + headSha: {ok: true},
+			"qits/" + repo + ":" + sideSha + ":" + headSha:  {ok: false},
+			"qits/" + repo + ":" + errSha + ":" + headSha:   {err: errors.New("githost contains answered 404")},
 		},
 	}
 	entry := scan.CatalogEntry{
-		Name: repo, Project: "qits", CatalogID: catalogID, Archetype: "SERVICE", MainBranch: "main", Declared: true,
+		Name: repo, ProjectSlug: "qits", CatalogID: catalogID, Archetype: "SERVICE", MainBranch: "main", Declared: true,
 	}
 	syncSubmit := func(_ string, fn func(context.Context)) { fn(ctx) }
-	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: []scan.CatalogEntry{entry}}, GitHost: gh, Submit: syncSubmit}
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: []scan.CatalogEntry{entry}}, GitHost: gh, Submit: syncSubmit}
 	if _, err := svc.Request(ctx, "INTERNAL", repo, "MANUAL"); err != nil {
 		t.Fatal(err)
 	}
@@ -570,7 +583,7 @@ func TestScanRecordsDeploymentFiles(t *testing.T) {
 	scanWith := func(files map[string]string) []store.MtDeploymentFile {
 		t.Helper()
 		svc := scan.Service{
-			Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-oci")},
+			Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-oci")},
 			GitHost: blobRepos{files: files}, Submit: now,
 		}
 		if _, err := svc.Request(ctx, "INTERNAL", "", "MANUAL"); err != nil {

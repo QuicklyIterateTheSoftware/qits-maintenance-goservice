@@ -22,7 +22,7 @@ var syncSubmit = func(_ string, fn func(context.Context)) { fn(context.Backgroun
 func svcFor(pool *db.Pool, gh scan.RepoReader, entries ...scan.CatalogEntry) scan.Service {
 	q := store.New(pool)
 	return scan.Service{
-		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: entries}, GitHost: gh,
+		Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: entries}, GitHost: gh,
 		Ownership: owned, Submit: syncSubmit, Log: quiet,
 		Clock: func() time.Time { return time.Date(2026, 12, 21, 10, 0, 0, 0, time.FixedZone("x", 3600)) },
 	}
@@ -89,8 +89,8 @@ func TestScanOfArchivedAndUndeclaredRepositoriesDropsTheirPins(t *testing.T) {
 	})
 	gh := &fakeRepo{}
 	svc := svcFor(pool, gh,
-		scan.CatalogEntry{Name: "qits-archived", Project: "qits", Declared: true, Archived: true},
-		scan.CatalogEntry{Name: "qits-undeclared", Project: "qits"},
+		scan.CatalogEntry{Name: "qits-archived", ProjectSlug: "qits", Declared: true, Archived: true},
+		scan.CatalogEntry{Name: "qits-undeclared", ProjectSlug: "qits"},
 	)
 	id, err := svc.Request(context.Background(), "ALL", "", "MANUAL")
 	if err != nil {
@@ -123,7 +123,7 @@ func TestScanOfAnUnreachableRepository(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			pool := testkit.OpenDB(t)
-			svc := svcFor(pool, tc.gh, scan.CatalogEntry{Name: "qits-x", Project: "qits", MainBranch: "trunk", Declared: true})
+			svc := svcFor(pool, tc.gh, scan.CatalogEntry{Name: "qits-x", ProjectSlug: "qits", MainBranch: "trunk", Declared: true})
 			if _, err := svc.Request(context.Background(), "INTERNAL", "", "MANUAL"); err != nil {
 				t.Fatal(err)
 			}
@@ -331,7 +331,7 @@ func TestScanOneRefreshesOneRepository(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	gh := &fakeRepo{shas: map[string]string{"main": "sha-1"}, files: map[string]string{"go.mod": "module x\nrequire qits.wohlben.eu/qits-lib v1.0.0\n"}}
 	svc := svcFor(pool, gh)
-	svc.ScanOne(context.Background(), scan.CatalogEntry{Name: "qits-x", Project: "qits", Declared: true})
+	svc.ScanOne(context.Background(), scan.CatalogEntry{Name: "qits-x", ProjectSlug: "qits", Declared: true})
 	if got := repoState(t, pool, "qits-x"); got.status != "OK" || got.headSha != "sha-1" || !got.depBumps {
 		t.Errorf("row = %+v", got)
 	}

@@ -27,21 +27,31 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
 )
 
-// CatalogEntry is one repository returned by qits-projects/githost catalog.
+// CatalogEntry is one repository of qits-githost's catalog. Its project's slug
+// and its name together say which it is: two projects can have a repository of
+// one name.
 type CatalogEntry struct {
-	Name        string
-	Project     string
+	Name        string // "" when the catalog names none
 	ProjectSlug string // "" when the catalog names none
 	CatalogID   string
 	Archetype   string
 	MainBranch  string
 	Declared    bool
 	Archived    bool
+
+	// project is the project's UUID, which the inventory's rows hold; "" when
+	// the slug leads to none (Service.catalog).
+	project string
 }
 
 // CatalogReader lists maintained repositories.
 type CatalogReader interface {
 	ListRepositories(ctx context.Context) ([]CatalogEntry, error)
+}
+
+// ProjectReader reads the UUID of every project qits-projects has, by its slug.
+type ProjectReader interface {
+	ProjectIDsBySlug(ctx context.Context) (map[string]string, error)
 }
 
 // TreeEntry is one entry in a git tree listing from githost.
@@ -56,7 +66,7 @@ type RepoReader interface {
 	HeadSha(ctx context.Context, project, repo, branch string) (string, error)
 	ListTree(ctx context.Context, project, repo, ref string) ([]TreeEntry, error)
 	ReadBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error)
-	Contains(ctx context.Context, repoID, commit, in string) (bool, error)
+	Contains(ctx context.Context, project, repo, commit, in string) (bool, error)
 }
 
 // RegistryLatest resolves the newest version of one coordinate from registries/mirrors.
@@ -72,6 +82,7 @@ type Service struct {
 	Q          *store.Queries
 	Graph      graph.Service
 	Catalog    CatalogReader
+	Projects   ProjectReader
 	GitHost    RepoReader
 	Registries RegistryLatest
 	Ownership  manifest.OwnershipRules
@@ -281,18 +292,27 @@ func (s Service) FailOwnOpen(ctx context.Context) int {
 }
 
 func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
+	var undecided error
 	if s.Catalog != nil && s.GitHost != nil {
-		entries, err := s.Catalog.ListRepositories(ctx)
+		entries, err := s.catalog(ctx)
 		if err != nil {
 			return err
 		}
-		s.saveProjects(ctx, entries)
-		byName := catalogByName(entries)
-		for _, entry := range entries {
-			if onlyRepo != "" && entry.Name != onlyRepo {
+		for _, name := range names(entries) {
+			if onlyRepo != "" && name != onlyRepo {
 				continue
 			}
-			s.scanRepository(ctx, entry, byName)
+			entry, err := s.entryOf(ctx, entries, name)
+			if err != nil {
+				if s.Log != nil {
+					s.Log.Warn("a repository was not scanned; its row is left as it was", "repository", name, "error", err)
+				}
+				if onlyRepo != "" {
+					undecided = fmt.Errorf("%s was not scanned: %w", name, err)
+				}
+				continue
+			}
+			s.scanRepository(ctx, entry, entries)
 		}
 		if onlyRepo == "" {
 			s.markUnlistedAbsent(ctx, entries)
@@ -365,7 +385,103 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 		s.Log.Warn("failed refreshing mt_artifact_dependent_summary after scan", "error", err)
 	}
 	_, _ = s.Q.BumpAdoptionGeneration(ctx)
-	return nil
+	return undecided
+}
+
+// catalog is the git host's list, with the UUID of each entry's project.
+func (s Service) catalog(ctx context.Context) ([]CatalogEntry, error) {
+	entries, err := s.Catalog.ListRepositories(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := s.projectIDs(ctx)
+	entries = slices.Clone(entries)
+	for i := range entries {
+		entries[i].project = ids[entries[i].ProjectSlug]
+	}
+	s.saveProjects(ctx, entries)
+	return entries, nil
+}
+
+// projectIDs is the UUID of every project by its slug: what qits-projects
+// answers now, and what earlier scans stored for a slug it does not name or
+// while it cannot be asked. A slug stored for two projects says nothing.
+func (s Service) projectIDs(ctx context.Context) map[string]string {
+	ids := map[string]string{}
+	stored, err := s.Q.ProjectSlugs(ctx)
+	if err != nil && s.Log != nil {
+		s.Log.Warn("the stored slugs of the projects could not be read", "error", err)
+	}
+	for _, slug := range stored {
+		ids[slug] = stored.ID(slug)
+	}
+	if s.Projects != nil {
+		now, err := s.Projects.ProjectIDsBySlug(ctx)
+		if err != nil && s.Log != nil {
+			s.Log.Warn("the projects could not be read; the scan uses the slugs stored earlier", "error", err)
+		}
+		maps.Copy(ids, now)
+	}
+	delete(ids, "")
+	return ids
+}
+
+// names is every name the catalog lists, once, in its order.
+func names(entries []CatalogEntry) []string {
+	var out []string
+	seen := map[string]bool{"": true}
+	for _, e := range entries {
+		if !seen[e.Name] {
+			seen[e.Name] = true
+			out = append(out, e.Name)
+		}
+	}
+	return out
+}
+
+// entryOf is the entry the inventory's row name stands for. The inventory has
+// one row a name, so of the repositories several projects have under one name
+// the row's own project keeps it, whatever becomes of the others; without a row
+// it is the first one that is in use. It is an error, and nothing may be
+// written, while the project of any of them is unknown, or while the row's own
+// repository is listed without a name.
+func (s Service) entryOf(ctx context.Context, entries []CatalogEntry, name string) (CatalogEntry, error) {
+	var named []CatalogEntry
+	nameless := map[string]bool{}
+	for _, e := range entries {
+		if e.Name == "" && e.CatalogID != "" {
+			nameless[e.CatalogID] = true
+		}
+		if e.Name != name {
+			continue
+		}
+		if e.project == "" {
+			return CatalogEntry{}, fmt.Errorf("the project with the slug %q is unknown", e.ProjectSlug)
+		}
+		named = append(named, e)
+	}
+	if len(named) == 1 && len(nameless) == 0 {
+		return named[0], nil
+	}
+	row, err := s.Q.GetRepository(ctx, name)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return CatalogEntry{}, fmt.Errorf("its row could not be read: %w", err)
+	}
+	if row.CatalogID != nil && nameless[*row.CatalogID] {
+		return CatalogEntry{}, errors.New("the catalog lists the repository its row stands for without a name")
+	}
+	if len(named) == 1 {
+		return named[0], nil
+	}
+	chosen := slices.IndexFunc(named, func(e CatalogEntry) bool { return row.Project != nil && *row.Project == e.project })
+	if chosen < 0 {
+		chosen = max(0, slices.IndexFunc(named, func(e CatalogEntry) bool { return e.Declared && !e.Archived }))
+	}
+	if s.Log != nil {
+		s.Log.Warn("several projects have a repository of this name; the inventory holds one of them",
+			"repository", name, "project", named[chosen].ProjectSlug, "projects", len(named))
+	}
+	return named[chosen], nil
 }
 
 // FloatingTagNote is the mt_latest error the latest refresh records for a
@@ -441,8 +557,8 @@ func (s Service) unfinalized(ctx context.Context, eco, kind, name, latest string
 func (s Service) saveProjects(ctx context.Context, entries []CatalogEntry) {
 	slugs := make(map[string]string)
 	for _, e := range entries {
-		if e.Project != "" && e.ProjectSlug != "" {
-			slugs[e.Project] = e.ProjectSlug
+		if e.project != "" {
+			slugs[e.project] = e.ProjectSlug
 		}
 	}
 	if len(slugs) == 0 {
@@ -466,14 +582,30 @@ const unlistedMessage = "the catalog no longer lists this repository"
 // RepositoryArchived event leaves such a row behind, and it then blocks
 // archives for ever. The catalog lists every project's rows, and only the
 // scan writes rows, so a row it does not list is gone. An empty list is
-// never believed: it would retire every row.
+// never believed: it would retire every row. An entry without a name stands
+// for the rows that hold its id; if that cannot be told, none is marked.
 func (s Service) markUnlistedAbsent(ctx context.Context, entries []CatalogEntry) {
 	if len(entries) == 0 {
 		return
 	}
 	listed := make([]string, 0, len(entries))
 	for _, e := range entries {
-		listed = append(listed, e.Name)
+		if e.Name != "" {
+			listed = append(listed, e.Name)
+			continue
+		}
+		var held []string
+		err := errors.New("it has no id either")
+		if e.CatalogID != "" {
+			held, err = s.Q.ListRepositoryNamesByCatalogID(ctx, e.CatalogID)
+		}
+		if err != nil {
+			if s.Log != nil {
+				s.Log.Warn("the catalog lists a repository without a name; no repository is marked absent", "error", err)
+			}
+			return
+		}
+		listed = append(listed, held...)
 	}
 	msg := unlistedMessage
 	gone, err := s.Q.MarkUnlistedRepositoriesAbsent(ctx, store.MarkUnlistedRepositoriesAbsentParams{
@@ -499,25 +631,25 @@ func (s Service) markUnlistedAbsent(ctx context.Context, entries []CatalogEntry)
 
 // ScanOne scans a single catalog entry's manifests and refreshes its inventory tables.
 func (s Service) ScanOne(ctx context.Context, entry CatalogEntry) {
-	var byName map[string]CatalogEntry
+	entry.project = s.projectIDs(ctx)[entry.ProjectSlug]
+	var listed []CatalogEntry
 	if s.Catalog != nil {
-		if entries, err := s.Catalog.ListRepositories(ctx); err == nil {
-			s.saveProjects(ctx, entries)
-			byName = catalogByName(entries)
+		if entries, err := s.catalog(ctx); err == nil {
+			listed = entries
 		} else if s.Log != nil {
 			s.Log.Warn("the catalog could not be listed; the gitlinked npm pins are left as they were", "repository", entry.Name, "error", err)
 		}
 	}
-	s.scanRepository(ctx, entry, byName)
+	s.scanRepository(ctx, entry, listed)
 	_ = s.Graph.RefreshEdges(ctx)
 	_ = s.Graph.RefreshSummary(ctx)
 	_, _ = s.Q.BumpAdoptionGeneration(ctx)
 }
 
 // scanRepository scans one catalog entry at its main head. catalog is the
-// whole catalog listing by name, which is how a gitlinked submodule finds its
+// whole catalog listing, which is how a gitlinked submodule finds its
 // project; nil leaves the repository's gitlinked npm pins as they were.
-func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog map[string]CatalogEntry) {
+func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog []CatalogEntry) {
 	now := s.now()
 	branch := entry.MainBranch
 	if branch == "" {
@@ -526,7 +658,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 	if entry.Archived {
 		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
 			Name:            entry.Name,
-			Project:         optStr(entry.Project),
+			Project:         optStr(entry.project),
 			CatalogID:       optStr(entry.CatalogID),
 			Archetype:       optStr(entry.Archetype),
 			MainBranch:      optStr(branch),
@@ -543,7 +675,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 	if !entry.Declared {
 		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
 			Name:            entry.Name,
-			Project:         optStr(entry.Project),
+			Project:         optStr(entry.project),
 			CatalogID:       optStr(entry.CatalogID),
 			Archetype:       optStr(entry.Archetype),
 			MainBranch:      optStr(branch),
@@ -558,12 +690,12 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 		return
 	}
 
-	headSha, err := s.GitHost.HeadSha(ctx, entry.Project, entry.Name, branch)
+	headSha, err := s.GitHost.HeadSha(ctx, entry.ProjectSlug, entry.Name, branch)
 	if err != nil {
 		msg := err.Error()
 		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
 			Name:            entry.Name,
-			Project:         optStr(entry.Project),
+			Project:         optStr(entry.project),
 			CatalogID:       optStr(entry.CatalogID),
 			Archetype:       optStr(entry.Archetype),
 			MainBranch:      optStr(branch),
@@ -575,12 +707,12 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 		return
 	}
 
-	tree, err := s.GitHost.ListTree(ctx, entry.Project, entry.Name, headSha)
+	tree, err := s.GitHost.ListTree(ctx, entry.ProjectSlug, entry.Name, headSha)
 	if err != nil {
 		msg := err.Error()
 		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
 			Name:            entry.Name,
-			Project:         optStr(entry.Project),
+			Project:         optStr(entry.project),
 			CatalogID:       optStr(entry.CatalogID),
 			Archetype:       optStr(entry.Archetype),
 			MainBranch:      optStr(branch),
@@ -604,12 +736,12 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 	}
 
 	// Read .config/qits/release.yml and .config/qits/maintenance.yml if present.
-	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, ".config/qits/release.yml"); err == nil && ok {
+	if content, ok, err := s.GitHost.ReadBlob(ctx, entry.ProjectSlug, entry.Name, headSha, ".config/qits/release.yml"); err == nil && ok {
 		pactProviders = manifest.ParseReleasePacts(content).Providers
 		providerClaims = manifest.ParseReleaseProviders(content, entry.Name).Names()
 	}
 	// A maintenance.yml githost fails to serve reads as none, as it always has.
-	maintCfg, _, perr := s.maintenanceConfig(ctx, entry.Project, entry.Name, headSha)
+	maintCfg, _, perr := s.maintenanceConfig(ctx, entry.ProjectSlug, entry.Name, headSha)
 	if perr != nil {
 		// A file that cannot be read says nothing about holds or ignore, so
 		// no bump may trust the row: CONFIG_ERROR, with pins, groups, pact
@@ -619,7 +751,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 		msg := perr.Error()
 		_ = s.Q.MarkRepositoryConfigError(ctx, store.MarkRepositoryConfigErrorParams{
 			Name:       entry.Name,
-			Project:    optStr(entry.Project),
+			Project:    optStr(entry.project),
 			CatalogID:  optStr(entry.CatalogID),
 			Archetype:  optStr(entry.Archetype),
 			MainBranch: optStr(branch),
@@ -635,12 +767,12 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 	// not serve leaves the repository UNREACHABLE with its pins as they were:
 	// replacing them with what could be read would drop pins (and the GC keeps
 	// read from them) for a blip on one blob.
-	parsedPins, err := s.readManifests(ctx, entry.Project, entry.Name, headSha, tree, gitlinks, ignored)
+	parsedPins, err := s.readManifests(ctx, entry.ProjectSlug, entry.Name, headSha, tree, gitlinks, ignored)
 	if err != nil {
 		msg := err.Error()
 		_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
 			Name:            entry.Name,
-			Project:         optStr(entry.Project),
+			Project:         optStr(entry.project),
 			CatalogID:       optStr(entry.CatalogID),
 			Archetype:       optStr(entry.Archetype),
 			MainBranch:      optStr(branch),
@@ -665,7 +797,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 	holdsJSON := string(rawHolds)
 	_ = s.Q.UpsertRepository(ctx, store.UpsertRepositoryParams{
 		Name:                  entry.Name,
-		Project:               optStr(entry.Project),
+		Project:               optStr(entry.project),
 		CatalogID:             optStr(entry.CatalogID),
 		Archetype:             optStr(entry.Archetype),
 		MainBranch:            optStr(branch),
@@ -708,7 +840,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 	}
 
 	if catalog != nil {
-		s.recordGitlinkNpmPins(ctx, entry.Name, parsedPins, catalog)
+		s.recordGitlinkNpmPins(ctx, entry, parsedPins, catalog)
 	}
 
 	_ = s.Q.DeleteGroupsByRepository(ctx, entry.Name)
@@ -765,7 +897,7 @@ func (s Service) recordDeploymentFiles(ctx context.Context, entry CatalogEntry, 
 		if _, ok := memlimit.IsDeploymentFile(te.Path); !ok {
 			continue
 		}
-		content, ok, err := s.GitHost.ReadBlob(ctx, entry.Project, entry.Name, headSha, te.Path)
+		content, ok, err := s.GitHost.ReadBlob(ctx, entry.ProjectSlug, entry.Name, headSha, te.Path)
 		var f memlimit.DeploymentFile
 		switch {
 		case err != nil:
@@ -826,7 +958,6 @@ func (s Service) markReleasesOnMain(ctx context.Context, entry CatalogEntry, hea
 		}
 		return
 	}
-	repoID := strings.TrimSpace(entry.CatalogID)
 	for _, rel := range rels {
 		if rel.OnMain {
 			continue
@@ -840,10 +971,7 @@ func (s Service) markReleasesOnMain(ctx context.Context, entry CatalogEntry, hea
 			}
 			continue
 		}
-		if repoID == "" {
-			continue
-		}
-		contained, err := s.GitHost.Contains(ctx, repoID, rel.Sha, headSha)
+		contained, err := s.GitHost.Contains(ctx, entry.ProjectSlug, entry.Name, rel.Sha, headSha)
 		if err != nil {
 			if s.Log != nil {
 				s.Log.Debug("release kept off main: githost contains failed", "repository", entry.Name, "version", rel.Version, "error", err)
@@ -891,12 +1019,33 @@ func ignoredEcosystems(cfg manifest.MaintenanceFile) map[string]bool {
 	return ignored
 }
 
-func catalogByName(entries []CatalogEntry) map[string]CatalogEntry {
-	out := make(map[string]CatalogEntry, len(entries))
+// submoduleOf finds the repository a gitlink of a repository of project names:
+// the project's own of that name, else the only one another project has, which
+// the gitlinked commit then proves. ok false is a repository this platform does
+// not catalogue. An error is a catalog that does not tell: several other
+// projects have the name, or an entry without a name may be the one.
+func submoduleOf(entries []CatalogEntry, project, name string) (sub CatalogEntry, ok bool, err error) {
+	var others []CatalogEntry
+	nameless := false
 	for _, e := range entries {
-		out[e.Name] = e
+		switch {
+		case e.Name == "":
+			nameless = true
+		case e.Name == name && e.ProjectSlug == project:
+			return e, true, nil
+		case e.Name == name:
+			others = append(others, e)
+		}
 	}
-	return out
+	switch {
+	case len(others) > 1:
+		return CatalogEntry{}, false, fmt.Errorf("%d other projects have a repository %s", len(others), name)
+	case nameless:
+		return CatalogEntry{}, false, fmt.Errorf("the catalog lists a repository without a name, which may be %s", name)
+	case len(others) == 1:
+		return others[0], true, nil
+	}
+	return CatalogEntry{}, false, nil
 }
 
 // gitlinkTreePin is one npm pin of a submodule's tree, as mt_gitlink_tree
@@ -917,7 +1066,8 @@ type gitlinkTreePin struct {
 // not cached: that gitlink keeps the rows it reached before, and the next scan
 // asks again. The rows are replaced in one transaction, so a /pins read never
 // sees the keep-set with a hole in it.
-func (s Service) recordGitlinkNpmPins(ctx context.Context, repository string, pins []manifest.ParsedPin, catalog map[string]CatalogEntry) {
+func (s Service) recordGitlinkNpmPins(ctx context.Context, entry CatalogEntry, pins []manifest.ParsedPin, catalog []CatalogEntry) {
+	repository := entry.Name
 	var rows []store.InsertGitlinkPinParams
 	var previous []store.MtGitlinkPin
 	previousRead := false
@@ -927,13 +1077,19 @@ func (s Service) recordGitlinkNpmPins(ctx context.Context, repository string, pi
 		}
 		gitlinkPath := strings.TrimPrefix(pin.Location, "submodule:")
 		submodule, sha := pin.Name, strings.TrimSpace(pin.Version)
-		sub, ok := catalog[submodule]
-		if !ok || sha == "" || gitlinkPath == "" {
+		sub, ok, unclear := submoduleOf(catalog, entry.ProjectSlug, submodule)
+		if (!ok && unclear == nil) || sha == "" || gitlinkPath == "" {
 			// Not a repository this platform catalogues: there is no
 			// project to address it under, and nothing of ours is built from it.
 			continue
 		}
-		tree, ok := s.gitlinkTree(ctx, repository, gitlinkPath, sub, sha)
+		var tree []gitlinkTreePin
+		if unclear == nil {
+			tree, ok = s.gitlinkTree(ctx, repository, gitlinkPath, sub, sha)
+		} else if s.Log != nil {
+			s.Log.Warn("a gitlinked submodule's repository is not clear; the npm pins it reached last time are kept",
+				"repository", repository, "gitlink", gitlinkPath, "submodule", submodule, "error", unclear)
+		}
 		if !ok {
 			if !previousRead {
 				prev, err := s.Q.ListGitlinkPinsByRepository(ctx, repository)
@@ -1008,11 +1164,14 @@ func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string
 		}
 		return nil, false
 	}
-	tree, err := s.GitHost.ListTree(ctx, sub.Project, sub.Name, sha)
+	if sub.ProjectSlug == "" {
+		return unreadable(errors.New("the catalog names no project for it"))
+	}
+	tree, err := s.GitHost.ListTree(ctx, sub.ProjectSlug, sub.Name, sha)
 	if err != nil {
 		return unreadable(err)
 	}
-	cfg, readErr, parseErr := s.maintenanceConfig(ctx, sub.Project, sub.Name, sha)
+	cfg, readErr, parseErr := s.maintenanceConfig(ctx, sub.ProjectSlug, sub.Name, sha)
 	if readErr != nil {
 		return unreadable(readErr)
 	}
@@ -1025,7 +1184,7 @@ func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string
 	for _, eco := range []string{version.EcosystemMaven, version.EcosystemDocker, version.EcosystemGo, version.EcosystemGitlink} {
 		ignored[eco] = true
 	}
-	parsed, err := s.readManifests(ctx, sub.Project, sub.Name, sha, tree, nil, ignored)
+	parsed, err := s.readManifests(ctx, sub.ProjectSlug, sub.Name, sha, tree, nil, ignored)
 	if err != nil {
 		return unreadable(err)
 	}
@@ -1058,8 +1217,8 @@ func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string
 //
 // A head that labels OLDER than the row may be a stale read of main, so the git
 // host is asked whether the branch (by name, resolved afresh) contains the
-// row's commit: yes keeps the row, no overwrites it, and no answer, or no
-// catalog id to ask under, keeps it until a later scan decides.
+// row's commit: yes keeps the row, no overwrites it, and no answer keeps it
+// until a later scan decides.
 //
 // Deliberate difference from Java: there is no event-time writer. Java wrote
 // this row on a main push as well, to get ahead of its scan debounce; here
@@ -1140,15 +1299,7 @@ func (s Service) recordGitlinkLatest(ctx context.Context, entry CatalogEntry, br
 // rowLatest at rowSha, is a stale read and the row stays (qits-1823): the
 // branch contains the row's commit, or that cannot be asked or answered.
 func (s Service) staleHead(ctx context.Context, entry CatalogEntry, branch, headSha, headVersion, rowLatest, rowSha string) bool {
-	repoID := strings.TrimSpace(entry.CatalogID)
-	if repoID == "" {
-		if s.Log != nil {
-			s.Log.Warn("the main head labels older than the gitlink latest and there is no catalog id to ask whether main contains the row's commit; the row is kept",
-				"repository", entry.Name, "head", headSha, "headVersion", headVersion, "latest", rowLatest, "latestSha", rowSha)
-		}
-		return true
-	}
-	contained, err := s.GitHost.Contains(ctx, repoID, rowSha, branch)
+	contained, err := s.GitHost.Contains(ctx, entry.ProjectSlug, entry.Name, rowSha, branch)
 	switch {
 	case err != nil:
 		if s.Log != nil {

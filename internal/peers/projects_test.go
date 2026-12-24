@@ -19,6 +19,13 @@ func TestProjectIDs(t *testing.T) {
 			t.Errorf("%s: %v %v, want %v", wanted, got, err, want)
 		}
 	}
+	want := map[string]string{"one": "1", "two": "2", "three": "3", "four": "4"}
+	if got, err := p.client().ProjectIDsBySlug(ctx); err != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("by slug: %v %v, want %v", got, err, want)
+	}
+	if _, err := deadClient(t).ProjectIDsBySlug(ctx); err == nil {
+		t.Error("by slug, unreachable: no error")
+	}
 	for name, r := range map[string]reply{"refused": {status: 503, body: `{}`}, "no entries": {body: `{}`}, "no JSON": {body: `x`}} {
 		if _, err := newPeer(t, map[string]reply{path: r}).client().ProjectIDs(ctx, "1"); err == nil {
 			t.Errorf("%s: no error", name)

@@ -575,7 +575,10 @@ func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository,
 	}
 	project := ""
 	if row.Project != nil {
-		project = *row.Project
+		var err error
+		if project, err = d.Q.GitProject(ctx, *row.Project); err != nil {
+			return branch + " could not be read (" + err.Error() + "), so its pins are not proved current"
+		}
 	}
 	head, err := d.Main.HeadSha(ctx, project, row.Name, branch)
 	head = strings.TrimSpace(head)

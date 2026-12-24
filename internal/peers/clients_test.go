@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -189,7 +190,7 @@ func TestUnconfiguredOriginsAnswerWithoutCalling(t *testing.T) {
 	if _, err := c.ListTree(ctx, "p", "r", "main"); err == nil {
 		t.Error("ListTree: no error")
 	}
-	if _, err := c.Contains(ctx, "r", "a", "b"); err == nil {
+	if _, err := c.Contains(ctx, "p", "r", "a", "b"); err == nil {
 		t.Error("Contains: no error")
 	}
 	if _, err := c.ListRepositories(ctx); err == nil {
@@ -234,7 +235,7 @@ func TestTransportFailuresSurface(t *testing.T) {
 	if _, err := c.ListTree(ctx, "p", "r", "main"); err == nil {
 		t.Error("ListTree: no error")
 	}
-	if _, err := c.Contains(ctx, "r", "a", "b"); err == nil {
+	if _, err := c.Contains(ctx, "p", "r", "a", "b"); err == nil {
 		t.Error("Contains: no error")
 	}
 	if _, err := c.ListRepositories(ctx); err == nil {
@@ -459,9 +460,9 @@ func TestListTree(t *testing.T) {
 
 func TestScanRepoAdapterDelegates(t *testing.T) {
 	p := newPeer(t, map[string]reply{
-		"GET /git/p/r/tree/main":                      {header: map[string]string{"Git-Commit-Sha": "h"}, body: `{"entries":[{"path":"a","type":"blob"}]}`},
-		"GET /git/p/r/blob/main/a":                    {body: "content"},
-		"GET /githost/api/repositories/id-1/contains": {body: `{"contains":true}`},
+		"GET /git/p/r/tree/main":                   {header: map[string]string{"Git-Commit-Sha": "h"}, body: `{"entries":[{"path":"a","type":"blob"}]}`},
+		"GET /git/p/r/blob/main/a":                 {body: "content"},
+		"GET /githost/api/repositories/r/contains": {body: `{"contains":true}`},
 	})
 	var a scan.RepoReader = ScanRepoAdapter{C: p.client()}
 	if h, err := a.HeadSha(ctx, "p", "r", "main"); err != nil || h != "h" {
@@ -473,7 +474,7 @@ func TestScanRepoAdapterDelegates(t *testing.T) {
 	if s, ok, err := a.ReadBlob(ctx, "p", "r", "main", "a"); err != nil || !ok || s != "content" {
 		t.Errorf("ReadBlob = %q %v %v", s, ok, err)
 	}
-	if ok, err := a.(ScanRepoAdapter).Contains(ctx, "id-1", "c", "h"); err != nil || !ok {
+	if ok, err := a.(ScanRepoAdapter).Contains(ctx, "p", "r", "c", "h"); err != nil || !ok {
 		t.Errorf("Contains = %v, %v", ok, err)
 	}
 }
@@ -481,9 +482,9 @@ func TestScanRepoAdapterDelegates(t *testing.T) {
 func TestListRepositories(t *testing.T) {
 	const route = "GET /githost/api/repository-records"
 	p := newPeer(t, map[string]reply{route: {body: `{"repositories":[
-		{"id":" id-1 ","name":" qits-ci-service ","projectId":" qits ","projectSlug":" qits-slug ","archetype":" SERVICE ","mainBranch":" trunk ","declared":false,"archived":true},
-		{"id":"id-2","name":"lib","project":"other","projectSlug":null},
-		{"id":"id-3","name":"  ","projectId":"qits"},
+		{"id":" id-1 ","name":" qits-ci-service ","projectSlug":" qits-slug ","archetype":" SERVICE ","mainBranch":" trunk ","declared":false,"archived":true},
+		{"id":"id-2","name":"lib","projectId":"other","projectSlug":null},
+		{"id":"id-3","name":"  ","projectSlug":"qits"},
 		{"id":"id-4","name":"orphan"}
 	]}`}})
 	got, err := p.client().ListRepositories(ctx)
@@ -491,10 +492,12 @@ func TestListRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []scan.CatalogEntry{
-		{Name: "qits-ci-service", Project: "qits", ProjectSlug: "qits-slug", CatalogID: "id-1", Archetype: "SERVICE", MainBranch: "trunk", Declared: false, Archived: true},
-		{Name: "lib", Project: "other", CatalogID: "id-2", MainBranch: "main", Declared: true},
+		{Name: "qits-ci-service", ProjectSlug: "qits-slug", CatalogID: "id-1", Archetype: "SERVICE", MainBranch: "trunk", Declared: false, Archived: true},
+		{Name: "lib", CatalogID: "id-2", MainBranch: "main", Declared: true},
+		{ProjectSlug: "qits", CatalogID: "id-3", MainBranch: "main", Declared: true},
+		{Name: "orphan", CatalogID: "id-4", MainBranch: "main", Declared: true},
 	}
-	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+	if !slices.Equal(got, want) {
 		t.Fatalf("catalog = %+v", got)
 	}
 	for _, rep := range []reply{{status: 500}, {body: `{}`}, {body: `nope`}} {
@@ -507,8 +510,8 @@ func TestListRepositories(t *testing.T) {
 
 func TestContainsTransportAndEmptyArguments(t *testing.T) {
 	p := newPeer(t, nil)
-	for _, args := range [][3]string{{"r", " ", "b"}, {"r", "a", ""}} {
-		if _, err := p.client().Contains(ctx, args[0], args[1], args[2]); err == nil {
+	for _, args := range [][4]string{{"p", "r", " ", "b"}, {"p", "r", "a", ""}, {" ", "r", "a", "b"}, {"p", "", "a", "b"}} {
+		if _, err := p.client().Contains(ctx, args[0], args[1], args[2], args[3]); err == nil {
 			t.Errorf("Contains%v: no error", args)
 		}
 	}

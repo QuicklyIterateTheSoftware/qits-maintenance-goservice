@@ -21,6 +21,10 @@ func TestClientContains(t *testing.T) {
 			http.Error(w, "unexpected in: "+in, http.StatusBadRequest)
 			return
 		}
+		if project := r.URL.Query().Get("project"); project != "p" {
+			http.Error(w, "unexpected project: "+project, http.StatusBadRequest)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		switch commit {
 		case "yes":
@@ -40,19 +44,19 @@ func TestClientContains(t *testing.T) {
 	c := &Client{HTTP: srv.Client(), Cfg: config.Config{GithostURL: srv.URL}}
 	ctx := context.Background()
 
-	if got, err := c.Contains(ctx, "repo-1", "yes", "head-sha"); err != nil || !got {
+	if got, err := c.Contains(ctx, "p", "repo-1", "yes", "head-sha"); err != nil || !got {
 		t.Fatalf("Contains(yes) = (%v, %v), want (true, nil)", got, err)
 	}
-	if got, err := c.Contains(ctx, "repo-1", "no", "head-sha"); err != nil || got {
+	if got, err := c.Contains(ctx, "p", "repo-1", "no", "head-sha"); err != nil || got {
 		t.Fatalf("Contains(no) = (%v, %v), want (false, nil)", got, err)
 	}
-	if got, err := c.Contains(ctx, "repo-1", "404", "head-sha"); err == nil || got {
+	if got, err := c.Contains(ctx, "p", "repo-1", "404", "head-sha"); err == nil || got {
 		t.Fatalf("Contains(404) = (%v, %v), want (false, error)", got, err)
 	}
-	if got, err := c.Contains(ctx, "repo-1", "missing-field", "head-sha"); err == nil || got {
+	if got, err := c.Contains(ctx, "p", "repo-1", "missing-field", "head-sha"); err == nil || got {
 		t.Fatalf("Contains(missing-field) = (%v, %v), want (false, error)", got, err)
 	}
-	if got, err := c.Contains(ctx, "", "yes", "head-sha"); err == nil || got {
-		t.Fatalf("Contains(empty repoID) = (%v, %v), want (false, error)", got, err)
+	if got, err := c.Contains(ctx, "p", "", "yes", "head-sha"); err == nil || got {
+		t.Fatalf("Contains(empty repo) = (%v, %v), want (false, error)", got, err)
 	}
 }

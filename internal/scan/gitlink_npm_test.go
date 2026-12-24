@@ -9,6 +9,7 @@ import (
 
 	"qits.wohlben.eu/qits-integrations-golib/db"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
 )
@@ -235,4 +236,63 @@ func TestGitlinkNpmPins_AnArchivedRepositoryLosesItsRows(t *testing.T) {
 	if n := strings1(t, pool, `SELECT id::text FROM mt_gitlink_pin WHERE repository = $1`, gnService); len(n) != 0 {
 		t.Fatalf("an archived repository kept %d gitlinked npm pins", len(n))
 	}
+}
+
+// A gitlink names a repository of its own project; another project's of the
+// same name is read only where it is the only one. A catalog that does not tell
+// which is meant keeps the rows the gitlink reached before.
+func TestGitlinkNpmPins_ASubmoduleNameThatSeveralProjectsHave(t *testing.T) {
+	service, own := inProject(gnService, "one"), inProject(gnFrontend, "one")
+	two, three := inProject(gnFrontend, "two"), inProject(gnFrontend, "three")
+	nameless := inProject("", "one")
+	for name, tc := range map[string]struct {
+		entries []scan.CatalogEntry
+		read    string // the project the submodule's tree is read under
+	}{
+		"its own project's, listed first": {[]scan.CatalogEntry{service, own, two}, "one"},
+		"its own project's, listed last":  {[]scan.CatalogEntry{service, two, own}, "one"},
+		"the only other project's":        {[]scan.CatalogEntry{service, two}, "two"},
+		"two other projects'":             {[]scan.CatalogEntry{service, two, three}, ""},
+		"one listed without a name":       {[]scan.CatalogEntry{service, nameless}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pool := testkit.OpenDB(t)
+			host := newEstateHost()
+			serviceAt(host, gnHead, gnSha)
+			frontendAt(host, gnSha, "1.2.3")
+			frontendAt(host, gnMovedSha, "1.3.0")
+			run := func(entries []scan.CatalogEntry) *projectHost {
+				gh := &projectHost{estateHost: host, project: map[string]string{}}
+				svc := svcFor(pool, gh, entries...)
+				svc.Projects = projects{"one": "p-1", "two": "p-2", "three": "p-3"}
+				if _, err := svc.Request(context.Background(), "INTERNAL", gnService, "EVENT"); err != nil {
+					t.Fatal(err)
+				}
+				return gh
+			}
+			run([]scan.CatalogEntry{service, own})
+			before := gitlinkRows(t, pool)
+
+			serviceAt(host, gnMovedHead, gnMovedSha)
+			gh := run(tc.entries)
+			after := gitlinkRows(t, pool)
+			if got := gh.project[gnFrontend]; got != tc.read {
+				t.Errorf("the submodule was read under %q, want %q", got, tc.read)
+			}
+			if len(before) != 1 || len(after) != 1 || (tc.read == "") != (before[0] == after[0]) {
+				t.Errorf("rows %v, then %v", before, after)
+			}
+		})
+	}
+}
+
+// projectHost is an estateHost that notes the project each tree is read under.
+type projectHost struct {
+	*estateHost
+	project map[string]string
+}
+
+func (p *projectHost) ListTree(ctx context.Context, project, repo, ref string) ([]scan.TreeEntry, error) {
+	p.project[repo] = project
+	return p.estateHost.ListTree(ctx, project, repo, ref)
 }

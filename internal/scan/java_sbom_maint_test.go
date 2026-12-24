@@ -46,7 +46,7 @@ func TestJavaMaintenanceStore_ARetiredRepositoryIsScannedBackToOk(t *testing.T) 
 	}{
 		"returns to the catalog": {first: listed("qits-other"), wantFirst: "ABSENT"},
 		"declared again": {first: []scan.CatalogEntry{
-			{Name: "qits-x", Project: "qits", CatalogID: "cat-qits-x", MainBranch: "main", Declared: false},
+			{Name: "qits-x", ProjectSlug: "qits", CatalogID: "cat-qits-x", MainBranch: "main", Declared: false},
 		}, wantFirst: "UNDECLARED"},
 	} {
 		t.Run(name, func(t *testing.T) {

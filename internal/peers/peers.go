@@ -304,21 +304,22 @@ func (c *Client) ListTree(ctx context.Context, project, repo, ref string) ([]sca
 	return out, nil
 }
 
-// Contains asks GET /githost/api/repositories/{repoId}/contains?commit=&in=
-// whether commit is an ancestor of (or equal to) in. A non-2xx answer (including
+// Contains asks GET /githost/api/repositories/{repo}/contains?commit=&in=&project=
+// whether commit is an ancestor of (or equal to) in. The project goes with the
+// name, since two projects can have a repository of one name. A non-2xx answer (including
 // 404 for no-such-repository/no-such-commit) is returned as an error, never false.
-func (c *Client) Contains(ctx context.Context, repoID, commit, in string) (bool, error) {
+func (c *Client) Contains(ctx context.Context, project, repo, commit, in string) (bool, error) {
 	if c.Cfg.GithostURL == "" {
 		return false, errors.New("githost URL is not configured")
 	}
-	repoID = strings.TrimSpace(repoID)
+	project, repo = strings.TrimSpace(project), strings.TrimSpace(repo)
 	commit = strings.TrimSpace(commit)
 	in = strings.TrimSpace(in)
-	if repoID == "" || commit == "" || in == "" {
+	if project == "" || repo == "" || commit == "" || in == "" {
 		return false, errors.New("nothing to ask githost contains about")
 	}
-	u := fmt.Sprintf("%s/githost/api/repositories/%s/contains?commit=%s&in=%s",
-		c.Cfg.GithostURL, url.PathEscape(repoID), url.QueryEscape(commit), url.QueryEscape(in))
+	u := fmt.Sprintf("%s/githost/api/repositories/%s/contains?commit=%s&in=%s&project=%s",
+		c.Cfg.GithostURL, url.PathEscape(repo), url.QueryEscape(commit), url.QueryEscape(in), url.QueryEscape(project))
 	status, body, err := c.get(ctx, u)
 	if err != nil {
 		return false, err
@@ -347,14 +348,15 @@ func (a ScanRepoAdapter) ListTree(ctx context.Context, project, repo, ref string
 func (a ScanRepoAdapter) ReadBlob(ctx context.Context, project, repo, ref, filePath string) (string, bool, error) {
 	return a.C.readGithostBlob(ctx, project, repo, ref, filePath)
 }
-func (a ScanRepoAdapter) Contains(ctx context.Context, repoID, commit, in string) (bool, error) {
-	return a.C.Contains(ctx, repoID, commit, in)
+func (a ScanRepoAdapter) Contains(ctx context.Context, project, repo, commit, in string) (bool, error) {
+	return a.C.Contains(ctx, project, repo, commit, in)
 }
 
 // --- scan.CatalogReader ------------------------------------------------------
 
 // ListRepositories reads GET /githost/api/repository-records from qits-githost
-// (matching Java CatalogReader.read verbatim).
+// Every row is answered, also one without a name or without its project's slug:
+// a caller that lost one would take its repository for deleted.
 func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, error) {
 	if c.Cfg.GithostURL == "" {
 		return nil, errors.New("githost URL is not configured")
@@ -370,9 +372,7 @@ func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, err
 		Repositories []struct {
 			ID          string `json:"id"`
 			Name        string `json:"name"`
-			ProjectID   string `json:"projectId"`
 			ProjectSlug string `json:"projectSlug"`
-			Project     string `json:"project"`
 			Archetype   string `json:"archetype"`
 			MainBranch  string `json:"mainBranch"`
 			Declared    *bool  `json:"declared"`
@@ -384,13 +384,6 @@ func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, err
 	}
 	out := make([]scan.CatalogEntry, 0, len(wrapped.Repositories))
 	for _, r := range wrapped.Repositories {
-		proj := strings.TrimSpace(r.ProjectID)
-		if proj == "" {
-			proj = strings.TrimSpace(r.Project)
-		}
-		if strings.TrimSpace(r.Name) == "" || proj == "" {
-			continue
-		}
 		declared := true
 		if r.Declared != nil {
 			declared = *r.Declared
@@ -401,7 +394,6 @@ func (c *Client) ListRepositories(ctx context.Context) ([]scan.CatalogEntry, err
 		}
 		out = append(out, scan.CatalogEntry{
 			Name:        strings.TrimSpace(r.Name),
-			Project:     proj,
 			ProjectSlug: strings.TrimSpace(r.ProjectSlug),
 			CatalogID:   strings.TrimSpace(r.ID),
 			Archetype:   strings.TrimSpace(r.Archetype),
@@ -672,31 +664,13 @@ func (c *Client) listDaemonVersions(ctx context.Context, name string) ([]string,
 // ProjectIDs reads GET /projects/api/projects from qits-projects and answers the
 // ids of the projects whose id, else slug, else name is wanted.
 func (c *Client) ProjectIDs(ctx context.Context, wanted string) ([]string, error) {
-	if c.Cfg.ProjectsURL == "" {
-		return nil, errors.New("qits-projects URL is not configured")
-	}
-	status, body, err := c.get(ctx, c.Cfg.ProjectsURL+"/projects/api/projects")
+	projects, err := c.listProjects(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("qits-projects unreachable: %w", err)
-	}
-	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("qits-projects answered %d", status)
-	}
-	var doc struct {
-		Entries []struct {
-			Project struct {
-				ID   string `json:"id"`
-				Slug string `json:"slug"`
-				Name string `json:"name"`
-			} `json:"project"`
-		} `json:"entries"`
-	}
-	if err := json.Unmarshal(body, &doc); err != nil || doc.Entries == nil {
-		return nil, errors.New("qits-projects answer carries no 'entries' array")
+		return nil, err
 	}
 	var byID, bySlug, byName []string
-	for _, e := range doc.Entries {
-		switch p := e.Project; wanted {
+	for _, p := range projects {
+		switch wanted {
 		case p.ID:
 			byID = append(byID, p.ID)
 		case p.Slug:
@@ -711,6 +685,53 @@ func (c *Client) ProjectIDs(ctx context.Context, wanted string) ([]string, error
 		}
 	}
 	return byName, nil
+}
+
+// ProjectIDsBySlug implements scan.ProjectReader.
+func (c *Client) ProjectIDsBySlug(ctx context.Context) (map[string]string, error) {
+	projects, err := c.listProjects(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]string, len(projects))
+	for _, p := range projects {
+		if p.ID != "" && p.Slug != "" {
+			out[p.Slug] = p.ID
+		}
+	}
+	return out, nil
+}
+
+type project struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
+}
+
+func (c *Client) listProjects(ctx context.Context) ([]project, error) {
+	if c.Cfg.ProjectsURL == "" {
+		return nil, errors.New("qits-projects URL is not configured")
+	}
+	status, body, err := c.get(ctx, c.Cfg.ProjectsURL+"/projects/api/projects")
+	if err != nil {
+		return nil, fmt.Errorf("qits-projects unreachable: %w", err)
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("qits-projects answered %d", status)
+	}
+	var doc struct {
+		Entries []struct {
+			Project project `json:"project"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Entries == nil {
+		return nil, errors.New("qits-projects answer carries no 'entries' array")
+	}
+	out := make([]project, 0, len(doc.Entries))
+	for _, e := range doc.Entries {
+		out = append(out, e.Project)
+	}
+	return out, nil
 }
 
 // --- sbomcheck.TicketClient --------------------------------------------------

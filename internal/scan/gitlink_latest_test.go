@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"sort"
 	"sync"
 	"testing"
@@ -113,13 +114,13 @@ func (e *estateHost) ReadBlob(_ context.Context, _, repo, ref, p string) (string
 	return c, ok, nil
 }
 
-func (e *estateHost) Contains(_ context.Context, repoID, commit, in string) (bool, error) {
+func (e *estateHost) Contains(_ context.Context, project, repo, commit, in string) (bool, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if in == "main" {
 		// markReleasesOnMain asks against the head sha; only the
 		// gitlink latest's stale-head check asks against the branch.
-		e.asked = append(e.asked, repoID+" "+commit+" "+in)
+		e.asked = append(e.asked, project+"/"+repo+" "+commit+" "+in)
 	}
 	if ok, exists := e.contains[commit]; exists {
 		return ok, nil
@@ -284,7 +285,7 @@ func TestGitlinkLatest_AnOlderHeadKeepsTheRowMainContains(t *testing.T) {
 	if v, sha := gitlinkLatest(t, pool, glFrontend); v != glNewer || sha != glNewerSha {
 		t.Fatalf("latest = %q at %q, want it kept at %q: the head read was stale", v, sha, glNewer)
 	}
-	want := []string{"cat-" + glFrontend + " " + glNewerSha + " main"}
+	want := []string{"qits/" + glFrontend + " " + glNewerSha + " main"}
 	if fmt.Sprint(host.asked) != fmt.Sprint(want) {
 		t.Fatalf("asked %v, want %v: the branch by name, not the head just read", host.asked, want)
 	}
@@ -325,7 +326,7 @@ func TestGitlinkLatest_AnOlderHeadKeepsTheRowWhenContainmentCannotBeRead(t *test
 	}
 }
 
-func TestGitlinkLatest_AnOlderHeadKeepsTheRowWithNoCatalogIdToAskUnder(t *testing.T) {
+func TestGitlinkLatest_AnOlderHeadIsAskedAboutByNameAndNoAnswerKeepsTheRow(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	released(t, pool, glFrontend, glFinalized, glFinalSha)
 	released(t, pool, glFrontend, glNewer, glNewerSha)
@@ -342,8 +343,8 @@ func TestGitlinkLatest_AnOlderHeadKeepsTheRowWithNoCatalogIdToAskUnder(t *testin
 	if v, _ := gitlinkLatest(t, pool, glFrontend); v != glNewer {
 		t.Fatalf("latest = %q, want it kept at %q", v, glNewer)
 	}
-	if len(host.asked) != 0 {
-		t.Fatalf("asked %v with no catalog id", host.asked)
+	if want := []string{"qits/" + glFrontend + " " + glNewerSha + " main"}; !reflect.DeepEqual(host.asked, want) {
+		t.Fatalf("asked %v, want %v", host.asked, want)
 	}
 }
 

@@ -217,6 +217,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Q:          queries,
 		Graph:      graphSvc,
 		Catalog:    peerClient,
+		Projects:   peerClient,
 		GitHost:    peers.ScanRepoAdapter{C: peerClient},
 		Registries: peerClient,
 		Ownership: manifest.OwnershipRules{
