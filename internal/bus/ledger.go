@@ -30,7 +30,11 @@ type scmRelease struct {
 }
 
 // announcedRelease is an SCMRelease resolved to what the ledger records.
+//
+// otherProject is the project a release names when the inventory's row of that
+// name is another project's repository.
 type announcedRelease struct {
+	otherProject                      string
 	project, repository, version, sha string
 	at                                time.Time
 }
@@ -59,20 +63,27 @@ func releaseOf(ctx context.Context, q *store.Queries, f eventstream.Frame) (anno
 	if repo == "" || ver == "" {
 		return announcedRelease{}, false, nil
 	}
-	project := strings.TrimSpace(p.ProjectID)
+	project, other := strings.TrimSpace(p.ProjectID), ""
 	row, err := q.GetRepository(ctx, repo)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 	case err != nil:
 		return announcedRelease{}, false, err
 	case row.Project != nil && strings.TrimSpace(*row.Project) != "":
+		differs, err := differentProjects(ctx, q, *row.Project, project)
+		if err != nil {
+			return announcedRelease{}, false, err
+		}
+		if differs {
+			other = project
+		}
 		project = strings.TrimSpace(*row.Project)
 	}
 	at := f.OccurredAt
 	if at.IsZero() {
 		at = time.Now()
 	}
-	return announcedRelease{project: project, repository: repo, version: ver, sha: strings.TrimSpace(p.CommitSha), at: at.UTC()}, true, nil
+	return announcedRelease{otherProject: other, project: project, repository: repo, version: ver, sha: strings.TrimSpace(p.CommitSha), at: at.UTC()}, true, nil
 }
 
 // handleReleaseLedger records the release an SCMRelease announced: its row at
@@ -84,6 +95,11 @@ func handleReleaseLedger(ctx context.Context, d Deps, f eventstream.Frame) error
 	rel, ok, err := releaseOf(ctx, d.Q, f)
 	if err != nil || !ok {
 		return err
+	}
+	if rel.otherProject != "" {
+		logger(d).Warn("a release of another project's repository, whose name the inventory holds for its own project's; no release is recorded",
+			"event", f.ID, "repository", rel.repository, "version", rel.version, "project", rel.otherProject)
+		return nil
 	}
 	if rel.project == "" {
 		logger(d).Warn("a release names no project its tree can be read under; no release is recorded",

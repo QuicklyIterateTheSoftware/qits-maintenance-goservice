@@ -396,9 +396,13 @@ func handleScmEvent(ctx context.Context, d Deps, f eventstream.Frame) error {
 
 // handleRepositoryLifecycle reads qits-githost's payloads: RepositoryArchived,
 // RepositoryUnarchived and RepositoryRenamed carry oldName and newName,
-// RepositoryDeleted carries repositoryId and, when the row had one, name.
+// RepositoryDeleted carries repositoryId and, when the row had one, name. All
+// carry projectId, which is the project's slug, or its id while qits-githost
+// knows no slug. The old name's row is retired only when it is that project's:
+// another project can have a repository of the same name.
 func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
+		ProjectID    string `json:"projectId"`
 		RepositoryID string `json:"repositoryId"`
 		Name         string `json:"name"`
 		NewName      string `json:"newName"`
@@ -410,7 +414,7 @@ func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame)
 	switch f.Name {
 	case "RepositoryArchived":
 		if old := strings.TrimSpace(p.OldName); old != "" {
-			if err := retire(ctx, d, []string{old}, "ARCHIVED"); err != nil {
+			if err := retireOwn(ctx, d, p.ProjectID, old, "ARCHIVED"); err != nil {
 				return err
 			}
 		}
@@ -420,7 +424,7 @@ func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame)
 	case "RepositoryDeleted":
 		var names []string
 		if name := strings.TrimSpace(p.Name); name != "" {
-			names = []string{name}
+			return retireOwn(ctx, d, p.ProjectID, name, "ABSENT")
 		} else if id := strings.TrimSpace(p.RepositoryID); id != "" {
 			var err error
 			if names, err = d.Q.ListRepositoryNamesByCatalogID(ctx, id); err != nil {
@@ -439,7 +443,7 @@ func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame)
 		// with the same names right after, which repeats both steps
 		// harmlessly.
 		if old := strings.TrimSpace(p.OldName); old != "" {
-			if err := retire(ctx, d, []string{old}, "ABSENT"); err != nil {
+			if err := retireOwn(ctx, d, p.ProjectID, old, "ABSENT"); err != nil {
 				return err
 			}
 		}
@@ -448,8 +452,14 @@ func handleRepositoryLifecycle(ctx context.Context, d Deps, f eventstream.Frame)
 		}
 	case "RepositoryRenamed":
 		if old := strings.TrimSpace(p.OldName); old != "" {
-			if err := d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: old, Status: "ABSENT"}); err != nil {
-				return fmt.Errorf("mark %s absent: %w", old, err)
+			own, err := isOwn(ctx, d, p.ProjectID, old)
+			if err != nil {
+				return err
+			}
+			if own {
+				if err := d.Q.SetRepositoryStatus(ctx, store.SetRepositoryStatusParams{Name: old, Status: "ABSENT"}); err != nil {
+					return fmt.Errorf("mark %s absent: %w", old, err)
+				}
 			}
 		}
 		if nw := strings.TrimSpace(p.NewName); nw != "" {
@@ -464,6 +474,56 @@ func requestScan(ctx context.Context, d Deps, repo string) error {
 		return fmt.Errorf("request a scan of %s: %w", repo, err)
 	}
 	return nil
+}
+
+// isOwn reports whether an event about project's repository name is about the
+// inventory's row of that name. Only a row known to be another project's is not.
+func isOwn(ctx context.Context, d Deps, project, name string) (bool, error) {
+	row, err := d.Q.GetRepository(ctx, name)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return true, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("read the row of %s: %w", name, err)
+	}
+	if row.Project == nil {
+		return true, nil
+	}
+	differs, err := differentProjects(ctx, d.Q, *row.Project, project)
+	if differs {
+		logger(d).Warn("an event names another project's repository; the row of that name is left as it is",
+			"repository", name, "project", project)
+	}
+	return !differs, err
+}
+
+// retireOwn retires the row of project's repository name.
+func retireOwn(ctx context.Context, d Deps, project, name, status string) error {
+	own, err := isOwn(ctx, d, project, name)
+	if err != nil || !own {
+		return err
+	}
+	return retire(ctx, d, []string{name}, status)
+}
+
+// differentProjects reports whether named, a project's slug or UUID as an event
+// spells it, is known to be another project than the one with the UUID id. What
+// cannot be told is not different.
+func differentProjects(ctx context.Context, q *store.Queries, id, named string) (bool, error) {
+	id, named = strings.TrimSpace(id), strings.TrimSpace(named)
+	if id == "" || named == "" || id == named {
+		return false, nil
+	}
+	own, held := canonicalUUID(id)
+	if other, ok := canonicalUUID(named); ok {
+		return held && own != other, nil
+	}
+	slugs, err := q.ProjectSlugs(ctx)
+	if err != nil {
+		return false, fmt.Errorf("read the projects' slugs: %w", err)
+	}
+	slug := slugs.Of(id)
+	return slug != nil && *slug != named, nil
 }
 
 // retire gives each row the status and drops its pins and groups, as the
@@ -586,12 +646,21 @@ func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, source
 // never a slug. mt_artifact.project_id keys the SBOM tickets, so a slug
 // release and a UUID release of one package would otherwise file two. A UUID
 // the event carries is kept, even for a repository this inventory does not
-// hold; anything else is resolved through the repository's own row, whose
-// project the catalog gives as a UUID. A project that does not resolve is
+// hold; a slug a scan has stored leads to its project; anything else is resolved
+// through the repository's own row, which holds the UUID. A project that does not resolve is
 // stored as none, and the SBOM check falls back to the repository then.
 func projectOf(ctx context.Context, d Deps, raw, repository string) (*string, error) {
 	if id, ok := canonicalUUID(raw); ok {
 		return &id, nil
+	}
+	if named := strings.TrimSpace(raw); named != "" {
+		slugs, err := d.Q.ProjectSlugs(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("read the projects' slugs: %w", err)
+		}
+		if id, ok := canonicalUUID(slugs.ID(named)); ok {
+			return &id, nil
+		}
 	}
 	if repository == "" {
 		return nil, nil
@@ -605,6 +674,9 @@ func projectOf(ctx context.Context, d Deps, raw, repository string) (*string, er
 	}
 	if row.Project == nil {
 		return nil, nil
+	}
+	if differs, err := differentProjects(ctx, d.Q, *row.Project, raw); err != nil || differs {
+		return nil, err
 	}
 	if id, ok := canonicalUUID(*row.Project); ok {
 		return &id, nil

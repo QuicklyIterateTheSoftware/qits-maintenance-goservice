@@ -435,3 +435,66 @@ func TestReleaseLedger_AStuckReleaseDoesNotStopMainPushScans(t *testing.T) {
 		t.Errorf("SCMRelease consumers: ledger %d, branch tracking %d", ledger, tracking)
 	}
 }
+
+// Two projects have a repository of one name, and the inventory's row is
+// project one's: events about the other's change nothing of it, and events
+// about its own, by the project's slug or id, still do.
+func TestEventsOfAnotherProjectsRepositoryOfTheSameName(t *testing.T) {
+	const one, two = "0f9d4a1c-1111-4c3e-9a55-000000000001", "0f9d4a1c-1111-4c3e-9a55-000000000002"
+	ctx := context.Background()
+	start := func(t *testing.T) (Deps, *db.Pool, *fakeGitHost) {
+		d, pool, gh := ledgerDeps(t)
+		if _, err := pool.Exec(ctx, `INSERT INTO mt_repository (name, project, catalog_id, archetype, status, dependency_bumps)
+			VALUES ('x', $1, 'cat-1', 'SERVICE', 'OK', true)`, one); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO mt_project (id, slug) VALUES ($1, 'one'), ($2, 'two')`, one, two); err != nil {
+			t.Fatal(err)
+		}
+		gh.trees["c1"] = ghTree{}
+		return d, pool, gh
+	}
+	status := func(t *testing.T, pool *db.Pool) (s string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT status FROM mt_repository WHERE name = 'x'`).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	for project, own := range map[string]bool{"one": true, one: true, "": true, "two": false, two: false} {
+		for event, retired := range map[string]string{
+			"RepositoryArchived": "ARCHIVED", "RepositoryDeleted": "ABSENT", "RepositoryRenamed": "ABSENT", "RepositoryUnarchived": "ABSENT",
+		} {
+			t.Run(event+" of "+project, func(t *testing.T) {
+				d, pool, _ := start(t)
+				lifecycle(t, d, event, `{"projectId":"`+project+`","repositoryId":"cat-9","name":"x","oldName":"x","newName":"z"}`)
+				want := "OK"
+				if own {
+					want = retired
+				}
+				if got := status(t, pool); got != want {
+					t.Errorf("status = %s, want %s", got, want)
+				}
+			})
+		}
+		t.Run("SCMRelease of "+project, func(t *testing.T) {
+			d, pool, gh := start(t)
+			handlerOf(t, d, ConsumerReleaseLedger)(scmReleaseFrame(project, "cat-9", "x", "1.0.0", "c1", time.Now()))
+			if _, _, _, found := ledgerRow(t, pool, "x", "1.0.0"); found != own {
+				t.Errorf("recorded = %v, want %v", found, own)
+			}
+			if own && !reflect.DeepEqual(gh.askedFor("x"), []string{"one/x c1"}) {
+				t.Errorf("asked %v, want by the project's slug", gh.askedFor("x"))
+			}
+		})
+	}
+	t.Run("projectOf", func(t *testing.T) {
+		d, _, _ := start(t)
+		for raw, want := range map[string]string{"one": one, "two": two, "": one, "unknown": ""} {
+			got, err := projectOf(ctx, d, raw, "x")
+			if err != nil || (got == nil) != (want == "") || (got != nil && *got != want) {
+				t.Errorf("%q: %v, %v, want %q", raw, got, err, want)
+			}
+		}
+	})
+}
