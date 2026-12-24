@@ -105,8 +105,8 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 13 {
-		t.Fatalf("Apply applied %d migrations, want 13", applied)
+	if applied != 14 {
+		t.Fatalf("Apply applied %d migrations, want 14", applied)
 	}
 	// V0013 (qits-4888) adds mt_project, empty until the first scan.
 	var projects int
@@ -236,6 +236,77 @@ func TestV0011GitlinkPinManifestPath(t *testing.T) {
 		}
 		if got != r.want {
 			t.Errorf("%s: manifest_path = %q, want %q", name, got, r.want)
+		}
+	}
+}
+
+// V0014 (qits-4933) makes mt_sbom_ticket.ticket_id text. The release before it
+// shares the database during a deployment: its statements, prepared against the
+// uuid column, must go on reading and writing afterwards.
+func TestV0014SbomTicketQualifiedID(t *testing.T) {
+	ctx := context.Background()
+	pool := openDB(t)
+	names, err := fs.Glob(FS, "V*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(keep func(string) bool) {
+		t.Helper()
+		for _, name := range names {
+			if !keep(name) {
+				continue
+			}
+			sql, err := fs.ReadFile(FS, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, string(sql)); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+	}
+	apply(func(name string) bool { return name < "V0014" })
+
+	// One connection, so that its statements stay prepared across the migration.
+	conn, err := pool.Acquire(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Release()
+	insert := func(name, ticket string) error {
+		_, err := conn.Exec(ctx, `INSERT INTO mt_sbom_ticket (id, project_id, ecosystem, name, ticket_id, ticket_slug, opened_at)
+			VALUES ($1, 'p', 'maven', $2, $3, 'qits-1', now())`, uuid.NewString(), name, ticket)
+		return err
+	}
+	read := func(name string) (id string, err error) {
+		err = conn.QueryRow(ctx, `SELECT ticket_id FROM mt_sbom_ticket WHERE name = $1`, name).Scan(&id)
+		return id, err
+	}
+	const before, during = "0f9d4a1c-1111-4c3e-9a55-0000000000aa", "0f9d4a1c-1111-4c3e-9a55-0000000000bb"
+	if err := insert("before", before); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := read("before"); err != nil || got != before {
+		t.Fatalf("before V0014: %q, %v", got, err)
+	}
+
+	apply(func(name string) bool { return strings.HasPrefix(name, "V0014") })
+
+	if err := insert("during", during); err != nil {
+		t.Fatalf("the old release files a ticket: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO mt_sbom_ticket (id, project_id, ecosystem, name, ticket_id, ticket_slug, opened_at)
+		VALUES ($1, 'p', 'maven', 'new', 'qits-2', 'qits-2', now())`, uuid.NewString()); err != nil {
+		t.Fatalf("the new release files a ticket: %v", err)
+	}
+	// A statement cached with the old result type fails once ("cached plan must
+	// not change result type"); pgx then prepares it anew.
+	if _, err := read("before"); err != nil {
+		t.Logf("first read after V0014: %v", err)
+	}
+	for name, want := range map[string]string{"before": before, "during": during, "new": "qits-2"} {
+		if got, err := read(name); err != nil || got != want {
+			t.Errorf("%s: ticket_id = %q, %v; want %q", name, got, err, want)
 		}
 	}
 }

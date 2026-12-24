@@ -276,7 +276,7 @@ erDiagram
     varchar name "not null, length 512"
     timestamptz opened_at "not null"
     varchar project_id "not null, length 64"
-    uuid ticket_id "not null"
+    varchar ticket_id "not null, length 64"
     varchar ticket_slug "length 64"
   }
   %% mt_sbom_ticket_version: qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtSbomTicketVersion (service)
