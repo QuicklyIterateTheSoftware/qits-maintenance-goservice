@@ -202,8 +202,8 @@ func TestJavaDownstreamResolver(t *testing.T) {
 		g.repo("fe", "c-fe", "FRONTEND", "OK", 0)
 		g.pin("fe", "gitlink", "m-lib")
 		c, got := g.closure("c-lib")
-		if c.Repository != "m-lib" || c.CatalogID == nil || *c.CatalogID != "c-lib" {
-			t.Fatalf("closure root = %q %v", c.Repository, c.CatalogID)
+		if c.Repository != "m-lib" {
+			t.Fatalf("closure root = %q", c.Repository)
 		}
 		aJWant(t, got, "fe@1<m-lib>")
 	})

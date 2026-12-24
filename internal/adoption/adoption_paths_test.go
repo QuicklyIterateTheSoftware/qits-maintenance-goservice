@@ -2,6 +2,7 @@ package adoption_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"sync/atomic"
@@ -167,7 +168,7 @@ func TestByReleaseEvidencePaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if j.Repository != "core-lib" || j.Version != "2026.905.1" || j.CatalogID == nil || *j.CatalogID != coreCatalog {
+		if j.Repository != "core-lib" || j.Version != "2026.905.1" {
 			t.Fatalf("unexpected journey header: %+v", j)
 		}
 		// Coordinates at or before the version, in first-seen order; gitlink, unknown ecosystem,
@@ -305,10 +306,14 @@ func TestLatestCacheBehaviour(t *testing.T) {
 	if _, err := w.q.GetLatestAdoption(ctx, "qits"); err != nil {
 		t.Fatalf("trimmed project key should be cached: %v", err)
 	}
-	exec(t, w.pool, `UPDATE mt_latest_adoption SET answer = '{"repositories":[{"repository":"cached","catalogId":null,"version":"9","adopted":0,"adopters":0}]}' WHERE project = 'qits'`)
+	// An older version stored the repository's id with the answer. It is not answered (qits-4890).
+	exec(t, w.pool, `UPDATE mt_latest_adoption SET answer = '{"repositories":[{"repository":"cached","catalogId":"`+coreCatalog+`","version":"9","adopted":0,"adopters":0}]}' WHERE project = 'qits'`)
 	cached, err := svc.Latest(ctx, "qits")
 	if err != nil || len(cached.Repositories) != 1 || cached.Repositories[0].Repository != "cached" {
 		t.Fatalf("expected cached answer, got %+v err=%v", cached, err)
+	}
+	if raw, err := json.Marshal(cached); err != nil || strings.Contains(string(raw), coreCatalog) {
+		t.Fatalf("the stored id is answered: %s err=%v", raw, err)
 	}
 
 	// A null-repositories cache row decodes to an empty, non-nil slice.

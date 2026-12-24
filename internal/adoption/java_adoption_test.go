@@ -341,7 +341,7 @@ func TestJavaAdoptionEvaluator(t *testing.T) {
 // LatestAdoptionCacheTest scenarios over the persistent mt_latest_adoption row.
 func TestJavaLatestAdoptionCache(t *testing.T) {
 	ctx := context.Background()
-	sentinel := `{"repositories":[{"repository":"held","catalogId":null,"version":"9","adopted":0,"adopters":0}]}`
+	sentinel := `{"repositories":[{"repository":"held","version":"9","adopted":0,"adopters":0}]}`
 	answer := func(t *testing.T, w world, project string) string {
 		t.Helper()
 		row, err := w.q.GetLatestAdoption(ctx, project)
@@ -506,7 +506,7 @@ func TestJavaAdoptionApi_Latest(t *testing.T) {
 			t.Fatalf("latest = %+v err=%v", got, err)
 		}
 		r := got.Repositories[0]
-		if r.Repository != "lib" || r.CatalogID == nil || *r.CatalogID != "cat-lib" || r.Version != "2026.905.1" || r.Adopted != 1 || r.Adopters != 1 {
+		if r.Repository != "lib" || r.Version != "2026.905.1" || r.Adopted != 1 || r.Adopters != 1 {
 			t.Fatalf("entry = %+v", r)
 		}
 	})

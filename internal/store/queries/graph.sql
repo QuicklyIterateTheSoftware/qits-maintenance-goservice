@@ -186,7 +186,6 @@ resolved AS (
 )
 SELECT
     res.canonical_name::text AS repository,
-    r.catalog_id,
     r.archetype,
     r.status
 FROM resolved res

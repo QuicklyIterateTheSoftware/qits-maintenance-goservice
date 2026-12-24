@@ -1113,7 +1113,6 @@ resolved AS (
 )
 SELECT
     res.canonical_name::text AS repository,
-    r.catalog_id,
     r.archetype,
     r.status
 FROM resolved res
@@ -1122,7 +1121,6 @@ LEFT JOIN mt_repository r ON r.name = res.canonical_name
 
 type ResolveCanonicalRepositoryRow struct {
 	Repository string
-	CatalogID  *string
 	Archetype  *string
 	Status     *string
 }
@@ -1130,11 +1128,6 @@ type ResolveCanonicalRepositoryRow struct {
 func (q *Queries) ResolveCanonicalRepository(ctx context.Context, spelling string) (ResolveCanonicalRepositoryRow, error) {
 	row := q.db.QueryRow(ctx, resolveCanonicalRepository, spelling)
 	var i ResolveCanonicalRepositoryRow
-	err := row.Scan(
-		&i.Repository,
-		&i.CatalogID,
-		&i.Archetype,
-		&i.Status,
-	)
+	err := row.Scan(&i.Repository, &i.Archetype, &i.Status)
 	return i, err
 }

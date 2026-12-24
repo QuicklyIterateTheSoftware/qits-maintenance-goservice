@@ -39,7 +39,6 @@ type (
 // DownstreamClosure is everything downstream of one repository.
 type DownstreamClosure struct {
 	Repository string
-	CatalogID  *string // for the adoption summary
 	Downstream []DownstreamEntry
 	// Truncated says that the repository bound cut the closure: farther repositories
 	// are missing from Downstream. Left out of the answer when it is complete.
@@ -125,7 +124,6 @@ func (s Service) DownstreamBounded(ctx context.Context, spelling string, maxRepo
 
 	return DownstreamClosure{
 		Repository: root,
-		CatalogID:  resolved.CatalogID,
 		Downstream: entries,
 		Truncated:  truncated,
 	}, nil

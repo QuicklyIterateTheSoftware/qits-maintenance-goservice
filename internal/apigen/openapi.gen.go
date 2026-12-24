@@ -194,11 +194,10 @@ type DownstreamDto struct {
 
 // EntryDto is the document's schema.
 type EntryDto struct {
-	Repository string  `json:"repository"`
-	CatalogID  *string `json:"catalogId"`
-	Version    string  `json:"version"`
-	Adopted    int32   `json:"adopted"`
-	Adopters   int32   `json:"adopters"`
+	Repository string `json:"repository"`
+	Version    string `json:"version"`
+	Adopted    int32  `json:"adopted"`
+	Adopters   int32  `json:"adopters"`
 }
 
 // EntryDto1 is the document's schema.

@@ -1340,9 +1340,7 @@
           "status": 200,
           "file": "released-libraries-of-a-project-named-by-its-slug/listLatestAdoption.json",
           "frozen": {
-            "ids": [
-              "$.repositories[*].catalogId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null
@@ -1368,9 +1366,7 @@
           "status": 200,
           "file": "released-libraries-some-adopted/listLatestAdoption.json",
           "frozen": {
-            "ids": [
-              "$.repositories[*].catalogId"
-            ],
+            "ids": [],
             "instants": [],
             "strings": [],
             "listFilteredTo": null

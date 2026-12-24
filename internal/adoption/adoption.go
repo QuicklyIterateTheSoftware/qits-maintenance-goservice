@@ -39,7 +39,6 @@ type (
 // JourneyDTO is one release and who adopted it.
 type JourneyDTO struct {
 	Repository string
-	CatalogID  *string // for LatestEntryDTO
 	Version    string
 	Packages   []PackageDTO
 	Adopters   []AdopterDTO
@@ -140,7 +139,6 @@ func (s Service) journeys(ctx context.Context, releases []release) ([]JourneyDTO
 		all = append(all, &journey{
 			dto: JourneyDTO{
 				Repository: root,
-				CatalogID:  closure.CatalogID,
 				Version:    rel.version,
 				Packages:   packages,
 				Adopters:   make([]AdopterDTO, 0, len(closure.Downstream)),
@@ -388,7 +386,6 @@ func (s Service) computeLatest(ctx context.Context, project string) (LatestDTO, 
 		}
 		entries = append(entries, LatestEntryDTO{
 			Repository: journey.Repository,
-			CatalogID:  journey.CatalogID,
 			Version:    journey.Version,
 			Adopted:    int32(adoptedCount),
 			Adopters:   int32(len(journey.Adopters)),

@@ -348,12 +348,10 @@ components:
             ones are missing from downstream. Left out when the closure is complete."
     EntryDto:
       type: object
-      required: [repository, catalogId, version, adopted, adopters]
+      required: [repository, version, adopted, adopters]
       properties:
         repository:
           type: string
-        catalogId:
-          type: [string, "null"]
         version:
           type: string
         adopted:

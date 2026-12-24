@@ -144,9 +144,6 @@ func TestDownstreamMultiHopRenamedRetiredWrapperAndCycle(t *testing.T) {
 	if closure.Repository != "contract-ui-jslib" {
 		t.Fatalf("expected root contract-ui-jslib, got %q", closure.Repository)
 	}
-	if closure.CatalogID == nil || *closure.CatalogID != "cat-1" {
-		t.Fatalf("expected catalogId cat-1, got %v", closure.CatalogID)
-	}
 	if len(closure.Downstream) != 2 {
 		t.Fatalf("expected 2 downstream repos, got %d: %+v", len(closure.Downstream), closure.Downstream)
 	}
