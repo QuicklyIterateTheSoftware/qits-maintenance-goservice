@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"qits.wohlben.eu/qits-integrations-golib/ids"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memtrigger"
@@ -77,7 +78,7 @@ func ptr[T any](v T) *T { return &v }
 
 func raise(repo, app, from, to string) memlimit.Decision {
 	return memlimit.Decision{Repository: repo, File: ".config/qits/deployments.yml", Application: app,
-		Current: ptr(from), Proposed: ptr(to), Reason: memlimit.RaiseOOM}
+		Current: ptr(from), Proposed: ptr(to), Reason: apigen.MemoryLimitDecisionDtoReasonRaiseOom}
 }
 
 func setup(t *testing.T, repos ...string) (*memtrigger.Trigger, *store.Queries, *decider, *releases) {
@@ -132,8 +133,8 @@ func TestNothingIsAskedForKeptHeldOrUndeclaredLimits(t *testing.T) {
 	held.Proposed = nil
 	d.ds = []memlimit.Decision{
 		held,
-		{Repository: "svc", Application: "kept", Current: ptr("256m"), Reason: memlimit.Keep},
-		{Repository: "svc", Application: "nolimit", Reason: memlimit.NoLimit},
+		{Repository: "svc", Application: "kept", Current: ptr("256m"), Reason: apigen.MemoryLimitDecisionDtoReasonKeep},
+		{Repository: "svc", Application: "nolimit", Reason: apigen.MemoryLimitDecisionDtoReasonNoLimit},
 	}
 	if out := check(t, tr, ""); len(out) != 0 || len(r.asked)+len(r.opened) != 0 {
 		t.Fatalf("out %+v, asked %v, opened %v", out, r.asked, r.opened)

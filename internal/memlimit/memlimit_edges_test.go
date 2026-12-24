@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 )
@@ -57,7 +58,7 @@ func TestDecideEdges(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		in       memlimit.Input
-		reason   memlimit.Reason
+		reason   apigen.MemoryLimitDecisionDtoReason
 		proposed string
 		explains string
 	}{
@@ -65,35 +66,35 @@ func TestDecideEdges(t *testing.T) {
 			in := input("a", "256m", nil)
 			in.Disabled, in.DisabledReason = true, "  "
 			return in
-		}(), memlimit.Disabled, "", "no reason given"},
+		}(), apigen.MemoryLimitDecisionDtoReasonDisabled, "", "no reason given"},
 		{"an unreadable declared limit", func() memlimit.Input {
 			in := input("a", "256mb", quiet(10*mib, 256*mib, "2026-12-01T08:00:00Z"))
 			in.Current = nil
 			return in
-		}(), memlimit.NoLimit, "", "not a size qits-deployments reads"},
-		{"no versions at all", input("a", "256m", bare), memlimit.Keep, "", "no working-set reading in the window"},
-		{"an old version is no evidence", input("a", "256m", stale), memlimit.Keep, "", "no working-set reading in the window"},
-		{"a kill with no known limit is no evidence", input("a", "256m", limitless), memlimit.Keep, "", "no working-set reading"},
-		{"a kill takes the highest limit of its days", input("a", "256m", byDays), memlimit.RaiseOOM, "384m", "OOM-killed at 256m"},
-		{"a kill takes the service's limit", input("a", "256m", byService), memlimit.RaiseOOM, "384m", "OOM-killed at 256m"},
+		}(), apigen.MemoryLimitDecisionDtoReasonNoLimit, "", "not a size qits-deployments reads"},
+		{"no versions at all", input("a", "256m", bare), apigen.MemoryLimitDecisionDtoReasonKeep, "", "no working-set reading in the window"},
+		{"an old version is no evidence", input("a", "256m", stale), apigen.MemoryLimitDecisionDtoReasonKeep, "", "no working-set reading in the window"},
+		{"a kill with no known limit is no evidence", input("a", "256m", limitless), apigen.MemoryLimitDecisionDtoReasonKeep, "", "no working-set reading"},
+		{"a kill takes the highest limit of its days", input("a", "256m", byDays), apigen.MemoryLimitDecisionDtoReasonRaiseOom, "384m", "OOM-killed at 256m"},
+		{"a kill takes the service's limit", input("a", "256m", byService), apigen.MemoryLimitDecisionDtoReasonRaiseOom, "384m", "OOM-killed at 256m"},
 		{"a floor holds a declared limit that is otherwise lowerable", func() memlimit.Input {
 			in := input("a", "256m", quiet(10*mib, 256*mib, "2026-12-01T08:00:00Z"))
 			in.Floor = 256 * mib
 			return in
-		}(), memlimit.Keep, "", "the floor 256m holds the limit"},
+		}(), apigen.MemoryLimitDecisionDtoReasonKeep, "", "the floor 256m holds the limit"},
 		{"an older busy day sets the lower step", input("a", "512m", oldDay(func(d *memlimit.Day) {
 			d.WorkingSetPeakBytes = i64(300 * mib)
-		})), memlimit.Lower, "384m", "step 384m"},
+		})), apigen.MemoryLimitDecisionDtoReasonLower, "384m", "step 384m"},
 		{"an old OOM kill keeps the limit", input("a", "512m", oldDay(func(d *memlimit.Day) { d.OOMKills = 1 })),
-			memlimit.Keep, "", "an OOM kill on 2026-12-10 keeps the limit"},
+			apigen.MemoryLimitDecisionDtoReasonKeep, "", "an OOM kill on 2026-12-10 keeps the limit"},
 		{"an old busy day above the next lower step keeps the limit", input("a", "512m", oldDay(func(d *memlimit.Day) {
 			d.WorkingSetPeakBytes = i64(400 * mib)
-		})), memlimit.Keep, "", "does not fit the next lower step"},
+		})), apigen.MemoryLimitDecisionDtoReasonKeep, "", "does not fit the next lower step"},
 		{"an old squeezed day keeps the limit", input("a", "512m", oldDay(func(d *memlimit.Day) {
 			d.WorkingSetPeakBytes = i64(480 * mib)
-		})), memlimit.Keep, "", "was squeezed at its limit"},
+		})), apigen.MemoryLimitDecisionDtoReasonKeep, "", "was squeezed at its limit"},
 		{"a missing reading on an old day waits", input("a", "512m", oldDay(func(d *memlimit.Day) { d.WorkingSetPeakBytes = nil })),
-			memlimit.Keep, "", "2026-12-10 has none"},
+			apigen.MemoryLimitDecisionDtoReasonKeep, "", "2026-12-10 has none"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d := memlimit.Decide(c.in)
@@ -112,7 +113,7 @@ func TestQuietDayWithoutTodaysReadingStillLowers(t *testing.T) {
 	h := quiet(100*mib, 512*mib, "2026-12-01T08:00:00Z")
 	h.Days = h.Days[:len(h.Days)-1] // today has no row yet
 	d := memlimit.Decide(input("a", "512m", h))
-	if d.Reason != memlimit.Lower || d.Proposed == nil || *d.Proposed != "128m" {
+	if d.Reason != apigen.MemoryLimitDecisionDtoReasonLower || d.Proposed == nil || *d.Proposed != "128m" {
 		t.Fatalf("decision = %s %v (%s)", d.Reason, d.Proposed, d.Explanation)
 	}
 }
@@ -202,13 +203,13 @@ func TestDecideAllReadsFilesAndOrdersThem(t *testing.T) {
 		t.Fatalf("order = %v", order)
 	}
 	alt, off, main := got[0], got[1], got[2]
-	if alt.Reason != memlimit.NoLimit || alt.CurrentBytes != nil || alt.Floor != nil {
+	if alt.Reason != apigen.MemoryLimitDecisionDtoReasonNoLimit || alt.CurrentBytes != nil || alt.Floor != nil {
 		t.Errorf("an unparseable limit and floor are dropped: %+v", alt)
 	}
-	if off.Reason != memlimit.Disabled || !strings.Contains(off.Explanation, "by hand") {
+	if off.Reason != apigen.MemoryLimitDecisionDtoReasonDisabled || !strings.Contains(off.Explanation, "by hand") {
 		t.Errorf("opt-out: %+v", off)
 	}
-	if main.Problem == nil || *main.Problem != "careful" || main.Floor == nil || *main.Floor != "256m" || main.Reason != memlimit.Lower || *main.Proposed != "256m" {
+	if main.Problem == nil || *main.Problem != "careful" || main.Floor == nil || *main.Floor != "256m" || main.Reason != apigen.MemoryLimitDecisionDtoReasonLower || *main.Proposed != "256m" {
 		t.Errorf("main: %+v", main)
 	}
 }

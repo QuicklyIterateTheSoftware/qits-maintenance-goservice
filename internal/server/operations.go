@@ -378,10 +378,6 @@ func memoryLimitsOf(a memlimit.Answer) (out apigen.MemoryLimitsDto, err error) {
 }
 
 func decisionOf(d memlimit.Decision) (none apigen.MemoryLimitDecisionDto, _ error) {
-	reason, err := apigen.ParseMemoryLimitDecisionDtoReason(string(d.Reason))
-	if err != nil {
-		return none, err
-	}
 	seen, err := timeOf(d.VersionFirstSeenAt)
 	if err != nil {
 		return none, err
@@ -393,7 +389,7 @@ func decisionOf(d memlimit.Decision) (none apigen.MemoryLimitDecisionDto, _ erro
 	return apigen.MemoryLimitDecisionDto{
 		Repository: d.Repository, File: d.File, Application: d.Application,
 		Current: d.Current, CurrentBytes: d.CurrentBytes, Proposed: d.Proposed, ProposedBytes: d.ProposedBytes,
-		Step: d.Step, Reason: reason, HeldBecause: d.HeldBecause, Explanation: d.Explanation,
+		Step: d.Step, Reason: d.Reason, HeldBecause: d.HeldBecause, Explanation: d.Explanation,
 		PeakBytes: d.PeakBytes, WorkingSetPeakBytes: d.WorkingSetPeakBytes, EffectivePeakBytes: d.EffectivePeakBytes, HeadroomBytes: d.HeadroomBytes,
 		OomKills: d.OOMKills, LimitHits: d.LimitHits, SqueezedDays: int32(d.SqueezedDays), Window: apigen.MemoryLimitWindowDto(d.Window),
 		Version: d.Version, VersionFirstSeenAt: seen, FirstSeenEstimated: d.FirstSeenEstimated, GateOpensAt: opens,

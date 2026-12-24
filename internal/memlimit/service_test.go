@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 )
@@ -44,11 +45,11 @@ func TestServiceDecisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]memlimit.Reason{
-		"qits-artifacts-goservice": memlimit.RaiseOOM,
-		"qits-containers":          memlimit.RaiseSqueezed,
-		"qits-githost-goservice":   memlimit.Keep,
-		"qits-landing":             memlimit.NoLimit,
+	want := map[string]apigen.MemoryLimitDecisionDtoReason{
+		"qits-artifacts-goservice": apigen.MemoryLimitDecisionDtoReasonRaiseOom,
+		"qits-containers":          apigen.MemoryLimitDecisionDtoReasonRaiseSqueezed,
+		"qits-githost-goservice":   apigen.MemoryLimitDecisionDtoReasonKeep,
+		"qits-landing":             apigen.MemoryLimitDecisionDtoReasonNoLimit,
 	}
 	if len(ans.Decisions) != len(want) {
 		t.Fatalf("decisions = %+v", ans.Decisions)

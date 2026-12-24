@@ -144,7 +144,7 @@ func (t *Trigger) Check(ctx context.Context, repository, why string) ([]Outcome,
 			continue
 		}
 		byRepo[d.Repository] = append(byRepo[d.Repository], proposal{
-			File: d.File, Application: d.Application, From: *d.Current, To: *d.Proposed, Reason: string(d.Reason),
+			File: d.File, Application: d.Application, From: *d.Current, To: *d.Proposed, Reason: d.Reason.String(),
 		})
 	}
 	repos := make([]string, 0, len(byRepo))

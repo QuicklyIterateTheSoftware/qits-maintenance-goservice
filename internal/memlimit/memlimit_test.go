@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 )
 
@@ -167,49 +168,49 @@ func TestDecide(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		in       memlimit.Input
-		reason   memlimit.Reason
+		reason   apigen.MemoryLimitDecisionDtoReason
 		proposed string
 		explains string
 	}{
 		{"an OOM kill raises at once, gate or not", input("qits-artifacts-goservice", "256m", artifacts()),
-			memlimit.RaiseOOM, "384m", "OOM-killed at 256m"},
+			apigen.MemoryLimitDecisionDtoReasonRaiseOom, "384m", "OOM-killed at 256m"},
 		{"the raise is not repeated once the limit is above the OOM", input("qits-artifacts-goservice", "384m", artifacts()),
-			memlimit.Keep, "", "OOM-killed or squeezed under +10% asks for 384m"},
+			apigen.MemoryLimitDecisionDtoReasonKeep, "", "OOM-killed or squeezed under +10% asks for 384m"},
 		{"a squeezed day raises at once", input("qits-containers", "256m", containers()),
-			memlimit.RaiseSqueezed, "384m", "90% or more of 256m"},
+			apigen.MemoryLimitDecisionDtoReasonRaiseSqueezed, "384m", "90% or more of 256m"},
 		{"page-cache reclaim is no pressure, and two days cannot lower", input("qits-githost-goservice", "256m", githost()),
-			memlimit.Keep, "", "waiting for 10 full days of working-set history below 192m"},
+			apigen.MemoryLimitDecisionDtoReasonKeep, "", "waiting for 10 full days of working-set history below 192m"},
 		{"ten quiet days lower, more than one step", input("qits-quiet", "512m", quiet(100*mib, 512*mib, "2026-12-01T08:00:00Z")),
-			memlimit.Lower, "128m", "10 full days (2026-12-10..2026-12-19)"},
+			apigen.MemoryLimitDecisionDtoReasonLower, "128m", "10 full days (2026-12-10..2026-12-19)"},
 		{"a lowering waits for the newest version's day", input("qits-quiet", "512m", quiet(100*mib, 512*mib, "2026-12-20T08:00:00Z")),
-			memlimit.HeldGate, "", "working set +10%"},
+			apigen.MemoryLimitDecisionDtoReasonHeldGate, "", "working set +10%"},
 		{"one day above the next lower step keeps", func() memlimit.Input {
 			h := quiet(100*mib, 256*mib, "2026-12-01T08:00:00Z")
 			h.Days[0].WorkingSetPeakBytes = i64(180 * mib) // 2026-12-10: in the quiet window, not the raise window
 			return input("qits-quiet", "256m", h)
-		}(), memlimit.Keep, "", "does not fit the next lower step 192m"},
+		}(), apigen.MemoryLimitDecisionDtoReasonKeep, "", "does not fit the next lower step 192m"},
 		{"a peak past the step raises after the gate", input("qits-quiet", "256m", quiet(240*mib, 256*mib, "2026-12-01T08:00:00Z")),
-			memlimit.RaisePeak, "384m", "working-set peak 240.0 MiB +10%"},
+			apigen.MemoryLimitDecisionDtoReasonRaisePeak, "384m", "working-set peak 240.0 MiB +10%"},
 		{"a peak past the step waits for the gate", input("qits-quiet", "256m", quiet(240*mib, 256*mib, "2026-12-20T08:00:00Z")),
-			memlimit.HeldGate, "", "working-set peak"},
+			apigen.MemoryLimitDecisionDtoReasonHeldGate, "", "working-set peak"},
 		{"a floor stops a lowering", func() memlimit.Input {
 			in := input("qits-quiet", "512m", quiet(100*mib, 512*mib, "2026-12-01T08:00:00Z"))
 			in.Floor = 256 * mib
 			return in
-		}(), memlimit.Lower, "256m", "step 256m"},
+		}(), apigen.MemoryLimitDecisionDtoReasonLower, "256m", "step 256m"},
 		{"a floor above the declared limit raises", func() memlimit.Input {
 			in := input("qits-quiet", "128m", quiet(50*mib, 128*mib, "2026-12-20T08:00:00Z"))
 			in.Floor = 256 * mib
 			return in
-		}(), memlimit.RaiseFloor, "256m", "below the repository's floor 256m"},
+		}(), apigen.MemoryLimitDecisionDtoReasonRaiseFloor, "256m", "below the repository's floor 256m"},
 		{"no declared limit is only reported", input("qits-oci-postgresql-private", "", quiet(800*mib, 0, "2026-12-01T08:00:00Z")),
-			memlimit.NoLimit, "", "never proposed"},
-		{"no history", input("qits-new-goservice", "256m", nil), memlimit.NoHistory, "", "no memory history"},
+			apigen.MemoryLimitDecisionDtoReasonNoLimit, "", "never proposed"},
+		{"no history", input("qits-new-goservice", "256m", nil), apigen.MemoryLimitDecisionDtoReasonNoHistory, "", "no memory history"},
 		{"an opt-out", func() memlimit.Input {
 			in := input("qits-artifacts-goservice", "256m", artifacts())
 			in.Disabled, in.DisabledReason = true, "sized by hand"
 			return in
-		}(), memlimit.Disabled, "", "sized by hand"},
+		}(), apigen.MemoryLimitDecisionDtoReasonDisabled, "", "sized by hand"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			d := memlimit.Decide(c.in)
@@ -253,16 +254,16 @@ func TestDecideNamesNewestVersionAndGate(t *testing.T) {
 }
 
 func TestApplyBudget(t *testing.T) {
-	raise := func(app string, r memlimit.Reason, from, to int64) memlimit.Decision {
+	raise := func(app string, r apigen.MemoryLimitDecisionDtoReason, from, to int64) memlimit.Decision {
 		p := memlimit.FormatSize(to)
 		return memlimit.Decision{Application: app, Reason: r, CurrentBytes: i64(from), Proposed: &p, ProposedBytes: i64(to)}
 	}
-	keep := memlimit.Decision{Application: "qits-big", Reason: memlimit.Keep, CurrentBytes: i64(5000 * mib)}
+	keep := memlimit.Decision{Application: "qits-big", Reason: apigen.MemoryLimitDecisionDtoReasonKeep, CurrentBytes: i64(5000 * mib)}
 	ds := []memlimit.Decision{
 		keep,
-		raise("qits-b", memlimit.RaisePeak, 256*mib, 768*mib),
-		raise("qits-a", memlimit.RaiseOOM, 256*mib, 384*mib),
-		raise("qits-huge", memlimit.RaiseOOM, 2048*mib, 2560*mib),
+		raise("qits-b", apigen.MemoryLimitDecisionDtoReasonRaisePeak, 256*mib, 768*mib),
+		raise("qits-a", apigen.MemoryLimitDecisionDtoReasonRaiseOom, 256*mib, 384*mib),
+		raise("qits-huge", apigen.MemoryLimitDecisionDtoReasonRaiseOom, 2048*mib, 2560*mib),
 	}
 	b := memlimit.NewBudget(10000*mib, 60, 2048*mib)
 	memlimit.ApplyBudget(ds, &b)
@@ -272,7 +273,7 @@ func TestApplyBudget(t *testing.T) {
 	// qits-a (OOM) is admitted first: 7560 + 128 already passes 6000, so it
 	// is held too; nothing fits.
 	for _, d := range ds[1:] {
-		if d.Reason != memlimit.HeldBudget || d.Proposed != nil || d.HeldBecause == nil {
+		if d.Reason != apigen.MemoryLimitDecisionDtoReasonHeldBudget || d.Proposed != nil || d.HeldBecause == nil {
 			t.Errorf("%s = %s, want held", d.Application, d.Reason)
 		}
 	}
@@ -281,15 +282,15 @@ func TestApplyBudget(t *testing.T) {
 	}
 
 	ds = []memlimit.Decision{
-		raise("qits-b", memlimit.RaisePeak, 256*mib, 768*mib),
-		raise("qits-a", memlimit.RaiseOOM, 256*mib, 384*mib),
+		raise("qits-b", apigen.MemoryLimitDecisionDtoReasonRaisePeak, 256*mib, 768*mib),
+		raise("qits-a", apigen.MemoryLimitDecisionDtoReasonRaiseOom, 256*mib, 384*mib),
 	}
 	b = memlimit.NewBudget(1500*mib, 60, 2048*mib) // 900 MiB
 	memlimit.ApplyBudget(ds, &b)
-	if ds[1].Reason != memlimit.RaiseOOM {
+	if ds[1].Reason != apigen.MemoryLimitDecisionDtoReasonRaiseOom {
 		t.Errorf("qits-a = %s, want admitted (512 + 128 <= 900)", ds[1].Reason)
 	}
-	if ds[0].Reason != memlimit.HeldBudget || !strings.Contains(*ds[0].HeldBecause, "past 60% of the node") {
+	if ds[0].Reason != apigen.MemoryLimitDecisionDtoReasonHeldBudget || !strings.Contains(*ds[0].HeldBecause, "past 60% of the node") {
 		t.Errorf("qits-b = %s %v, want held on the budget", ds[0].Reason, ds[0].HeldBecause)
 	}
 	if b.AfterRaisesBytes != 640*mib {

@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/apigen"
 )
 
 // MiB is one mebibyte.
@@ -125,23 +127,6 @@ func FormatSize(b int64) string {
 	return strconv.FormatInt(b, 10) + "b"
 }
 
-// Reason is what a decision proposes, or why it proposes nothing.
-type Reason string
-
-const (
-	RaiseOOM      Reason = "RAISE_OOM"      // a version was OOM-killed at its limit
-	RaiseSqueezed Reason = "RAISE_SQUEEZED" // limit hits with the working set at 90% or more of the limit
-	RaisePeak     Reason = "RAISE_PEAK"     // the working-set peak +10% passes the current step
-	RaiseFloor    Reason = "RAISE_FLOOR"    // the declared limit is below the repository's floor
-	Lower         Reason = "LOWER"          // ten full quiet days below the next lower step
-	Keep          Reason = "KEEP"           // the declared limit is right
-	HeldGate      Reason = "HELD_GATE"      // the newest version has less than 24 h of history
-	HeldBudget    Reason = "HELD_BUDGET"    // the raise would pass the node budget or the per-service maximum
-	NoLimit       Reason = "NO_LIMIT"       // no limit is declared: reported, never proposed
-	NoHistory     Reason = "NO_HISTORY"     // qits-observability has no memory history for the application
-	Disabled      Reason = "DISABLED"       // the repository opted out in maintenance.yml
-)
-
 // Day is one UTC day of a service's memory report.
 type Day struct {
 	Day                 time.Time
@@ -234,8 +219,21 @@ type Decision struct {
 	Proposed      *string
 	ProposedBytes *int64
 	// Step is the step the measurements ask for, proposed or not.
-	Step        *string
-	Reason      Reason
+	Step *string
+	// Reason is what the decision proposes, or why it proposes nothing.
+	//
+	//	RAISE_OOM       a version was OOM-killed at its limit
+	//	RAISE_SQUEEZED  limit hits with the working set at 90% or more of the limit
+	//	RAISE_PEAK      the working-set peak +10% passes the current step
+	//	RAISE_FLOOR     the declared limit is below the repository's floor
+	//	LOWER           ten full quiet days below the next lower step
+	//	KEEP            the declared limit is right
+	//	HELD_GATE       the newest version has less than 24 h of history
+	//	HELD_BUDGET     the raise would pass the node budget or the per-service maximum
+	//	NO_LIMIT        no limit is declared: reported, never proposed
+	//	NO_HISTORY      qits-observability has no memory history for the application
+	//	DISABLED        the repository opted out in maintenance.yml
+	Reason      apigen.MemoryLimitDecisionDtoReason
 	HeldBecause *string
 	// Explanation says in a sentence why, for a person and for the commit.
 	Explanation string
@@ -267,7 +265,7 @@ type Decision struct {
 // Raises reports whether d proposes a higher limit.
 func (d Decision) Raises() bool {
 	switch d.Reason {
-	case RaiseOOM, RaiseSqueezed, RaisePeak, RaiseFloor:
+	case apigen.MemoryLimitDecisionDtoReasonRaiseOom, apigen.MemoryLimitDecisionDtoReasonRaiseSqueezed, apigen.MemoryLimitDecisionDtoReasonRaisePeak, apigen.MemoryLimitDecisionDtoReasonRaiseFloor:
 		return true
 	}
 	return false
@@ -320,7 +318,7 @@ func Decide(in Input) Decision {
 
 	switch {
 	case in.Disabled:
-		d.Reason = Disabled
+		d.Reason = apigen.MemoryLimitDecisionDtoReasonDisabled
 		reason := strings.TrimSpace(in.DisabledReason)
 		if reason == "" {
 			reason = "no reason given"
@@ -328,15 +326,15 @@ func Decide(in Input) Decision {
 		d.Explanation = "the repository opted out of memory limits in .config/qits/maintenance.yml: " + reason
 		return d
 	case in.Declared == "":
-		d.Reason = NoLimit
+		d.Reason = apigen.MemoryLimitDecisionDtoReasonNoLimit
 		d.Explanation = "no memory limit is declared; a missing limit is reported, never proposed"
 		return d
 	case in.Current == nil:
-		d.Reason = NoLimit
+		d.Reason = apigen.MemoryLimitDecisionDtoReasonNoLimit
 		d.Explanation = fmt.Sprintf("the declared memory limit '%s' is not a size qits-deployments reads", in.Declared)
 		return d
 	case h == nil:
-		d.Reason = NoHistory
+		d.Reason = apigen.MemoryLimitDecisionDtoReasonNoHistory
 		d.Explanation = "qits-observability holds no memory history for " + in.Application
 		return d
 	}
@@ -413,14 +411,14 @@ func Decide(in Input) Decision {
 	}
 	d.Step = ptr(FormatSize(target))
 
-	propose := func(r Reason, b int64, why string) Decision {
+	propose := func(r apigen.MemoryLimitDecisionDtoReason, b int64, why string) Decision {
 		d.Reason = r
 		d.Proposed = ptr(FormatSize(b))
 		d.ProposedBytes = ptr(b)
 		d.Explanation = why
 		return d
 	}
-	held := func(r Reason, because, why string) Decision {
+	held := func(r apigen.MemoryLimitDecisionDtoReason, because, why string) Decision {
 		d.Reason = r
 		d.HeldBecause = ptr(because)
 		d.Explanation = why
@@ -430,30 +428,30 @@ func Decide(in Input) Decision {
 	if target > current {
 		switch {
 		case oomPeak != nil && Target(*oomPeak) > current:
-			return propose(RaiseOOM, target, fmt.Sprintf(
+			return propose(apigen.MemoryLimitDecisionDtoReasonRaiseOom, target, fmt.Sprintf(
 				"OOM-killed at %s within %s..%s: a peak at the limit +10%% asks for %s",
 				FormatSize(*oomPeak), d.Window.From, d.Window.Until, FormatSize(target)))
 		case squeezedPeak != nil && Target(*squeezedPeak) > current:
-			return propose(RaiseSqueezed, target, fmt.Sprintf(
+			return propose(apigen.MemoryLimitDecisionDtoReasonRaiseSqueezed, target, fmt.Sprintf(
 				"limit hits with the working set at 90%% or more of %s within %s..%s: a peak at the limit +10%% asks for %s",
 				FormatSize(*squeezedPeak), d.Window.From, d.Window.Until, FormatSize(target)))
 		case floor > current && (effective == nil || Target(*effective) <= current):
-			return propose(RaiseFloor, target, fmt.Sprintf(
+			return propose(apigen.MemoryLimitDecisionDtoReasonRaiseFloor, target, fmt.Sprintf(
 				"the declared %s is below the repository's floor %s", FormatSize(current), FormatSize(floor)))
 		}
 		why := fmt.Sprintf("the 10-day working-set peak %s +10%% (%s..%s) passes %s: step %s",
 			mibString(*wsPeak), d.Window.From, d.Window.Until, FormatSize(current), FormatSize(target))
 		if !gateOpen {
-			return held(HeldGate, gateBecause(d), why)
+			return held(apigen.MemoryLimitDecisionDtoReasonHeldGate, gateBecause(d), why)
 		}
-		return propose(RaisePeak, target, why)
+		return propose(apigen.MemoryLimitDecisionDtoReasonRaisePeak, target, why)
 	}
 
 	if target < current {
 		below := StepBelow(current)
 		quietPeak, why := quietDays(h, until, below)
 		if quietPeak == nil {
-			d.Reason = Keep
+			d.Reason = apigen.MemoryLimitDecisionDtoReasonKeep
 			d.Explanation = why
 			return d
 		}
@@ -464,7 +462,7 @@ func Decide(in Input) Decision {
 			target = floor
 		}
 		if target >= current {
-			d.Reason = Keep
+			d.Reason = apigen.MemoryLimitDecisionDtoReasonKeep
 			d.Explanation = fmt.Sprintf("the floor %s holds the limit at %s", FormatSize(floor), FormatSize(current))
 			return d
 		}
@@ -472,12 +470,12 @@ func Decide(in Input) Decision {
 			QuietDays, until.AddDate(0, 0, -QuietDays).Format(dayLayout), until.AddDate(0, 0, -1).Format(dayLayout),
 			FormatSize(below), mibString(*quietPeak), FormatSize(target))
 		if !gateOpen {
-			return held(HeldGate, gateBecause(d), lowerWhy)
+			return held(apigen.MemoryLimitDecisionDtoReasonHeldGate, gateBecause(d), lowerWhy)
 		}
-		return propose(Lower, target, lowerWhy)
+		return propose(apigen.MemoryLimitDecisionDtoReasonLower, target, lowerWhy)
 	}
 
-	d.Reason = Keep
+	d.Reason = apigen.MemoryLimitDecisionDtoReasonKeep
 	if effective == nil {
 		d.Explanation = "no working-set reading in the window; the declared limit stands"
 	} else {
@@ -645,7 +643,7 @@ func ApplyBudget(ds []Decision, b *Budget) {
 			order = append(order, i)
 		}
 	}
-	rank := map[Reason]int{RaiseOOM: 0, RaiseSqueezed: 1, RaiseFloor: 2, RaisePeak: 3}
+	rank := map[apigen.MemoryLimitDecisionDtoReason]int{apigen.MemoryLimitDecisionDtoReasonRaiseOom: 0, apigen.MemoryLimitDecisionDtoReasonRaiseSqueezed: 1, apigen.MemoryLimitDecisionDtoReasonRaiseFloor: 2, apigen.MemoryLimitDecisionDtoReasonRaisePeak: 3}
 	sort.SliceStable(order, func(i, j int) bool {
 		a, c := ds[order[i]], ds[order[j]]
 		if rank[a.Reason] != rank[c.Reason] {
@@ -672,7 +670,7 @@ func ApplyBudget(ds []Decision, b *Budget) {
 
 func hold(d *Decision, because string) {
 	d.Explanation = d.Explanation + " (held: " + because + ")"
-	d.Reason = HeldBudget
+	d.Reason = apigen.MemoryLimitDecisionDtoReasonHeldBudget
 	d.HeldBecause = ptr(because)
 	d.Proposed = nil
 	d.ProposedBytes = nil
