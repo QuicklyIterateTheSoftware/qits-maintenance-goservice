@@ -12,10 +12,10 @@ import (
 
 func project(id string) repoOpt { return func(p *store.UpsertRepositoryParams) { p.Project = &id } }
 
-// lookup answers the ids of the projects a slug or name means; nil fails.
+// lookup answers the slugs of the projects a slug or name means; nil fails.
 type lookup map[string][]string
 
-func (l lookup) ProjectIDs(_ context.Context, wanted string) ([]string, error) {
+func (l lookup) ProjectSlugs(_ context.Context, wanted string) ([]string, error) {
 	if l == nil {
 		return nil, errors.New("qits-projects answered 503")
 	}
@@ -27,7 +27,7 @@ func (l lookup) ProjectIDs(_ context.Context, wanted string) ([]string, error) {
 func TestStandingOf(t *testing.T) {
 	ctx := context.Background()
 	e := newEstate(t)
-	for _, r := range []struct{ name, project string }{{"a-one", "id-a"}, {"a-two", "id-a"}, {"b-one", "id-b"}, {"a-refused", "id-a"}} {
+	for _, r := range []struct{ name, project string }{{"a-one", "id-a"}, {"a-two", "id-a"}, {"b-one", "beta"}, {"a-refused", "id-a"}} {
 		e.repo(r.name, catalog("cat-"+r.name), project(r.project))
 		e.behind(r.name, "eu.wohlben.qits:lib")
 	}
@@ -49,7 +49,10 @@ func TestStandingOf(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.CIRoom = slots(4)
-	d.Projects = lookup{"alpha": {"id-a"}, "Project A": {"id-a"}}
+	d.Projects = lookup{"Project A": {"alpha"}}
+	if err := e.q.UpsertProjects(ctx, store.UpsertProjectsParams{Ids: []string{"id-a", "beta"}, Slugs: []string{"alpha", "beta"}}); err != nil {
+		t.Fatal(err)
+	}
 
 	all := standing(t, d)
 	if all.Owed != 3 || all.Held != 1 || !reflect.DeepEqual(all.Refused, []string{"a-refused"}) || len(all.Picks) != 2 {
@@ -68,6 +71,7 @@ func TestStandingOf(t *testing.T) {
 		{"project id", bump.StandingFilter{Project: "id-a"}, []string{"a-one", "a-two"}, []string{"a-one"}, []string{"a-refused"}, 1},
 		{"project slug", bump.StandingFilter{Project: "alpha"}, []string{"a-one", "a-two"}, []string{"a-one"}, []string{"a-refused"}, 1},
 		{"project name", bump.StandingFilter{Project: " Project A "}, []string{"a-one", "a-two"}, []string{"a-one"}, []string{"a-refused"}, 1},
+		{"project stored by its slug", bump.StandingFilter{Project: "beta"}, []string{"b-one"}, []string{"b-one"}, nil, 0},
 		{"unknown project", bump.StandingFilter{Project: "nobody"}, nil, nil, nil, 0},
 		{"repository name", bump.StandingFilter{Repository: "b-one"}, []string{"b-one"}, []string{"b-one"}, nil, 0},
 		{"repository id", bump.StandingFilter{Repository: "cat-a-two"}, []string{"a-two"}, nil, nil, 1},
@@ -110,12 +114,14 @@ func TestStandingOf(t *testing.T) {
 
 	for name, p := range map[string]bump.ProjectReader{"failing": lookup(nil), "not configured": nil} {
 		d.Projects = p
-		if _, err := d.StandingOf(ctx, bump.StandingFilter{Project: "alpha"}); !errors.Is(err, bump.ErrProjectsUnreadable) {
+		if _, err := d.StandingOf(ctx, bump.StandingFilter{Project: "Project A"}); !errors.Is(err, bump.ErrProjectsUnreadable) {
 			t.Errorf("%s lookup: %v", name, err)
 		}
-		// A project's id needs no lookup.
-		if _, err := d.StandingOf(ctx, bump.StandingFilter{Project: "id-a"}); err != nil {
-			t.Errorf("%s lookup, by id: %v", name, err)
+		// A slug or an id a scan has stored needs no lookup.
+		for _, known := range []string{"alpha", "id-a"} {
+			if _, err := d.StandingOf(ctx, bump.StandingFilter{Project: known}); err != nil {
+				t.Errorf("%s lookup, %s: %v", name, known, err)
+			}
 		}
 	}
 }

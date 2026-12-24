@@ -37,7 +37,6 @@
             "entries": [
               {
                 "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
                   "name": "Contract project",
                   "slug": "contract-00000001"
                 }
@@ -60,15 +59,6 @@
                 {
                   "match": "type",
                   "min": 1
-                }
-              ]
-            },
-            "$.entries[*].project.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },
@@ -140,7 +130,6 @@
             "entries": [
               {
                 "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
                   "name": "Contract project",
                   "slug": "contract-00000001"
                 }
@@ -166,114 +155,11 @@
                 }
               ]
             },
-            "$.entries[*].project.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
             "$.entries[*].project.name": {
               "combine": "AND",
               "matchers": [
                 {
                   "match": "type"
-                }
-              ]
-            },
-            "$.entries[*].project.slug": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type"
-                }
-              ]
-            }
-          },
-          "header": {
-            "Content-Type": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "application/json.*"
-                }
-              ]
-            }
-          }
-        },
-        "status": 200
-      },
-      "transport": "http",
-      "type": "Synchronous/HTTP"
-    },
-    {
-      "comments": {
-        "references": {
-          "qits-call": {
-            "app": "qits-projects-goservice",
-            "operationId": "listProjects"
-          },
-          "qits-trigger": {
-            "app": "qits-maintenance-goservice",
-            "kind": "operation",
-            "operationId": "requestScan"
-          }
-        }
-      },
-      "description": "requestScan: listProjects",
-      "pending": false,
-      "providerStates": [
-        {
-          "name": "a project exists",
-          "params": {
-            "projectId": "00000000-0000-4000-8000-000000000001"
-          }
-        }
-      ],
-      "request": {
-        "method": "GET",
-        "path": "/projects/api/projects"
-      },
-      "response": {
-        "body": {
-          "content": {
-            "entries": [
-              {
-                "project": {
-                  "id": "00000000-0000-4000-8000-000000000001",
-                  "slug": "contract-00000001"
-                }
-              }
-            ]
-          },
-          "contentType": "application/json",
-          "encoded": false
-        },
-        "headers": {
-          "Content-Type": [
-            "application/json"
-          ]
-        },
-        "matchingRules": {
-          "body": {
-            "$.entries": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "type",
-                  "min": 1
-                }
-              ]
-            },
-            "$.entries[*].project.id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
                 }
               ]
             },

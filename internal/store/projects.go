@@ -5,44 +5,46 @@ import (
 	"strings"
 )
 
-// ProjectSlugs is the slug of each project a scan has heard of, by its UUID.
+// ProjectSlugs is the slug of each project a scan has heard of, by the key the
+// rows of this service hold it under: its UUID when a scan before qits-4959
+// heard of it first, else the slug itself.
 type ProjectSlugs map[string]string
 
-// Of is the slug of the project id names; nil when no scan has heard of it.
-func (p ProjectSlugs) Of(id string) *string {
-	if slug, ok := p[strings.TrimSpace(id)]; ok {
+// Of is the slug of the project key names; nil when no scan has heard of it.
+func (p ProjectSlugs) Of(key string) *string {
+	if slug, ok := p[strings.TrimSpace(key)]; ok {
 		return &slug
 	}
 	return nil
 }
 
-// ID is the UUID of the project slug names; "" when no scan has heard of it, or
-// when it is stored for several.
-func (p ProjectSlugs) ID(slug string) string {
+// Key is the key of the project slug names; "" when no scan has heard of it. A
+// version before qits-4959, rolled back to, stores a second one for a project
+// kept under its slug: the slug stays the key.
+func (p ProjectSlugs) Key(slug string) string {
+	if p[slug] == slug {
+		return slug
+	}
 	found := ""
-	for id, s := range p {
-		if s != slug {
-			continue
+	for key, s := range p {
+		if s == slug && (found == "" || key < found) {
+			found = key
 		}
-		if found != "" {
-			return ""
-		}
-		found = id
 	}
 	return found
 }
 
-// GitProject is how the git host is asked for the project id names: by its
+// GitProject is how the git host is asked for the project key names: by its
 // slug, or as given while no scan has heard of one.
-func (q *Queries) GitProject(ctx context.Context, id string) (string, error) {
+func (q *Queries) GitProject(ctx context.Context, key string) (string, error) {
 	slugs, err := q.ProjectSlugs(ctx)
 	if err != nil {
 		return "", err
 	}
-	if slug := slugs.Of(id); slug != nil {
+	if slug := slugs.Of(key); slug != nil {
 		return *slug, nil
 	}
-	return id, nil
+	return key, nil
 }
 
 // ProjectSlugs reads every project's slug in one query.

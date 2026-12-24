@@ -39,19 +39,14 @@ type CatalogEntry struct {
 	Declared    bool
 	Archived    bool
 
-	// project is the project's UUID, which the inventory's rows hold; "" when
-	// the slug leads to none (Service.catalog).
+	// project is the key the inventory's rows hold the project under
+	// (store.ProjectSlugs); "" without a slug.
 	project string
 }
 
 // CatalogReader lists maintained repositories.
 type CatalogReader interface {
 	ListRepositories(ctx context.Context) ([]CatalogEntry, error)
-}
-
-// ProjectReader reads the UUID of every project qits-projects has, by its slug.
-type ProjectReader interface {
-	ProjectIDsBySlug(ctx context.Context) (map[string]string, error)
 }
 
 // TreeEntry is one entry in a git tree listing from githost.
@@ -82,7 +77,6 @@ type Service struct {
 	Q          *store.Queries
 	Graph      graph.Service
 	Catalog    CatalogReader
-	Projects   ProjectReader
 	GitHost    RepoReader
 	Registries RegistryLatest
 	Ownership  manifest.OwnershipRules
@@ -388,42 +382,33 @@ func (s Service) run(ctx context.Context, scope, onlyRepo string) error {
 	return undecided
 }
 
-// catalog is the git host's list, with the UUID of each entry's project.
+// catalog is the git host's list, with the key of each entry's project.
 func (s Service) catalog(ctx context.Context) ([]CatalogEntry, error) {
 	entries, err := s.Catalog.ListRepositories(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ids := s.projectIDs(ctx)
+	stored, err := s.Q.ProjectSlugs(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("the stored projects could not be read: %w", err)
+	}
 	entries = slices.Clone(entries)
 	for i := range entries {
-		entries[i].project = ids[entries[i].ProjectSlug]
+		entries[i].project = projectKey(stored, entries[i].ProjectSlug)
 	}
-	s.saveProjects(ctx, entries)
+	if err := s.saveProjects(ctx, entries); err != nil {
+		return nil, fmt.Errorf("the projects could not be stored: %w", err)
+	}
 	return entries, nil
 }
 
-// projectIDs is the UUID of every project by its slug: what qits-projects
-// answers now, and what earlier scans stored for a slug it does not name or
-// while it cannot be asked. A slug stored for two projects says nothing.
-func (s Service) projectIDs(ctx context.Context) map[string]string {
-	ids := map[string]string{}
-	stored, err := s.Q.ProjectSlugs(ctx)
-	if err != nil && s.Log != nil {
-		s.Log.Warn("the stored slugs of the projects could not be read", "error", err)
+// projectKey is the key a scan stores the project slug names under: the one its
+// rows already have, else the slug.
+func projectKey(stored store.ProjectSlugs, slug string) string {
+	if key := stored.Key(slug); key != "" {
+		return key
 	}
-	for _, slug := range stored {
-		ids[slug] = stored.ID(slug)
-	}
-	if s.Projects != nil {
-		now, err := s.Projects.ProjectIDsBySlug(ctx)
-		if err != nil && s.Log != nil {
-			s.Log.Warn("the projects could not be read; the scan uses the slugs stored earlier", "error", err)
-		}
-		maps.Copy(ids, now)
-	}
-	delete(ids, "")
-	return ids
+	return slug
 }
 
 // names is every name the catalog lists, once, in its order.
@@ -443,8 +428,8 @@ func names(entries []CatalogEntry) []string {
 // one row a name, so of the repositories several projects have under one name
 // the row's own project keeps it, whatever becomes of the others; without a row
 // it is the first one that is in use. It is an error, and nothing may be
-// written, while the project of any of them is unknown, or while the row's own
-// repository is listed without a name.
+// written, while the project of any of them or of the row is unknown, or while
+// the row's own repository is listed without a name.
 func (s Service) entryOf(ctx context.Context, entries []CatalogEntry, name string) (CatalogEntry, error) {
 	var named []CatalogEntry
 	nameless := map[string]bool{}
@@ -456,7 +441,7 @@ func (s Service) entryOf(ctx context.Context, entries []CatalogEntry, name strin
 			continue
 		}
 		if e.project == "" {
-			return CatalogEntry{}, fmt.Errorf("the project with the slug %q is unknown", e.ProjectSlug)
+			return CatalogEntry{}, errors.New("the catalog names no project for it")
 		}
 		named = append(named, e)
 	}
@@ -473,7 +458,18 @@ func (s Service) entryOf(ctx context.Context, entries []CatalogEntry, name strin
 	if len(named) == 1 {
 		return named[0], nil
 	}
-	chosen := slices.IndexFunc(named, func(e CatalogEntry) bool { return row.Project != nil && *row.Project == e.project })
+	chosen := -1
+	if row.Project != nil {
+		stored, err := s.Q.ProjectSlugs(ctx)
+		if err != nil {
+			return CatalogEntry{}, fmt.Errorf("the stored projects could not be read: %w", err)
+		}
+		own := stored.Of(*row.Project)
+		if own == nil {
+			return CatalogEntry{}, fmt.Errorf("several projects have a repository of this name, and the project %s its row is stored for is unknown", *row.Project)
+		}
+		chosen = slices.IndexFunc(named, func(e CatalogEntry) bool { return e.ProjectSlug == *own })
+	}
 	if chosen < 0 {
 		chosen = max(0, slices.IndexFunc(named, func(e CatalogEntry) bool { return e.Declared && !e.Archived }))
 	}
@@ -552,9 +548,9 @@ func (s Service) unfinalized(ctx context.Context, eco, kind, name, latest string
 }
 
 // saveProjects keeps the slug of every project the catalog names, whichever
-// repository is scanned. A failed write costs the scan nothing: the slugs stay
-// as they were until the next one.
-func (s Service) saveProjects(ctx context.Context, entries []CatalogEntry) {
+// repository is scanned. The scan needs it: no row may name a project by a key
+// that leads to no slug.
+func (s Service) saveProjects(ctx context.Context, entries []CatalogEntry) error {
 	slugs := make(map[string]string)
 	for _, e := range entries {
 		if e.project != "" {
@@ -562,16 +558,14 @@ func (s Service) saveProjects(ctx context.Context, entries []CatalogEntry) {
 		}
 	}
 	if len(slugs) == 0 {
-		return
+		return nil
 	}
 	var p store.UpsertProjectsParams
 	for _, id := range slices.Sorted(maps.Keys(slugs)) {
 		p.Ids = append(p.Ids, id)
 		p.Slugs = append(p.Slugs, slugs[id])
 	}
-	if err := s.Q.UpsertProjects(ctx, p); err != nil && s.Log != nil {
-		s.Log.Warn("the projects' slugs could not be stored", "error", err)
-	}
+	return s.Q.UpsertProjects(ctx, p)
 }
 
 // unlistedMessage is the message on a row a full scan marks ABSENT.
@@ -631,7 +625,14 @@ func (s Service) markUnlistedAbsent(ctx context.Context, entries []CatalogEntry)
 
 // ScanOne scans a single catalog entry's manifests and refreshes its inventory tables.
 func (s Service) ScanOne(ctx context.Context, entry CatalogEntry) {
-	entry.project = s.projectIDs(ctx)[entry.ProjectSlug]
+	stored, err := s.Q.ProjectSlugs(ctx)
+	if err != nil {
+		if s.Log != nil {
+			s.Log.Warn("a repository was not scanned: the stored projects could not be read", "repository", entry.Name, "error", err)
+		}
+		return
+	}
+	entry.project = projectKey(stored, entry.ProjectSlug)
 	var listed []CatalogEntry
 	if s.Catalog != nil {
 		if entries, err := s.catalog(ctx); err == nil {

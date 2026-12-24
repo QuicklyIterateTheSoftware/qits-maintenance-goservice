@@ -54,6 +54,7 @@ func (f *fakePresence) PresentVersions(_ context.Context, eco, name string) (map
 type fakeTickets struct {
 	mu         sync.Mutex
 	tickets    map[string]*sbomcheck.TicketInfo
+	projects   []string // the project of each create
 	creates    []string // titles
 	impetuses  []string
 	descs      []string
@@ -83,7 +84,7 @@ func (f *fakeTickets) Get(_ context.Context, id string) (sbomcheck.TicketInfo, e
 	return sbomcheck.TicketInfo{}, nil
 }
 
-func (f *fakeTickets) Create(_ context.Context, _, title, impetus, desc string) (sbomcheck.TicketInfo, error) {
+func (f *fakeTickets) Create(_ context.Context, project, title, impetus, desc string) (sbomcheck.TicketInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.createErr != nil {
@@ -93,6 +94,7 @@ func (f *fakeTickets) Create(_ context.Context, _, title, impetus, desc string) 
 	n := f.seq
 	info := sbomcheck.TicketInfo{QualifiedID: tid(n), Status: "OPEN", TicketType: f.ticketTyp, Exists: true}
 	f.tickets[info.QualifiedID] = &info
+	f.projects = append(f.projects, project)
 	f.creates = append(f.creates, title)
 	f.impetuses = append(f.impetuses, impetus)
 	f.descs = append(f.descs, desc)

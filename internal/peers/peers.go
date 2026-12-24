@@ -673,49 +673,26 @@ func (c *Client) listDaemonVersions(ctx context.Context, name string) ([]string,
 
 // --- bump.ProjectReader ------------------------------------------------------
 
-// ProjectIDs reads GET /projects/api/projects from qits-projects and answers the
-// ids of the projects whose id, else slug, else name is wanted.
-func (c *Client) ProjectIDs(ctx context.Context, wanted string) ([]string, error) {
+// ProjectSlugs reads GET /projects/api/projects from qits-projects and answers
+// the slug wanted is, else the slugs of the projects with that name.
+func (c *Client) ProjectSlugs(ctx context.Context, wanted string) ([]string, error) {
 	projects, err := c.listProjects(ctx)
 	if err != nil {
 		return nil, err
 	}
-	var byID, bySlug, byName []string
+	var byName []string
 	for _, p := range projects {
-		switch wanted {
-		case p.ID:
-			byID = append(byID, p.ID)
-		case p.Slug:
-			bySlug = append(bySlug, p.ID)
-		case p.Name:
-			byName = append(byName, p.ID)
+		if p.Slug == wanted {
+			return []string{p.Slug}, nil
 		}
-	}
-	for _, ids := range [][]string{byID, bySlug} {
-		if len(ids) > 0 {
-			return ids, nil
+		if p.Name == wanted {
+			byName = append(byName, p.Slug)
 		}
 	}
 	return byName, nil
 }
 
-// ProjectIDsBySlug implements scan.ProjectReader.
-func (c *Client) ProjectIDsBySlug(ctx context.Context) (map[string]string, error) {
-	projects, err := c.listProjects(ctx)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[string]string, len(projects))
-	for _, p := range projects {
-		if p.ID != "" && p.Slug != "" {
-			out[p.Slug] = p.ID
-		}
-	}
-	return out, nil
-}
-
 type project struct {
-	ID   string `json:"id"`
 	Slug string `json:"slug"`
 	Name string `json:"name"`
 }
@@ -770,11 +747,11 @@ func (c *Client) Get(ctx context.Context, ticketID string) (sbomcheck.TicketInfo
 	return sbomcheck.TicketInfo{Status: doc.Status, TicketType: doc.TicketType, Exists: true}, nil
 }
 
-func (c *Client) Create(ctx context.Context, projectID, title, impetus, description string) (sbomcheck.TicketInfo, error) {
+func (c *Client) Create(ctx context.Context, project, title, impetus, description string) (sbomcheck.TicketInfo, error) {
 	u := fmt.Sprintf("%s/projects/api/work", c.Cfg.ProjectsURL)
 	status, body, err := c.postJSON(ctx, u, map[string]any{
 		"archetype":   "TICKET",
-		"project":     projectID,
+		"project":     project,
 		"ticketType":  "MAINTENANCE",
 		"title":       title,
 		"impetus":     impetus,

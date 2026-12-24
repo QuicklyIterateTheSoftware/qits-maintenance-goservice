@@ -17,8 +17,21 @@ func inProject(name, slug string) scan.CatalogEntry {
 	return scan.CatalogEntry{Name: name, ProjectSlug: slug, MainBranch: "main", Declared: true}
 }
 
-// A scan stores the slug of every project the catalog names, also when it
-// scans one repository only, and forgets none it has heard of.
+// heardOf stores the projects as a scan before qits-4959 did: slug by UUID.
+func heardOf(t *testing.T, q *store.Queries, slugs store.ProjectSlugs) {
+	t.Helper()
+	var p store.UpsertProjectsParams
+	for key, slug := range slugs {
+		p.Ids, p.Slugs = append(p.Ids, key), append(p.Slugs, slug)
+	}
+	if err := q.UpsertProjects(context.Background(), p); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A scan stores every project the catalog names, also when it scans one
+// repository only, and forgets none. A project heard of before keeps its key; a
+// new one is stored under its slug.
 func TestScanStoresTheProjectsSlugs(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	q := store.New(pool)
@@ -29,27 +42,56 @@ func TestScanStoresTheProjectsSlugs(t *testing.T) {
 			t.Fatalf("%s: slugs = %v, %v, want %v", step, got, err, slugs)
 		}
 	}
-
-	ids := projects{"one": "p-1", "two": "p-2", "three": "p-3", "unlisted": "p-4"}
-	scanAll := func(ids projects, cat catalog, only string) {
+	heardOf(t, q, store.ProjectSlugs{"p-1": "one", "p-9": "gone"})
+	scanAll := func(cat catalog, only string) {
 		t.Helper()
-		svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Projects: ids, Catalog: cat, GitHost: emptyRepos{}, Submit: syncSubmit}
+		svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: cat, GitHost: emptyRepos{}, Submit: syncSubmit}
 		if _, err := svc.Request(context.Background(), "INTERNAL", only, "MANUAL"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	scanAll(ids, catalog{entries: []scan.CatalogEntry{
+	scanAll(catalog{entries: []scan.CatalogEntry{
 		inProject("a", "one"), inProject("b", "one"), inProject("c", "two"), inProject("d", ""),
-	}}, "a")
-	want("one repository", store.ProjectSlugs{"p-1": "one", "p-2": "two"})
+	}}, "")
+	want("the catalog", store.ProjectSlugs{"p-1": "one", "p-9": "gone", "two": "two"})
+	for name, project := range map[string]string{"a": "p-1", "c": "two"} {
+		if got, status := rowOf(t, q, name); got != project || status != "OK" {
+			t.Errorf("%s = %s %s, want %s OK", name, got, status, project)
+		}
+	}
 
-	scanAll(ids, catalog{err: errors.New("githost catalog answered 503")}, "")
-	want("no catalog", store.ProjectSlugs{"p-1": "one", "p-2": "two"})
+	scanAll(catalog{err: errors.New("githost catalog answered 503")}, "")
+	want("no catalog", store.ProjectSlugs{"p-1": "one", "p-9": "gone", "two": "two"})
 
-	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, GitHost: emptyRepos{}, Projects: ids,
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, GitHost: emptyRepos{},
 		Catalog: catalog{entries: []scan.CatalogEntry{inProject("c", ""), inProject("d", "three")}}}
 	svc.ScanOne(context.Background(), inProject("d", "three"))
-	want("ScanOne", store.ProjectSlugs{"p-1": "one", "p-2": "two", "p-3": "three"})
+	want("ScanOne", store.ProjectSlugs{"p-1": "one", "p-9": "gone", "two": "two", "three": "three"})
+}
+
+// Without the stored projects a scan would give every row another key: it ends
+// FAILED and leaves the rows, their pins and groups as they were.
+func TestScanWithoutTheStoredProjectsWritesNothing(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	seed(t, pool, []seeded{{"x", "p-1", "SERVICE", "OK"}, {"unlisted", "p-1", "SERVICE", "OK"}})
+	// Only the read fails: a scan could still write.
+	for _, sql := range []string{`ALTER TABLE mt_project ALTER slug DROP NOT NULL`, `INSERT INTO mt_project (id) VALUES ('p-1')`} {
+		if _, err := pool.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fJMScan(t, svcFor(pool, emptyRepos{}, inProject("x", "one")))
+	for _, name := range []string{"x", "unlisted"} {
+		if project, _ := rowOf(t, store.New(pool), name); project != "p-1" {
+			t.Errorf("%s: project = %q", name, project)
+		}
+		if got := read(t, pool, name); got.status != "OK" || got.pins != 1 || got.groups != 1 {
+			t.Errorf("%s = %+v, want it as it was", name, got)
+		}
+	}
+	if got := strings1(t, pool, `SELECT status FROM mt_scan`); len(got) != 1 || got[0] != "FAILED" {
+		t.Errorf("scan = %v, want FAILED", got)
+	}
 }
 
 // askedRepos answers as emptyRepos and notes the project and name of every read.
@@ -79,7 +121,7 @@ func rowOf(t *testing.T, q *store.Queries, name string) (project, status string)
 // it was stored for, whatever the other's is and in whichever order both are
 // listed; only when its own is gone does the other one take the name.
 func TestScanOfTwoProjectsWithARepositoryOfOneName(t *testing.T) {
-	ids := projects{"one": "p-1", "two": "p-2"}
+	ids := store.ProjectSlugs{"p-1": "one", "p-2": "two"}
 	own, other := inProject("x", "one"), inProject("x", "two")
 	archived, undeclared := other, other
 	archived.Archived, undeclared.Declared = true, false
@@ -92,10 +134,10 @@ func TestScanOfTwoProjectsWithARepositoryOfOneName(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			pool := testkit.OpenDB(t)
 			q := store.New(pool)
+			heardOf(t, q, ids)
 			seed(t, pool, []seeded{{"x", "p-1", "SERVICE", "OK"}})
 			gh := &askedRepos{}
 			svc := svcFor(pool, gh, entries...)
-			svc.Projects = ids
 			fJMScan(t, svc)
 			if project, status := rowOf(t, q, "x"); project != "p-1" || status != "OK" {
 				t.Errorf("row = %s %s, want p-1 OK", project, status)
@@ -108,8 +150,8 @@ func TestScanOfTwoProjectsWithARepositoryOfOneName(t *testing.T) {
 
 	t.Run("no row yet: the one in use", func(t *testing.T) {
 		pool := testkit.OpenDB(t)
+		heardOf(t, store.New(pool), ids)
 		svc := svcFor(pool, emptyRepos{}, archived, own)
-		svc.Projects = ids
 		fJMScan(t, svc)
 		if project, status := rowOf(t, store.New(pool), "x"); project != "p-1" || status != "OK" {
 			t.Errorf("row = %s %s, want p-1 OK", project, status)
@@ -119,8 +161,8 @@ func TestScanOfTwoProjectsWithARepositoryOfOneName(t *testing.T) {
 	t.Run("its own is gone", func(t *testing.T) {
 		pool := testkit.OpenDB(t)
 		seed(t, pool, []seeded{{"x", "p-1", "SERVICE", "OK"}})
+		heardOf(t, store.New(pool), ids)
 		svc := svcFor(pool, emptyRepos{}, other)
-		svc.Projects = ids
 		fJMScan(t, svc)
 		if project, status := rowOf(t, store.New(pool), "x"); project != "p-2" || status != "OK" {
 			t.Errorf("row = %s %s, want p-2 OK", project, status)
@@ -128,32 +170,31 @@ func TestScanOfTwoProjectsWithARepositoryOfOneName(t *testing.T) {
 	})
 }
 
-// A project whose id is not known, or a row without a name, leaves the
-// inventory's rows and their pins as they were.
+// A row whose project cannot be told, an entry without a project, or one without
+// a name leaves the inventory's rows and their pins as they were.
 func TestScanWithAnUnclearCatalogLeavesTheRows(t *testing.T) {
+	one, two := store.ProjectSlugs{"p-1": "one"}, store.ProjectSlugs{"p-1": "one", "p-2": "two"}
 	nameless := scan.CatalogEntry{ProjectSlug: "one", CatalogID: "cat-x", MainBranch: "main", Declared: true}
 	noID := nameless
 	noID.CatalogID = ""
 	y := inProject("y", "one")
 	for name, tc := range map[string]struct {
-		ids     projects
+		heard   store.ProjectSlugs
 		entries []scan.CatalogEntry
 	}{
-		"the project is unknown":                      {projects{"one": "p-1"}, []scan.CatalogEntry{y, inProject("x", "new")}},
-		"the project has no slug":                     {projects{"one": "p-1"}, []scan.CatalogEntry{y, inProject("x", "")}},
-		"qits-projects is down":                       {nil, []scan.CatalogEntry{inProject("x", "one")}},
-		"a namesake's project is unknown":             {projects{"one": "p-1"}, []scan.CatalogEntry{y, inProject("x", "one"), inProject("x", "new")}},
-		"listed without a name":                       {projects{"one": "p-1"}, []scan.CatalogEntry{y, nameless}},
-		"listed without a name and without an id":     {projects{"one": "p-1"}, []scan.CatalogEntry{y, noID}},
-		"without a name beside another project's one": {projects{"one": "p-1", "two": "p-2"}, []scan.CatalogEntry{nameless, inProject("x", "two")}},
+		"the project has no slug":                     {one, []scan.CatalogEntry{y, inProject("x", "")}},
+		"the row's project is unknown":                {nil, []scan.CatalogEntry{y, inProject("x", "two"), inProject("x", "one")}},
+		"a namesake has no project":                   {one, []scan.CatalogEntry{y, inProject("x", "one"), inProject("x", "")}},
+		"listed without a name":                       {one, []scan.CatalogEntry{y, nameless}},
+		"listed without a name and without an id":     {one, []scan.CatalogEntry{y, noID}},
+		"without a name beside another project's one": {two, []scan.CatalogEntry{nameless, inProject("x", "two")}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pool := testkit.OpenDB(t)
 			q := store.New(pool)
+			heardOf(t, q, tc.heard)
 			seed(t, pool, []seeded{{"x", "p-1", "SERVICE", "OK"}})
-			svc := svcFor(pool, emptyRepos{}, tc.entries...)
-			svc.Projects = tc.ids
-			fJMScan(t, svc)
+			fJMScan(t, svcFor(pool, emptyRepos{}, tc.entries...))
 			if project, _ := rowOf(t, q, "x"); project != "p-1" {
 				t.Errorf("project = %q", project)
 			}
@@ -167,27 +208,12 @@ func TestScanWithAnUnclearCatalogLeavesTheRows(t *testing.T) {
 // A scan asked for one repository that could not be decided ends FAILED.
 func TestScanOfOneUndecidedRepositoryFails(t *testing.T) {
 	pool := testkit.OpenDB(t)
-	svc := svcFor(pool, emptyRepos{}, inProject("x", "new"))
+	svc := svcFor(pool, emptyRepos{}, inProject("x", ""))
 	if _, err := svc.Request(context.Background(), "INTERNAL", "x", "MANUAL"); err != nil {
 		t.Fatal(err)
 	}
 	got := strings1(t, pool, `SELECT status || ': ' || message FROM mt_scan`)
-	if len(got) != 1 || got[0] != `FAILED: x was not scanned: the project with the slug "new" is unknown` {
+	if len(got) != 1 || got[0] != `FAILED: x was not scanned: the catalog names no project for it` {
 		t.Errorf("scan = %v", got)
-	}
-}
-
-// While qits-projects cannot be asked, the slugs stored earlier name the projects.
-func TestScanUsesTheStoredSlugsWhileProjectsCannotBeRead(t *testing.T) {
-	pool := testkit.OpenDB(t)
-	q := store.New(pool)
-	if err := q.UpsertProjects(context.Background(), store.UpsertProjectsParams{Ids: []string{"p-1"}, Slugs: []string{"one"}}); err != nil {
-		t.Fatal(err)
-	}
-	svc := svcFor(pool, emptyRepos{}, inProject("x", "one"))
-	svc.Projects = projects(nil)
-	fJMScan(t, svc)
-	if project, status := rowOf(t, q, "x"); project != "p-1" || status != "OK" {
-		t.Errorf("row = %s %s, want p-1 OK", project, status)
 	}
 }

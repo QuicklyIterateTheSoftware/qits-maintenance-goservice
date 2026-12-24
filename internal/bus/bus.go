@@ -563,23 +563,29 @@ func retireOwn(ctx context.Context, d Deps, project, name, status string) error 
 }
 
 // differentProjects reports whether named, a project's slug or UUID as an event
-// spells it, is known to be another project than the one with the UUID id. What
-// cannot be told is not different.
-func differentProjects(ctx context.Context, q *store.Queries, id, named string) (bool, error) {
-	id, named = strings.TrimSpace(id), strings.TrimSpace(named)
-	if id == "" || named == "" || id == named {
+// spells it, is known to be another project than the one the rows hold under
+// key. What cannot be told is not different, but a UUID no scan has heard of is:
+// its event must not retire the row of a project that is known.
+func differentProjects(ctx context.Context, q *store.Queries, key, named string) (bool, error) {
+	key, named = strings.TrimSpace(key), strings.TrimSpace(named)
+	if key == "" || named == "" || key == named {
 		return false, nil
-	}
-	own, held := canonicalUUID(id)
-	if other, ok := canonicalUUID(named); ok {
-		return held && own != other, nil
 	}
 	slugs, err := q.ProjectSlugs(ctx)
 	if err != nil {
 		return false, fmt.Errorf("read the projects' slugs: %w", err)
 	}
-	slug := slugs.Of(id)
-	return slug != nil && *slug != named, nil
+	other, isUUID := canonicalUUID(named)
+	own := slugs.Of(key)
+	if own == nil {
+		id, held := canonicalUUID(key)
+		return held && isUUID && id != other, nil
+	}
+	if isUUID {
+		slug := slugs.Of(other)
+		return slug == nil || *slug != *own, nil
+	}
+	return named != *own, nil
 }
 
 // retire gives each row the status and drops its pins and groups, as the
@@ -699,12 +705,12 @@ func advanceLatestForward(ctx context.Context, d Deps, eco, name, newVer, source
 	return nil
 }
 
-// projectOf answers the project a release is stored under: always its UUID,
-// never a slug. mt_artifact.project_id keys the SBOM tickets, so a slug
-// release and a UUID release of one package would otherwise file two. A UUID
-// the event carries is kept, even for a repository this inventory does not
-// hold; a slug a scan has stored leads to its project; anything else is resolved
-// through the repository's own row, which holds the UUID. A project that does not resolve is
+// projectOf answers the key a release's project is stored under, as a scan
+// stores it (store.ProjectSlugs). mt_artifact.project_id keys the SBOM tickets,
+// so a slug release and a UUID release of one package would otherwise file two. A
+// UUID the event carries is kept, even for a repository this inventory does not
+// hold; a slug a scan has stored leads to its key; anything else is resolved
+// through the repository's own row, which holds it. A project that does not resolve is
 // stored as none, and the SBOM check falls back to the repository then.
 func projectOf(ctx context.Context, d Deps, raw, repository string) (*string, error) {
 	if id, ok := canonicalUUID(raw); ok {
@@ -715,8 +721,8 @@ func projectOf(ctx context.Context, d Deps, raw, repository string) (*string, er
 		if err != nil {
 			return nil, fmt.Errorf("read the projects' slugs: %w", err)
 		}
-		if id, ok := canonicalUUID(slugs.ID(named)); ok {
-			return &id, nil
+		if key := slugs.Key(named); key != "" {
+			return &key, nil
 		}
 	}
 	if repository == "" {
@@ -735,10 +741,7 @@ func projectOf(ctx context.Context, d Deps, raw, repository string) (*string, er
 	if differs, err := differentProjects(ctx, d.Q, *row.Project, raw); err != nil || differs {
 		return nil, err
 	}
-	if id, ok := canonicalUUID(*row.Project); ok {
-		return &id, nil
-	}
-	return nil, nil
+	return optStr(*row.Project), nil
 }
 
 // canonicalUUID reads s as a UUID in its 36-character form and answers it in

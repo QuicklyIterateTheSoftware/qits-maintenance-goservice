@@ -648,8 +648,7 @@ var OpListLatestAdoption = apicall.Operation{ID: "listLatestAdoption", Pattern: 
 // ListLatestAdoptionCall is a call of listLatestAdoption.
 type ListLatestAdoptionCall struct{ isListLatestAdoptionCall apicall.Call }
 
-// Project is the query parameter project. Only this project's libraries: its slug or name;
-// its id works too.
+// Project is the query parameter project. Only this project's libraries: its slug or name.
 func (c ListLatestAdoptionCall) Project() string {
 	return c.isListLatestAdoptionCall.Text("query", "project")
 }
@@ -848,7 +847,7 @@ var OpGetBumpStanding = apicall.Operation{ID: "getBumpStanding", Pattern: "GET /
 // GetBumpStandingCall is a call of getBumpStanding.
 type GetBumpStandingCall struct{ isGetBumpStandingCall apicall.Call }
 
-// Project is the query parameter project. The project: its id, slug or name.
+// Project is the query parameter project. The project: its slug or name.
 func (c GetBumpStandingCall) Project() string {
 	return c.isGetBumpStandingCall.Text("query", "project")
 }
@@ -881,8 +880,7 @@ func GetBumpStanding200(body BumpStandingDto) GetBumpStandingAnswer {
 	return GetBumpStandingAnswer{apicall.JSON(200, body)}
 }
 
-// GetBumpStanding503 answers 503. The project's slug or name could not be looked up in
-// qits-projects
+// GetBumpStanding503 answers 503. The project's name could not be looked up in qits-projects
 func GetBumpStanding503(body Message) GetBumpStandingAnswer {
 	return GetBumpStandingAnswer{apicall.JSON(503, body)}
 }

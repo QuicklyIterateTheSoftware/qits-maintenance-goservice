@@ -264,7 +264,6 @@ func TestGitlinkNpmPins_ASubmoduleNameThatSeveralProjectsHave(t *testing.T) {
 			run := func(entries []scan.CatalogEntry) *projectHost {
 				gh := &projectHost{estateHost: host, project: map[string]string{}}
 				svc := svcFor(pool, gh, entries...)
-				svc.Projects = projects{"one": "p-1", "two": "p-2", "three": "p-3"}
 				if _, err := svc.Request(context.Background(), "INTERNAL", gnService, "EVENT"); err != nil {
 					t.Fatal(err)
 				}

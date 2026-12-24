@@ -108,6 +108,7 @@ func exec(t *testing.T, env *testkit.Env, sql string, args ...any) {
 // external image, a released artifact with an SBOM, and a finished scan.
 func seed(t *testing.T, env *testkit.Env) (scanID string) {
 	t.Helper()
+	exec(t, env, `INSERT INTO mt_project (id, slug) VALUES ('qits', 'qits'), ('00000000-0000-4000-8000-0000000000b1', 'other')`)
 	exec(t, env, `
 		INSERT INTO mt_repository (name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, dependency_bumps)
 		VALUES ($1, 'qits', $2, 'SERVICE', 'main', $3, $4, 'OK', true)`, repoName, repoID, scannedAt, headSHA)

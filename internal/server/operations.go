@@ -151,7 +151,10 @@ func journeyOf(j adoption.JourneyDTO) apigen.AdoptionJourneyDto {
 }
 
 func (a *api) ListLatestAdoption(ctx context.Context, call apigen.ListLatestAdoptionCall) (none apigen.ListLatestAdoptionAnswer, _ error) {
-	project, status, why := a.projectID(ctx, call.Project())
+	project, status, why, err := a.projectKey(ctx, call.Project())
+	if err != nil {
+		return none, &failure{"adoption latest failed", "failed to compute latest adoption", err}
+	}
 	switch status {
 	case http.StatusNotFound:
 		return apigen.ListLatestAdoption404(said(why)), nil

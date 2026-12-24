@@ -1082,7 +1082,7 @@ paths:
           columns: [repository, version, adopted, adopters]
       parameters:
       - name: project
-        description: "Only this project's libraries: its slug or name; its id works too."
+        description: "Only this project's libraries: its slug or name."
         in: query
         schema:
           type: string
@@ -1323,7 +1323,7 @@ paths:
         waits on. A project or repository nobody knows answers empty lists."
       parameters:
       - name: project
-        description: "The project: its id, slug or name."
+        description: "The project: its slug or name."
         in: query
         schema:
           type: string
@@ -1340,7 +1340,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/BumpStandingDto"
         "503":
-          description: The project's slug or name could not be looked up in qits-projects
+          description: The project's name could not be looked up in qits-projects
           content:
             application/json:
               schema:

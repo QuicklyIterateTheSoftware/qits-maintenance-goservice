@@ -52,7 +52,7 @@ type TicketInfo struct {
 type TicketClient interface {
 	Get(ctx context.Context, ticketID string) (TicketInfo, error)
 	// Create files a MAINTENANCE ticket. The projects service refuses a ticket without an impetus.
-	Create(ctx context.Context, projectID, title, impetus, description string) (TicketInfo, error)
+	Create(ctx context.Context, project, title, impetus, description string) (TicketInfo, error)
 	Comment(ctx context.Context, ticketID, body string) error
 	Drop(ctx context.Context, ticketID string) error
 }
@@ -65,8 +65,8 @@ type (
 )
 
 // StoredReport is a report as mt_sbom_check_run keeps it: the answer, and the
-// id of the project of each finding and ticket, which leads to a slug that a
-// scan hears of only later.
+// key of the project of each finding and ticket (store.ProjectSlugs), which leads
+// to a slug that a scan hears of only later.
 type StoredReport struct {
 	RanAt    time.Time      `json:"ranAt"`
 	Filed    bool           `json:"filed"`
@@ -75,19 +75,19 @@ type StoredReport struct {
 	Tickets  []StoredTicket `json:"tickets"`
 }
 
-// StoredEntry is a finding and its project's id.
+// StoredEntry is a finding and its project's key.
 type StoredEntry struct {
 	Project string `json:"project"`
 	EntryDTO
 }
 
-// StoredTicket is an open ticket and its project's id.
+// StoredTicket is an open ticket and its project's key.
 type StoredTicket struct {
 	Project string `json:"project"`
 	TicketDTO
 }
 
-// Answer is the report without the projects' ids. A project stored without a
+// Answer is the report without the projects' keys. A project stored without a
 // slug has the one slugs knows.
 func (r StoredReport) Answer(slugs store.ProjectSlugs) ReportDTO {
 	entries := make([]EntryDTO, 0, len(r.Entries))
@@ -214,7 +214,7 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 		}
 	}
 
-	// Resolve missing project IDs from mt_repository where possible.
+	// Resolve missing projects from mt_repository where possible.
 	repoProject := make(map[string]string)
 	if repos, err := s.Q.ListRepositories(ctx); err == nil {
 		for _, r := range repos {
@@ -267,10 +267,16 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 		}
 		for _, gk := range groupOrder {
 			grp := groups[gk]
-			if err := s.fileGroup(ctx, grp[0].proj, grp[0].row.Ecosystem, grp[0].row.Name, grp, now); err != nil {
+			if err := s.fileGroup(ctx, grp[0].proj, named(slugs, grp[0].proj), grp[0].row.Ecosystem, grp[0].row.Name, grp, now); err != nil {
 				warnings = append(warnings, fmt.Sprintf("could not ticket %s %s in project %s: %v",
-					grp[0].row.Ecosystem, grp[0].row.Name, grp[0].proj, err))
+					grp[0].row.Ecosystem, grp[0].row.Name, named(slugs, grp[0].proj), err))
 			}
+		}
+		// By slug: a project may be stored under two keys, and a ticket under the
+		// one is not settled while the other has a finding.
+		reported := make(map[string]bool, len(findings))
+		for _, f := range findings {
+			reported[named(slugs, f.proj)+"\x00"+f.row.Ecosystem+"\x00"+f.row.Name] = true
 		}
 		// A version still PENDING (requeued, or inside the grace) is neither ingested
 		// nor collected yet, so a ticket that reported it stays open.
@@ -283,8 +289,7 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 			}
 		}
 		for _, tk := range openBefore {
-			gk := tk.ProjectID + "\x00" + tk.Ecosystem + "\x00" + tk.Name
-			if _, stillOpen := groups[gk]; stillOpen {
+			if reported[named(slugs, tk.ProjectID)+"\x00"+tk.Ecosystem+"\x00"+tk.Name] {
 				continue
 			}
 			if s.reportsInFlight(ctx, tk, inFlight) {
@@ -336,6 +341,15 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 	return report.Answer(slugs), nil
 }
 
+// named is how qits-projects is asked for the project key names: by its slug, or
+// as given while no scan has heard of one.
+func named(slugs store.ProjectSlugs, key string) string {
+	if slug := slugs.Of(key); slug != nil {
+		return *slug
+	}
+	return key
+}
+
 func (s *Service) reason(row *store.MtArtifact, now time.Time) string {
 	switch strings.ToUpper(row.SbomStatus) {
 	case "MISSING":
@@ -356,7 +370,7 @@ func (s *Service) reason(row *store.MtArtifact, now time.Time) string {
 	}
 }
 
-func (s *Service) fileGroup(ctx context.Context, proj, eco, name string, grp []countedFinding, now time.Time) error {
+func (s *Service) fileGroup(ctx context.Context, proj, slug, eco, name string, grp []countedFinding, now time.Time) error {
 	existing, err := s.Q.GetSbomTicketByCoordinate(ctx, store.GetSbomTicketByCoordinateParams{
 		ProjectID: proj, Ecosystem: eco, Name: name,
 	})
@@ -392,7 +406,7 @@ func (s *Service) fileGroup(ctx context.Context, proj, eco, name string, grp []c
 	first := grp[0]
 	title := fmt.Sprintf("Missing SBOM for %s %s", eco, name)
 	desc := fmt.Sprintf("Release %s %s %s has no usable SBOM (%s).", eco, name, first.row.Version, first.reason)
-	created, err := s.Tickets.Create(ctx, proj, title, ticketImpetus(name, first.row.Version, first.reason), desc)
+	created, err := s.Tickets.Create(ctx, slug, title, ticketImpetus(name, first.row.Version, first.reason), desc)
 	if err != nil {
 		return err
 	}

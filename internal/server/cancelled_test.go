@@ -122,7 +122,7 @@ func TestACallerThatHangsUpDuringAQueryIsNoError(t *testing.T) {
 // projectsAnswer is a qits-projects whose call ends as the test says.
 type projectsAnswer func() error
 
-func (f projectsAnswer) ProjectIDs(context.Context, string) ([]string, error) { return nil, f() }
+func (f projectsAnswer) ProjectSlugs(context.Context, string) ([]string, error) { return nil, f() }
 
 func TestOnlyTheCallersOwnCancellationIsNoError(t *testing.T) {
 	for _, c := range []struct {

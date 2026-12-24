@@ -162,8 +162,9 @@ func TestJavaSoftwareReleaseListener_Origin(t *testing.T) {
 // SoftwareReleaseListenerTest: aDaemonReleaseNamingItsProjectBySlugIsStoredUnderTheUuid,
 // aSlugThatDoesNotResolveIsStoredWithNoProjectRatherThanVerbatim,
 // aUuidIsKeptEvenWhenTheRepositoryIsUnknown (qits-4319). A release's project
-// is resolved through its repository's row, whose project is the UUID.
-func TestJavaSoftwareReleaseListener_TheProjectIsItsUuidNeverASlug(t *testing.T) {
+// is resolved through its repository's row, whose project is the UUID, or the
+// slug for one no scan before qits-4959 has heard of.
+func TestJavaSoftwareReleaseListener_TheProjectIsItsRepositorys(t *testing.T) {
 	const project = "0f9d4a1c-1111-4c3e-9a55-0000000000aa"
 	const other = "7c1e2b3a-2222-4c3e-9a55-0000000000bb"
 	for name, tc := range map[string]struct {
@@ -174,7 +175,7 @@ func TestJavaSoftwareReleaseListener_TheProjectIsItsUuidNeverASlug(t *testing.T)
 		"a daemon release naming its project by slug is stored under the uuid": {project, `,"projectId":"qits"`, project},
 		"a release naming no project takes its repository's":                   {project, ``, project},
 		"a slug that does not resolve is stored with no project":               {"", `,"projectId":"qits"`, ""},
-		"a repository whose own project is a slug resolves nothing":            {"qits", `,"projectId":"qits"`, ""},
+		"a repository stored by its project's slug leads to it":                {"qits", `,"projectId":"qits"`, "qits"},
 		"a uuid is kept even when the repository is unknown":                   {"", `,"projectId":"` + project + `"`, project},
 		"a uuid the release names wins over the repository's":                  {other, `,"projectId":"` + project + `"`, project},
 		"a uuid in capitals is stored in its canonical spelling":               {"", `,"projectId":"0F9D4A1C-1111-4C3E-9A55-0000000000AA"`, project},

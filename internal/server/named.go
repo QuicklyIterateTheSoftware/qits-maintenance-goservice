@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"net/http"
 	"regexp"
@@ -17,31 +18,45 @@ var (
 	projectForm = regexp.MustCompile(`^[\pL\pN][\pL\pN ._-]{0,99}$`)
 )
 
-// projectID is the id of the project ref names, by its slug, name or id. An id
-// passes as it is and costs no call. When ref leads nowhere, the status of the
-// refusal and why.
-func (a *api) projectID(ctx context.Context, ref string) (id string, status int, why string) {
+// projectKey is the key the inventory holds the project ref names under, by its
+// slug or name. A UUID the inventory holds one under passes as it is and costs
+// no call; qits-landing-app still sends it. When ref leads nowhere, the status
+// of the refusal and why.
+func (a *api) projectKey(ctx context.Context, ref string) (key string, status int, why string, err error) {
 	ref = strings.TrimSpace(ref)
-	if ref == "" || uuidForm.MatchString(ref) {
-		return ref, 0, ""
+	if ref == "" {
+		return "", 0, "", nil
 	}
 	if !projectForm.MatchString(ref) {
-		return "", http.StatusNotFound, "no such project"
+		return "", http.StatusNotFound, "no such project", nil
 	}
-	if a.d.Projects == nil {
-		return "", http.StatusServiceUnavailable, "qits-projects is not configured; give the project's id"
+	isKey := uuidForm.MatchString(ref)
+	var slugs []string
+	if !isKey {
+		if a.d.Projects == nil {
+			return "", http.StatusServiceUnavailable, "qits-projects is not configured", nil
+		}
+		slugs, err = a.d.Projects.ProjectSlugs(ctx, ref)
+		switch {
+		case err != nil:
+			logError(ctx, a.d.Log, "a project could not be looked up", err)
+			return "", http.StatusServiceUnavailable, "qits-projects could not be asked for the project " + ref + "; try again shortly", nil
+		case len(slugs) == 0:
+			return "", http.StatusNotFound, "no project " + ref, nil
+		case len(slugs) > 1:
+			return "", http.StatusConflict, "several projects are named " + ref + "; give one of these slugs: " + strings.Join(slugs, ", "), nil
+		}
 	}
-	ids, err := a.d.Projects.ProjectIDs(ctx, ref)
+	stored, err := a.d.Inventory.Q.ProjectSlugs(ctx)
 	switch {
 	case err != nil:
-		logError(ctx, a.d.Log, "a project could not be looked up", err)
-		return "", http.StatusServiceUnavailable, "qits-projects could not be asked for the project " + ref + "; try again shortly"
-	case len(ids) == 0:
-		return "", http.StatusNotFound, "no project " + ref
-	case len(ids) > 1:
-		return "", http.StatusConflict, "several projects are named " + ref + "; give a slug, or one of these ids: " + strings.Join(ids, ", ")
+		return "", 0, "", err
+	case !isKey:
+		return cmp.Or(stored.Key(slugs[0]), slugs[0]), 0, "", nil
+	case stored.Of(ref) == nil:
+		return "", http.StatusNotFound, "no project " + ref + " is known here; give its slug", nil
 	}
-	return ids[0], 0, ""
+	return ref, 0, "", nil
 }
 
 // artifactsOf keeps the artifacts a repository releases. It finds the

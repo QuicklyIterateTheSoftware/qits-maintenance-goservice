@@ -13,17 +13,17 @@ import (
 )
 
 // projectQits is the project the tests' repositories belong to.
-const projectQits = `{"entries":[{"project":{"id":"qits","slug":"qits","name":"Qits"}}]}`
+const projectQits = `{"entries":[{"project":{"slug":"qits","name":"Qits"}}]}`
 
 func TestReadableIds(t *testing.T) {
 	const (
-		one, two = "00000000-0000-4000-8000-0000000000b1", "00000000-0000-4000-8000-0000000000b2"
+		one      = "00000000-0000-4000-8000-0000000000b1" // heard of before qits-4959, "two" since
 		catalog  = "00000000-0000-4000-8000-0000000000a1"
 		latest   = "/maintenance/api/adoption/latest?project="
 		released = "/maintenance/api/artifacts?repository="
 	)
 	env := testkit.Start(t)
-	for name, project := range map[string]string{"qits-n-javalib": one, "qits-n-service": one, "qits-o-javalib": two} {
+	for name, project := range map[string]string{"qits-n-javalib": one, "qits-n-service": one, "qits-o-javalib": "two"} {
 		id := uuid.NewString()
 		if name == "qits-n-javalib" {
 			id = catalog
@@ -33,9 +33,10 @@ func TestReadableIds(t *testing.T) {
 		exec(t, env, `INSERT INTO mt_artifact (id, ecosystem, name, version, repository, occurred_at, sbom_status)
 			VALUES ($1, 'maven', $2, '1.0', $3, now(), 'PENDING')`, uuid.NewString(), "eu.x:"+name, name)
 	}
+	exec(t, env, `INSERT INTO mt_project (id, slug) VALUES ($1, 'one'), ('two', 'two')`, one)
 	exec(t, env, `INSERT INTO mt_dependency_edge (upstream_repository, downstream_repository, source) VALUES ('qits-n-javalib', 'qits-n-service', 'PIN'), ('qits-o-javalib', 'qits-n-service', 'PIN')`)
-	env.Peers.Answer("/projects/api/projects", `{"entries":[{"project":{"id":"`+one+`","slug":"one","name":"The first"}},
-		{"project":{"id":"`+two+`","slug":"two","name":"twin"}},{"project":{"id":"x","slug":"three","name":"twin"}}]}`)
+	env.Peers.Answer("/projects/api/projects", `{"entries":[{"project":{"slug":"one","name":"The first"}},
+		{"project":{"slug":"two","name":"twin"}},{"project":{"slug":"three","name":"twin"}},{"project":{"slug":"new","name":"new"}}]}`)
 	reader := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:agent")}
 	outsider := client{t: t, url: env.URL, tok: env.Idp.Mint(t, "qits:viewer")}
 
@@ -49,10 +50,11 @@ func TestReadableIds(t *testing.T) {
 		{latest + "The+first", 200, "qits-n-javalib", "qits-o-javalib"},
 		{latest + one, 200, "qits-n-javalib", "qits-o-javalib"},
 		{latest + "two", 200, "qits-o-javalib", "qits-n-javalib"},
-		{latest + uuid.NewString(), 200, `"repositories":[]`, "qits-n"},
+		{latest + "new", 200, `"repositories":[]`, "qits-n"},
+		{latest + uuid.NewString(), 404, "give its slug", ""},
 		{latest + "nobody", 404, "no project nobody", ""},
 		{latest + "a%2Fb", 404, "no such project", ""},
-		{latest + "twin", 409, two + ", x", ""},
+		{latest + "twin", 409, "two, three", ""},
 		{released + "qits-n-javalib", 200, "eu.x:qits-n-javalib", "eu.x:qits-o"},
 		{released + catalog, 200, "eu.x:qits-n-javalib", "eu.x:qits-o"},
 		{released + "nobody", 200, "[]", "eu.x"},

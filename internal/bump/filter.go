@@ -4,21 +4,22 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
 // ErrProjectsUnreadable means a project's slug or name could not be looked up.
 var ErrProjectsUnreadable = errors.New("the projects could not be read from qits-projects")
 
-// ProjectReader finds the projects whose id, slug or name is wanted.
+// ProjectReader finds the slugs of the projects whose slug or name is wanted.
 type ProjectReader interface {
-	ProjectIDs(ctx context.Context, wanted string) ([]string, error)
+	ProjectSlugs(ctx context.Context, wanted string) ([]string, error)
 }
 
 // StandingFilter narrows the owed set to one project, one repository, or both.
 // An empty field does not filter.
 type StandingFilter struct {
-	Project    string // id, slug or name
+	Project    string // slug or name, or the key its rows hold
 	Repository string // name or catalog id
 }
 
@@ -80,25 +81,23 @@ func (d *Dispatcher) repositoriesOf(ctx context.Context, f StandingFilter) (map[
 		}
 		name = row.Repository
 	}
-	projects := map[string]bool{}
+	projects := map[string]bool{} // by the key the rows hold
 	if f.Project != "" {
-		projects[f.Project] = true
-		known := false
-		for _, r := range repos {
-			known = known || (r.Project != nil && *r.Project == f.Project)
+		stored, err := d.Q.ProjectSlugs(ctx)
+		if err != nil {
+			return nil, err
 		}
-		// The inventory keeps the project's id. Anything else is looked up.
-		if !known {
+		wanted := []string{f.Project}
+		if stored.Of(f.Project) == nil && stored.Key(f.Project) == "" {
 			if d.Projects == nil {
 				return nil, fmt.Errorf("%w: qits-projects is not configured", ErrProjectsUnreadable)
 			}
-			ids, err := d.Projects.ProjectIDs(ctx, f.Project)
-			if err != nil {
+			if wanted, err = d.Projects.ProjectSlugs(ctx, f.Project); err != nil {
 				return nil, fmt.Errorf("%w: %w", ErrProjectsUnreadable, err)
 			}
-			for _, id := range ids {
-				projects[id] = true
-			}
+		}
+		for key, slug := range stored {
+			projects[key] = slices.Contains(wanted, slug) || slices.Contains(wanted, key)
 		}
 	}
 	out := map[string]bool{}

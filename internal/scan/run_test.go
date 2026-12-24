@@ -22,7 +22,7 @@ var syncSubmit = func(_ string, fn func(context.Context)) { fn(context.Backgroun
 func svcFor(pool *db.Pool, gh scan.RepoReader, entries ...scan.CatalogEntry) scan.Service {
 	q := store.New(pool)
 	return scan.Service{
-		Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: entries}, GitHost: gh,
+		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: entries}, GitHost: gh,
 		Ownership: owned, Submit: syncSubmit, Log: quiet,
 		Clock: func() time.Time { return time.Date(2026, 12, 21, 10, 0, 0, 0, time.FixedZone("x", 3600)) },
 	}

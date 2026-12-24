@@ -498,3 +498,35 @@ func TestEventsOfAnotherProjectsRepositoryOfTheSameName(t *testing.T) {
 		}
 	})
 }
+
+// The row's project is stored under its slug: no scan before qits-4959 heard of
+// it. An event about another project's repository of the name, or one naming a
+// project nobody here has heard of by a UUID, retires nothing.
+func TestEventsOfAProjectStoredByItsSlug(t *testing.T) {
+	const two, unheard = "0f9d4a1c-1111-4c3e-9a55-000000000002", "0f9d4a1c-1111-4c3e-9a55-000000000003"
+	ctx := context.Background()
+	for project, own := range map[string]bool{"new": true, "": true, "two": false, two: false, "other": false, unheard: false} {
+		t.Run(project, func(t *testing.T) {
+			d, pool, _ := ledgerDeps(t)
+			for _, sql := range []string{
+				`INSERT INTO mt_repository (name, project, catalog_id, archetype, status, dependency_bumps) VALUES ('x', 'new', 'cat-1', 'SERVICE', 'OK', true)`,
+				`INSERT INTO mt_project (id, slug) VALUES ('new', 'new'), ('` + two + `', 'two')`,
+			} {
+				if _, err := pool.Exec(ctx, sql); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got, err := projectOf(ctx, d, "new", "x"); err != nil || got == nil || *got != "new" {
+				t.Errorf("a release is stored under %v, %v, want new", got, err)
+			}
+			lifecycle(t, d, "RepositoryDeleted", `{"projectId":"`+project+`","repositoryId":"cat-9","name":"x"}`)
+			var status string
+			if err := pool.QueryRow(ctx, `SELECT status FROM mt_repository WHERE name = 'x'`).Scan(&status); err != nil {
+				t.Fatal(err)
+			}
+			if retired := status == "ABSENT"; retired != own {
+				t.Errorf("status = %s, want retired %v", status, own)
+			}
+		})
+	}
+}

@@ -5,9 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
-	"slices"
 	"strconv"
 	"testing"
 
@@ -469,6 +467,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The check names the project by its slug. No state that records createWork
+	// has it as a parameter, and the door takes both.
 	createBody, err := json.Marshal(map[string]any{
 		"archetype":   "TICKET",
 		"project":     matchers.FromProviderState(op.Expression("{projectId}"), op.Params["projectId"]),
@@ -487,12 +487,12 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			State:       createState,
 			OperationID: "listProjects",
 			Client:      peersGetClient,
-			Consumes:    []string{"entries[*].project.id", "entries[*].project.slug", "entries[*].project.name"},
+			Consumes:    []string{"entries[*].project.slug", "entries[*].project.name"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
-				ids, err := c.ProjectIDs(ctx, op.Params["projectId"])
-				if err == nil && len(ids) != 1 {
-					err = fmt.Errorf("found %d projects, want 1", len(ids))
+				slugs, err := c.ProjectSlugs(ctx, "Contract project")
+				if err == nil && (len(slugs) != 1 || slugs[0] == "") {
+					err = fmt.Errorf("the projects read %q, want one slug", slugs)
 				}
 				return err
 			},
@@ -502,29 +502,12 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			State:       createState,
 			OperationID: "listProjects",
 			Client:      peersGetClient,
-			Consumes:    []string{"entries[*].project.id", "entries[*].project.slug", "entries[*].project.name"},
+			Consumes:    []string{"entries[*].project.slug", "entries[*].project.name"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
-				ids, err := c.ProjectIDs(ctx, op.Params["projectId"])
-				if err == nil && len(ids) != 1 {
-					err = fmt.Errorf("found %d projects, want 1", len(ids))
-				}
-				return err
-			},
-		},
-		// A scan stores each repository's project by its id, which it finds by the
-		// slug qits-githost's catalog names.
-		contracts.GoldenRow{
-			Trigger:     contracts.OnOperation("requestScan"),
-			State:       createState,
-			OperationID: "listProjects",
-			Client:      peersGetClient,
-			Consumes:    []string{"entries[*].project.id", "entries[*].project.slug"},
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
-				ids, err := c.ProjectIDsBySlug(ctx)
-				if err == nil && (len(ids) != 1 || slices.Collect(maps.Values(ids))[0] != op.Params["projectId"]) {
-					err = fmt.Errorf("the projects read %v", ids)
+				slugs, err := c.ProjectSlugs(ctx, "Contract project")
+				if err == nil && (len(slugs) != 1 || slugs[0] == "") {
+					err = fmt.Errorf("the projects read %q, want one slug", slugs)
 				}
 				return err
 			},

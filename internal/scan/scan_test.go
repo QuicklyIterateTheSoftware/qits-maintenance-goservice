@@ -27,19 +27,6 @@ func (c catalog) ListRepositories(context.Context) ([]scan.CatalogEntry, error) 
 	return c.entries, c.err
 }
 
-// projects answers each project's id by its slug, as qits-projects does.
-type projects map[string]string
-
-func (p projects) ProjectIDsBySlug(context.Context) (map[string]string, error) {
-	if p == nil {
-		return nil, errors.New("qits-projects answered 503")
-	}
-	return p, nil
-}
-
-// qitsProject is the one project of most tests, its id spelled as its slug.
-var qitsProject = projects{"qits": "qits"}
-
 // emptyRepos answers every repository with one commit and an empty tree.
 type emptyRepos struct{}
 
@@ -130,7 +117,7 @@ func runScan(t *testing.T, pool *db.Pool, cat scan.CatalogReader, onlyRepo strin
 	t.Helper()
 	q := store.New(pool)
 	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
-	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: cat, GitHost: emptyRepos{}, Submit: now}
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: cat, GitHost: emptyRepos{}, Submit: now}
 	if _, err := svc.Request(context.Background(), "INTERNAL", onlyRepo, "MANUAL"); err != nil {
 		t.Fatal(err)
 	}
@@ -226,7 +213,7 @@ func scanPins(t *testing.T, files map[string]string) []pinRow {
 	q := store.New(pool)
 	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
 	svc := scan.Service{
-		Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-service")},
+		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-service")},
 		GitHost:   blobRepos{files: files},
 		Ownership: manifest.OwnershipRules{MavenGroups: []string{"eu.wohlben.qits"}},
 		Submit:    now,
@@ -289,7 +276,7 @@ func dockerPins(t *testing.T, pool *db.Pool, files map[string]string, run func(s
 	q := store.New(pool)
 	now := func(_ string, fn func(context.Context)) { fn(context.Background()) }
 	svc := scan.Service{
-		Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-service")},
+		Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-service")},
 		GitHost:   blobRepos{files: files},
 		Ownership: manifest.OwnershipRules{ImagePrefixes: []string{"qits/"}, MavenGroups: []string{"eu.wohlben.qits"}},
 		Submit:    now,
@@ -429,7 +416,7 @@ func TestScanStoresProviderClaims(t *testing.T) {
 	scanWith := func(files map[string]string) []string {
 		t.Helper()
 		svc := scan.Service{
-			Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-goservice")},
+			Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-goservice")},
 			GitHost: blobRepos{files: files}, Submit: now,
 		}
 		if _, err := svc.Request(ctx, "INTERNAL", "", "MANUAL"); err != nil {
@@ -544,7 +531,7 @@ func TestScanMarksReleasesOnMain(t *testing.T) {
 		Name: repo, ProjectSlug: "qits", CatalogID: catalogID, Archetype: "SERVICE", MainBranch: "main", Declared: true,
 	}
 	syncSubmit := func(_ string, fn func(context.Context)) { fn(ctx) }
-	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: []scan.CatalogEntry{entry}}, GitHost: gh, Submit: syncSubmit}
+	svc := scan.Service{Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: []scan.CatalogEntry{entry}}, GitHost: gh, Submit: syncSubmit}
 	if _, err := svc.Request(ctx, "INTERNAL", repo, "MANUAL"); err != nil {
 		t.Fatal(err)
 	}
@@ -583,7 +570,7 @@ func TestScanRecordsDeploymentFiles(t *testing.T) {
 	scanWith := func(files map[string]string) []store.MtDeploymentFile {
 		t.Helper()
 		svc := scan.Service{
-			Q: q, Graph: graph.Service{Q: q}, Projects: qitsProject, Catalog: catalog{entries: listed("qits-x-oci")},
+			Q: q, Graph: graph.Service{Q: q}, Catalog: catalog{entries: listed("qits-x-oci")},
 			GitHost: blobRepos{files: files}, Submit: now,
 		}
 		if _, err := svc.Request(ctx, "INTERNAL", "", "MANUAL"); err != nil {

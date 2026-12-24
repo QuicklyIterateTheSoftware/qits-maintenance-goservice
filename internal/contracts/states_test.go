@@ -694,8 +694,8 @@ func (s *providerStates) bumpsHeldAndBlocked() map[string]any {
 // twoProjects is what qits-projects answers.
 func (s *providerStates) twoProjects() {
 	s.env.Peers.Answer("/projects/api/projects", `{"entries":[`+
-		`{"project":{"id":"`+constProjectID+`","slug":"contract","name":"Contract project"}},`+
-		`{"project":{"id":"`+constOtherProjectID+`","slug":"other","name":"Other project"}}]}`)
+		`{"project":{"slug":"contract","name":"Contract project"}},`+
+		`{"project":{"slug":"other","name":"Other project"}}]}`)
 }
 
 // bumpsOwedInTwoProjects owes one repository of each project a bump: the
