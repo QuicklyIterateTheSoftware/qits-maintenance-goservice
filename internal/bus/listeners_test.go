@@ -38,7 +38,7 @@ func holder(t *testing.T) *tlscert.Holder {
 func TestListenersDeclareEveryConsumerWithTheJavaIDs(t *testing.T) {
 	want := map[string]string{
 		ConsumerInternalLatest:      "SoftwareRelease",
-		ConsumerBranchTracking:      "SCMBranchCreated,SCMBranchDeleted,SCMPublishCommit,SCMRelease",
+		ConsumerBranchTracking:      "SCMPublishCommit,SCMRelease",
 		ConsumerReleaseFinalized:    "ReleaseRequestStateChanged",
 		ConsumerReleaseReleased:     "ReleaseRequestStateChanged",
 		ConsumerRepositoryLifecycle: "RepositoryArchived,RepositoryDeleted,RepositoryRenamed,RepositoryUnarchived",
@@ -434,7 +434,6 @@ func TestScmEvents(t *testing.T) {
 	h(eventstream.Frame{Name: "SCMRelease", Payload: liveSCMRelease})
 	h(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{"repoName":"qits-d","branch":"main"}`})
 	h(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{"repoName":"qits-e","branch":"feature"}`})
-	h(eventstream.Frame{Name: "SCMBranchCreated", Payload: `{"repositoryName":"qits-f","branch":"main"}`})
 	h(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{"branch":"main"}`})
 
 	if n := countRows(t, pool, `SELECT count(*) FROM mt_release`); n != 0 {

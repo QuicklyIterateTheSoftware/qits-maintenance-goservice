@@ -74,7 +74,7 @@ func Listeners(d Deps) []eventstream.Listener {
 		},
 		{
 			ConsumerID: ConsumerBranchTracking,
-			Names:      []string{"SCMPublishCommit", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"},
+			Names:      []string{"SCMPublishCommit", "SCMRelease"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 				return settleOrOwe(d, f, handleScmEvent(ctx, d, f))
 			},

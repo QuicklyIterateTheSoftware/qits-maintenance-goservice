@@ -556,7 +556,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 			PageSize: eventstream.PactPageSize,
 			Listeners: []contracts.CatchUpListener{
 				{ConsumerID: bus.ConsumerInternalLatest, Names: []string{"SoftwareRelease"}},
-				{ConsumerID: bus.ConsumerBranchTracking, Names: []string{"SCMPublishCommit", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"}},
+				{ConsumerID: bus.ConsumerBranchTracking, Names: []string{"SCMPublishCommit", "SCMRelease"}},
 				{ConsumerID: bus.ConsumerReleaseFinalized, Names: []string{"ReleaseRequestStateChanged"}},
 				{ConsumerID: bus.ConsumerReleaseReleased, Names: []string{"ReleaseRequestStateChanged"}},
 				{ConsumerID: bus.ConsumerRepositoryLifecycle, Names: []string{"RepositoryArchived", "RepositoryRenamed", "RepositoryDeleted", "RepositoryUnarchived"}},

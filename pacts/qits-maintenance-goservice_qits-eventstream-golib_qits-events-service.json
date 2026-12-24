@@ -22,7 +22,7 @@
           }
         }
       },
-      "description": "eventstream.Bus.CatchUp(maintenance-branch-tracking): listEvents (4 names)",
+      "description": "eventstream.Bus.CatchUp(maintenance-branch-tracking): listEvents (2 names)",
       "pending": false,
       "providerStates": [
         {
@@ -37,7 +37,7 @@
             "200"
           ],
           "name": [
-            "SCMBranchCreated,SCMBranchDeleted,SCMPublishCommit,SCMRelease"
+            "SCMPublishCommit,SCMRelease"
           ],
           "order": [
             "stored"
@@ -748,7 +748,7 @@
           }
         }
       },
-      "description": "eventstream.Bus.initialize(maintenance-branch-tracking): listEvents (4 names)",
+      "description": "eventstream.Bus.initialize(maintenance-branch-tracking): listEvents (2 names)",
       "pending": false,
       "providerStates": [
         {
@@ -763,7 +763,7 @@
             "1"
           ],
           "name": [
-            "SCMBranchCreated,SCMBranchDeleted,SCMPublishCommit,SCMRelease"
+            "SCMPublishCommit,SCMRelease"
           ]
         }
       },
