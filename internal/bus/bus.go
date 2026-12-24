@@ -40,6 +40,11 @@ const (
 	ConsumerMemoryLimit = "maintenance-memory-limit"
 )
 
+// MainMoveWait is how long after a move of main its scan is asked for, unless
+// another scan covered the move meanwhile. A release's finalize follows its
+// move of main by milliseconds and asks for its own scan.
+const MainMoveWait = 30 * time.Second
+
 // Deps are the services the eventstream listeners write through.
 type Deps struct {
 	Q              *store.Queries
@@ -51,7 +56,10 @@ type Deps struct {
 	// OnDeploy hands a DeploymentActive to the memory-limit trigger
 	// (qits-3831). It must not block: the check calls other services.
 	OnDeploy func(application string, finishedAt time.Time)
-	Log      *slog.Logger
+	// Later runs a function once, MainMoveWait from now. What it still holds
+	// when the process stops is dropped: the boot scan covers it.
+	Later func(func(context.Context))
+	Log   *slog.Logger
 }
 
 // Listeners returns all durable eventstream listeners for qits-maintenance-goservice.
@@ -66,7 +74,7 @@ func Listeners(d Deps) []eventstream.Listener {
 		},
 		{
 			ConsumerID: ConsumerBranchTracking,
-			Names:      []string{"SCMPush", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"},
+			Names:      []string{"SCMPublishCommit", "SCMBranchCreated", "SCMBranchDeleted", "SCMRelease"},
 			Handle: func(ctx context.Context, _ pgx.Tx, f eventstream.Frame) error {
 				return settleOrOwe(d, f, handleScmEvent(ctx, d, f))
 			},
@@ -313,8 +321,9 @@ func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) er
 		}
 	}
 	// A finalize is what moves main: the release tag is merged into it then,
-	// and qits-githost publishes no SCMPush for that merge. Rescan the
-	// repository so its main pins (and the GC keeps read from them) follow.
+	// so rescan the repository for its main pins (and the GC keeps read from
+	// them) to follow. The merge's own SCMPublishCommit finds this scan and
+	// asks for none (scanMovedMain).
 	// Requested last, after the durable writes, so a redelivery requests at
 	// most one more scan.
 	if name := strings.TrimSpace(p.RepoName); name != "" {
@@ -367,31 +376,71 @@ func handleReleaseWithdrawn(ctx context.Context, d Deps, f eventstream.Frame) er
 	return nil
 }
 
-// handleScmEvent rescans a repository a release or a push to main changed. The
+// handleScmEvent rescans a repository a release or a move of main changed. The
 // release's ledger row and pins are maintenance-release-ledger's to record
 // (handleReleaseLedger), never a bare row here: a row without its pins is
 // what blinds the heal (qits-4316).
 func handleScmEvent(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
-		RepositoryName string `json:"repositoryName"`
+		RepositoryName string `json:"repositoryName"` // SCMRelease
+		RepoName       string `json:"repoName"`       // SCMPublishCommit
 		Branch         string `json:"branch"`
 	}
 	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
 		return nil
 	}
-	repo := strings.TrimSpace(p.RepositoryName)
-	if repo == "" {
-		return nil
-	}
 	switch f.Name {
 	case "SCMRelease":
-		return requestScan(ctx, d, repo)
-	case "SCMPush":
-		if strings.TrimSpace(p.Branch) == "main" {
+		if repo := strings.TrimSpace(p.RepositoryName); repo != "" {
 			return requestScan(ctx, d, repo)
+		}
+	case "SCMPublishCommit":
+		repo := strings.TrimSpace(p.RepoName)
+		if repo == "" {
+			return nil
+		}
+		main, err := mainBranchOf(ctx, d, repo)
+		if err != nil {
+			return err
+		}
+		if p.Branch == main {
+			scanMovedMain(d, f, repo)
 		}
 	}
 	return nil
+}
+
+// mainBranchOf is the repository's main branch as the last scan stored it, and
+// "main" for one no scan has seen.
+func mainBranchOf(ctx context.Context, d Deps, repo string) (string, error) {
+	row, err := d.Q.GetRepository(ctx, repo)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return "", fmt.Errorf("read the row of %s: %w", repo, err)
+	}
+	if row.MainBranch == nil || *row.MainBranch == "" {
+		return "main", nil
+	}
+	return *row.MainBranch, nil
+}
+
+// scanMovedMain asks for a scan of a repository whose main moved, once
+// MainMoveWait has passed without another scan covering the move. That leaves
+// a release to its finalize's scan and gives several moves in a row one scan,
+// while a new repository's first commit, the wrapper's commit that adds it and
+// a direct push are scanned here (qits-5105). A scan that cannot be asked for
+// is tried again after the same wait, since the event is settled by then.
+func scanMovedMain(d Deps, f eventstream.Frame, repo string) {
+	d.Later(func(ctx context.Context) {
+		covered, err := d.Q.ScannedSince(ctx, store.ScannedSinceParams{Since: f.OccurredAt, Repository: repo})
+		if err == nil && !covered {
+			err = requestScan(ctx, d, repo)
+		}
+		if settleOrOwe(d, f, err) != nil {
+			logger(d).Warn("the scan of a moved main could not be requested; trying again",
+				"repository", repo, "error", err)
+			scanMovedMain(d, f, repo)
+		}
+	})
 }
 
 // handleRepositoryLifecycle reads qits-githost's payloads: RepositoryArchived,

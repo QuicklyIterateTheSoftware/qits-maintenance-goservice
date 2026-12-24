@@ -732,6 +732,29 @@ func (q *Queries) MarkUnlistedRepositoriesAbsent(ctx context.Context, arg MarkUn
 	return items, nil
 }
 
+const scannedSince = `-- name: ScannedSince :one
+SELECT EXISTS (
+    SELECT 1 FROM mt_scan
+    WHERE started_at >= $1
+      AND status <> 'FAILED'
+      AND (repository = $2::text OR repository IS NULL)
+)
+`
+
+type ScannedSinceParams struct {
+	Since      time.Time
+	Repository string
+}
+
+// Whether a scan that covers the repository, its own or one of every
+// repository, started at or after the given time and has not failed (qits-5105).
+func (q *Queries) ScannedSince(ctx context.Context, arg ScannedSinceParams) (bool, error) {
+	row := q.db.QueryRow(ctx, scannedSince, arg.Since, arg.Repository)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const updateScan = `-- name: UpdateScan :exec
 UPDATE mt_scan
 SET status = $2, finished_at = $3, message = $4

@@ -14,6 +14,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/tlscert"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/testkit"
 )
 
 type staticToken string
@@ -37,7 +38,7 @@ func holder(t *testing.T) *tlscert.Holder {
 func TestListenersDeclareEveryConsumerWithTheJavaIDs(t *testing.T) {
 	want := map[string]string{
 		ConsumerInternalLatest:      "SoftwareRelease",
-		ConsumerBranchTracking:      "SCMBranchCreated,SCMBranchDeleted,SCMPush,SCMRelease",
+		ConsumerBranchTracking:      "SCMBranchCreated,SCMBranchDeleted,SCMPublishCommit,SCMRelease",
 		ConsumerReleaseFinalized:    "ReleaseRequestStateChanged",
 		ConsumerReleaseReleased:     "ReleaseRequestStateChanged",
 		ConsumerRepositoryLifecycle: "RepositoryArchived,RepositoryDeleted,RepositoryRenamed,RepositoryUnarchived",
@@ -431,10 +432,10 @@ func TestScmEvents(t *testing.T) {
 
 	h(scmReleaseFrame("qits", "cat-a", " qits-a ", "2026.1219.1", "abc", time.Date(2026, 12, 19, 8, 0, 0, 0, time.UTC)))
 	h(eventstream.Frame{Name: "SCMRelease", Payload: liveSCMRelease})
-	h(eventstream.Frame{Name: "SCMPush", Payload: `{"repositoryName":"qits-d","branch":"main"}`})
-	h(eventstream.Frame{Name: "SCMPush", Payload: `{"repositoryName":"qits-e","branch":"feature"}`})
+	h(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{"repoName":"qits-d","branch":"main"}`})
+	h(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{"repoName":"qits-e","branch":"feature"}`})
 	h(eventstream.Frame{Name: "SCMBranchCreated", Payload: `{"repositoryName":"qits-f","branch":"main"}`})
-	h(eventstream.Frame{Name: "SCMPush", Payload: `{"branch":"main"}`})
+	h(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{"branch":"main"}`})
 
 	if n := countRows(t, pool, `SELECT count(*) FROM mt_release`); n != 0 {
 		t.Errorf("mt_release rows = %d, want none from branch tracking", n)
@@ -446,6 +447,94 @@ func TestScmEvents(t *testing.T) {
 		if n := scansRequested(t, pool, repo); n != want {
 			t.Errorf("scans of %s = %d, want %d", repo, n, want)
 		}
+	}
+}
+
+// A move of main waits for MainMoveWait and then asks for one scan, unless a
+// scan that covers the repository started after the move (qits-5105).
+func TestAMoveOfMainIsScannedOnceUnlessAnotherScanCoversIt(t *testing.T) {
+	moved := time.Date(2026, 12, 24, 5, 40, 52, 0, time.UTC)
+	type row struct {
+		repository any
+		status     string
+		after      time.Duration
+	}
+	for name, c := range map[string]struct {
+		rows []row
+		want int
+	}{
+		"no scan":                            {nil, 1},
+		"the finalize's scan":                {[]row{{"qits-a", "RUNNING", 10 * time.Millisecond}}, 0},
+		"a scan of every repository":         {[]row{{nil, "SUCCEEDED", time.Second}}, 0},
+		"the scan of the release, before it": {[]row{{"qits-a", "SUCCEEDED", -time.Minute}}, 1},
+		"a scan that failed":                 {[]row{{"qits-a", "FAILED", time.Second}}, 1},
+		"a scan of another repository":       {[]row{{"qits-b", "SUCCEEDED", time.Second}}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, pool := releaseDeps(t)
+			var waiting []func(context.Context)
+			d.Later = func(fn func(context.Context)) { waiting = append(waiting, fn) }
+			h := handlerOf(t, d, ConsumerBranchTracking)
+			f := eventstream.Frame{Name: "SCMPublishCommit", OccurredAt: moved, Payload: `{"repoName":"qits-a","branch":"main"}`}
+			h(f)
+			h(f)
+			for _, r := range c.rows {
+				if _, err := pool.Exec(context.Background(), `INSERT INTO mt_scan (id, scope, repository, trigger, status, started_at)
+					VALUES ($1, 'INTERNAL', $2, 'TEST', $3, $4)`, ids.New(), r.repository, r.status, moved.Add(r.after)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			asked := func() int {
+				return countRows(t, pool, `SELECT count(*) FROM mt_scan WHERE repository = 'qits-a' AND trigger = 'EVENT'`)
+			}
+			if n := asked(); n != 0 || len(waiting) != 2 {
+				t.Fatalf("before the wait: %d scans and %d waiting, want 0 and 2", n, len(waiting))
+			}
+			for _, fn := range waiting {
+				fn(context.Background())
+			}
+			if n := asked(); n != c.want {
+				t.Errorf("scans = %d, want %d", n, c.want)
+			}
+		})
+	}
+}
+
+// Main is the branch the repository's row names.
+func TestAMoveOfMainReadsTheRepositorysMainBranch(t *testing.T) {
+	d, pool := lifecycleDeps(t, map[string]string{"qits-a": "cat-1"})
+	if _, err := pool.Exec(context.Background(), `UPDATE mt_repository SET main_branch = 'trunk'`); err != nil {
+		t.Fatal(err)
+	}
+	h := handlerOf(t, d, ConsumerBranchTracking)
+	h(eventstream.Frame{Name: "SCMPublishCommit", OccurredAt: time.Now(), Payload: `{"repoName":"qits-a","branch":"main"}`})
+	if n := scansRequested(t, pool, "qits-a"); n != 0 {
+		t.Errorf("scans after a push to another branch = %d, want 0", n)
+	}
+	h(eventstream.Frame{Name: "SCMPublishCommit", OccurredAt: time.Now(), Payload: `{"repoName":"qits-a","branch":"trunk"}`})
+	if n := scansRequested(t, pool, "qits-a"); n != 1 {
+		t.Errorf("scans after a push to the main branch = %d, want 1", n)
+	}
+}
+
+// The event is settled before the wait ends, so a store that does not answer
+// then is asked again.
+func TestAMoveOfMainIsTriedAgainWhenTheStoreDoesNotAnswer(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	broken := &failingDB{inner: pool, failAt: 2, err: errUnreachable}
+	d := depsOver(broken)
+	var waiting []func(context.Context)
+	d.Later = func(fn func(context.Context)) { waiting = append(waiting, fn) }
+	handlerOf(t, d, ConsumerBranchTracking)(eventstream.Frame{Name: "SCMPublishCommit", OccurredAt: time.Now(),
+		Payload: `{"repoName":"qits-a","branch":"main"}`})
+	waiting[0](context.Background())
+	if len(waiting) != 2 {
+		t.Fatalf("waiting = %d, want a second try", len(waiting))
+	}
+	broken.failAt = 0
+	waiting[1](context.Background())
+	if n := scansRequested(t, pool, "qits-a"); n != 1 || len(waiting) != 2 {
+		t.Errorf("scans = %d, tries = %d, want 1 and 2", n, len(waiting))
 	}
 }
 

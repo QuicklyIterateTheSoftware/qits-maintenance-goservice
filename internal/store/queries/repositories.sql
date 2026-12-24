@@ -179,6 +179,16 @@ INSERT INTO mt_scan (
     id, scope, repository, trigger, status, started_at, finished_at, message
 ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
 
+-- name: ScannedSince :one
+-- Whether a scan that covers the repository, its own or one of every
+-- repository, started at or after the given time and has not failed (qits-5105).
+SELECT EXISTS (
+    SELECT 1 FROM mt_scan
+    WHERE started_at >= sqlc.arg(since)
+      AND status <> 'FAILED'
+      AND (repository = sqlc.arg(repository)::text OR repository IS NULL)
+);
+
 -- name: UpdateScan :exec
 UPDATE mt_scan
 SET status = $2, finished_at = $3, message = $4

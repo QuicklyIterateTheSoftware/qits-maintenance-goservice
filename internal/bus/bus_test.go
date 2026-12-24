@@ -40,8 +40,11 @@ func lifecycleDeps(t *testing.T, repos map[string]string) (Deps, *db.Pool) {
 			t.Fatal(err)
 		}
 	}
-	return Deps{Q: q, Graph: graph.Service{Q: q}, Scan: scan.Service{Q: q, Graph: graph.Service{Q: q}}}, pool
+	return Deps{Q: q, Graph: graph.Service{Q: q}, Scan: scan.Service{Q: q, Graph: graph.Service{Q: q}}, Later: atOnce}, pool
 }
+
+// atOnce is a Deps.Later without the wait.
+func atOnce(fn func(context.Context)) { fn(context.Background()) }
 
 func lifecycle(t *testing.T, d Deps, name, payload string) {
 	t.Helper()
@@ -147,8 +150,8 @@ func finalized(t *testing.T, d Deps, payload string) {
 	}
 }
 
-// A finalize merges the release into main and no SCMPush follows it, so the
-// repository is rescanned on the event itself (qits-4067).
+// A finalize merges the release into main, so the repository is rescanned on
+// the event itself (qits-4067).
 func TestFinalizedRequestsAScanOfTheRepository(t *testing.T) {
 	d, pool := lifecycleDeps(t, map[string]string{"qits-workspace-oci": "cat-1"})
 

@@ -126,6 +126,7 @@ func depsOver(dbtx store.DBTX) Deps {
 		Scan:           scan.Service{Q: q, Graph: g},
 		Sbom:           sbom.Service{Q: q, Graph: g},
 		GoModulePrefix: "qits.wohlben.eu",
+		Later:          atOnce,
 	}
 }
 
@@ -432,8 +433,8 @@ func TestSettleOrOweReadsAWrappedPgError(t *testing.T) {
 func TestBranchTrackingAScanRequestTheStoreRefusesStaysOwed(t *testing.T) {
 	pool := testkit.OpenDB(t)
 	for name, payload := range map[string]string{
-		"SCMRelease": `{"repositoryName":"qits-lib","version":"2.0.0","commitSha":"abc123"}`,
-		"SCMPush":    `{"repositoryName":"qits-lib","branch":"main"}`,
+		"SCMRelease":       `{"repositoryName":"qits-lib","version":"2.0.0","commitSha":"abc123"}`,
+		"SCMPublishCommit": `{"repoName":"qits-lib","branch":"main"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := owedScenario{consumer: ConsumerBranchTracking, frame: eventstream.Frame{ID: "e-" + name, Name: name, Payload: payload}}

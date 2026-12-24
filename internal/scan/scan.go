@@ -1222,10 +1222,10 @@ func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string
 //
 // Deliberate difference from Java: there is no event-time writer. Java wrote
 // this row on a main push as well, to get ahead of its scan debounce; here
-// every main SCMPush, SCMRelease and finalize requests its own scan, with no
-// debounce, so the scan is the one writer. Java's boot reconcile is the boot
-// scan (RequestAtBoot). Store errors are logged and the scan goes on, as for
-// the surrounding scan writes.
+// every SCMRelease and finalize requests its own scan, with no debounce, and
+// any other move of main one after bus.MainMoveWait, so the scan is the one
+// writer. Java's boot reconcile is the boot scan (RequestAtBoot). Store errors
+// are logged and the scan goes on, as for the surrounding scan writes.
 func (s Service) recordGitlinkLatest(ctx context.Context, entry CatalogEntry, branch, headSha string) {
 	rels, err := s.Q.ListReleasesByRepository(ctx, entry.Name)
 	if err != nil {

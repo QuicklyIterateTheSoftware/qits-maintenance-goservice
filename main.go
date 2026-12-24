@@ -298,6 +298,13 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 				}
 			})
 		},
+		Later: func(fn func(context.Context)) {
+			time.AfterFunc(bus.MainMoveWait, func() {
+				if ctx.Err() == nil {
+					fn(ctx)
+				}
+			})
+		},
 		Log: log,
 	})
 	esBus, err := eventstream.New(eventstream.Options{

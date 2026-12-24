@@ -86,12 +86,14 @@ func TestJavaForeignEventContract_TheConsumerIdsAreStorageKeysAndAreSpelledOut(t
 }
 
 // ForeignEventContractTest.anScmPublishCommitBindsIntoTheFiveFieldRecordDespiteCarryingNineFieldsMore.
-func TestJavaForeignEventContract_AnScmPushBindsDespiteCarryingMoreFields(t *testing.T) {
+func TestJavaForeignEventContract_AnScmPublishCommitBindsDespiteCarryingMoreFields(t *testing.T) {
 	d, pool := releaseDeps(t)
-	handlerOf(t, d, ConsumerBranchTracking)(eventstream.Frame{Name: "SCMPush", Payload: `{
-		"projectId":"qits","repositoryId":"cat-1","repositoryName":"qits-a","branch":"main",
-		"before":"0000000","after":"abc1234","pusher":"wohlben","forced":false,"commits":[{"id":"abc1234","message":"x"}],
-		"headCommit":{"id":"abc1234"},"ref":"refs/heads/main","compare":"http://x","size":1,"distinctSize":1}`})
+	handlerOf(t, d, ConsumerBranchTracking)(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{
+		"repoId":"01a28455-f346-77a1-966c-c93b831289dd","projectId":"qits","repoName":"qits-a","branch":"main",
+		"oldSha":"0000000000000000000000000000000000000000","sha":"648cb9a8095d5716f5f66382cec5643f06b1c95b",
+		"parents":["ca36962c98d7250cb6993b3b71293f5aabfe02bc"],"authorName":"qits","authorEmail":"qits@example.test",
+		"authoredAt":"2026-12-24T00:22:30Z","committedAt":"2026-12-24T00:22:30Z","message":"x\n",
+		"receivedAt":"2026-12-24T00:22:32.134829355Z"}`})
 	if n := scansRequested(t, pool, "qits-a"); n != 1 {
 		t.Errorf("scans = %d, want 1", n)
 	}

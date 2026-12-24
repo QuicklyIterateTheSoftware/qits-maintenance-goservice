@@ -416,7 +416,7 @@ func TestReleaseLedger_AStuckReleaseDoesNotStopMainPushScans(t *testing.T) {
 	}
 	track := handlerOf(t, d, ConsumerBranchTracking)
 	track(release)
-	track(eventstream.Frame{Name: "SCMPush", Payload: `{"projectId":"qits","repositoryName":"qits-b","branch":"main"}`})
+	track(eventstream.Frame{Name: "SCMPublishCommit", Payload: `{"projectId":"qits","repoName":"qits-b","branch":"main"}`})
 	if scansRequested(t, pool, "qits-a") != 1 || scansRequested(t, pool, "qits-b") != 1 {
 		t.Errorf("scans: qits-a %d, qits-b %d, want one each", scansRequested(t, pool, "qits-a"), scansRequested(t, pool, "qits-b"))
 	}
