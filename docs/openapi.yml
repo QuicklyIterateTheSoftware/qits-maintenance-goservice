@@ -379,10 +379,14 @@ components:
             type: string
     EntryDto2:
       type: object
-      required: [project, repository, ecosystem, name, version, reason]
+      required: [project, projectSlug, repository, ecosystem, name, version, reason]
       properties:
         project:
           type: string
+        projectSlug:
+          type: [string, "null"]
+          description: The project's slug. Null until the first scan that hears of the project
+            from qits-githost; a stored report then answers with it too.
         repository:
           type: [string, "null"]
         ecosystem:
@@ -752,13 +756,17 @@ components:
             $ref: "#/components/schemas/ArtifactDependentsDto"
     RepositoryDetailDto:
       type: object
-      required: [name, project, archetype, lastScanAt, headSha, status, message, pending, groups,
-        pins, transitives]
+      required: [name, project, projectSlug, archetype, lastScanAt, headSha, status, message,
+        pending, groups, pins, transitives]
       properties:
         name:
           type: string
         project:
           type: [string, "null"]
+        projectSlug:
+          type: [string, "null"]
+          description: The project's slug. Null when project is null, or until the first scan
+            that hears of the project from qits-githost.
         archetype:
           type: [string, "null"]
         lastScanAt:
@@ -787,12 +795,17 @@ components:
             $ref: "#/components/schemas/TransitiveDto"
     RepositoryDto:
       type: object
-      required: [name, project, archetype, lastScanAt, headSha, status, message, pending, groups]
+      required: [name, project, projectSlug, archetype, lastScanAt, headSha, status, message,
+        pending, groups]
       properties:
         name:
           type: string
         project:
           type: [string, "null"]
+        projectSlug:
+          type: [string, "null"]
+          description: The project's slug. Null when project is null, or until the first scan
+            that hears of the project from qits-githost.
         archetype:
           type: [string, "null"]
         lastScanAt:
@@ -922,10 +935,14 @@ components:
           x-qits-raw: true
     TicketDto:
       type: object
-      required: [project, ecosystem, name, ticketId, ticketSlug, openedAt, versions]
+      required: [project, projectSlug, ecosystem, name, ticketId, ticketSlug, openedAt, versions]
       properties:
         project:
           type: string
+        projectSlug:
+          type: [string, "null"]
+          description: The project's slug. Null until the first scan that hears of the project
+            from qits-githost; a stored report then answers with it too.
         ecosystem:
           type: string
         name:
@@ -1919,7 +1936,7 @@ paths:
     get:
       summary: The last SBOM check's report
       operationId: getSbomCheckReport
-      x-qits-raw: "the report, handed on as the check stored it"
+      x-qits-raw: "the report as the check stored it, with the project slugs known by now"
       responses:
         "200":
           description: The report

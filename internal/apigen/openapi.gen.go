@@ -212,12 +212,15 @@ type EntryDto1 struct {
 
 // EntryDto2 is the document's schema.
 type EntryDto2 struct {
-	Project    string  `json:"project"`
-	Repository *string `json:"repository"`
-	Ecosystem  string  `json:"ecosystem"`
-	Name       string  `json:"name"`
-	Version    string  `json:"version"`
-	Reason     string  `json:"reason"`
+	Project string `json:"project"`
+	// The project's slug. Null until the first scan that hears of the project from qits-githost;
+	// a stored report then answers with it too.
+	ProjectSlug *string `json:"projectSlug"`
+	Repository  *string `json:"repository"`
+	Ecosystem   string  `json:"ecosystem"`
+	Name        string  `json:"name"`
+	Version     string  `json:"version"`
+	Reason      string  `json:"reason"`
 }
 
 // GroupDto is the document's schema.
@@ -458,8 +461,11 @@ type RepositoryDependentsDto struct {
 
 // RepositoryDetailDto is the document's schema.
 type RepositoryDetailDto struct {
-	Name        string          `json:"name"`
-	Project     *string         `json:"project"`
+	Name    string  `json:"name"`
+	Project *string `json:"project"`
+	// The project's slug. Null when project is null, or until the first scan that hears of the
+	// project from qits-githost.
+	ProjectSlug *string         `json:"projectSlug"`
 	Archetype   *string         `json:"archetype"`
 	LastScanAt  *time.Time      `json:"lastScanAt"`
 	HeadSha     *string         `json:"headSha"`
@@ -473,15 +479,18 @@ type RepositoryDetailDto struct {
 
 // RepositoryDto is the document's schema.
 type RepositoryDto struct {
-	Name       string     `json:"name"`
-	Project    *string    `json:"project"`
-	Archetype  *string    `json:"archetype"`
-	LastScanAt *time.Time `json:"lastScanAt"`
-	HeadSha    *string    `json:"headSha"`
-	Status     string     `json:"status"`
-	Message    *string    `json:"message"`
-	Pending    int32      `json:"pending"`
-	Groups     []GroupDto `json:"groups"`
+	Name    string  `json:"name"`
+	Project *string `json:"project"`
+	// The project's slug. Null when project is null, or until the first scan that hears of the
+	// project from qits-githost.
+	ProjectSlug *string    `json:"projectSlug"`
+	Archetype   *string    `json:"archetype"`
+	LastScanAt  *time.Time `json:"lastScanAt"`
+	HeadSha     *string    `json:"headSha"`
+	Status      string     `json:"status"`
+	Message     *string    `json:"message"`
+	Pending     int32      `json:"pending"`
+	Groups      []GroupDto `json:"groups"`
 }
 
 // RepositoryStateDto is the document's schema.
@@ -547,13 +556,16 @@ type StartScanRequest struct {
 
 // TicketDto is the document's schema.
 type TicketDto struct {
-	Project    string   `json:"project"`
-	Ecosystem  string   `json:"ecosystem"`
-	Name       string   `json:"name"`
-	TicketID   string   `json:"ticketId"`
-	TicketSlug *string  `json:"ticketSlug"`
-	OpenedAt   Instant  `json:"openedAt"`
-	Versions   []string `json:"versions"`
+	Project string `json:"project"`
+	// The project's slug. Null until the first scan that hears of the project from qits-githost;
+	// a stored report then answers with it too.
+	ProjectSlug *string  `json:"projectSlug"`
+	Ecosystem   string   `json:"ecosystem"`
+	Name        string   `json:"name"`
+	TicketID    string   `json:"ticketId"`
+	TicketSlug  *string  `json:"ticketSlug"`
+	OpenedAt    Instant  `json:"openedAt"`
+	Versions    []string `json:"versions"`
 }
 
 // TraceDto is the document's schema.
@@ -1751,7 +1763,7 @@ func RegisterRepositoryController(mux apicall.Mux, h RepositoryControllerEndpoin
 type SbomCheckControllerEndpoints interface {
 	// GetSbomCheckReport answers GET /maintenance/api/sbom-check.
 	// The last SBOM check's report
-	// It is raw: the report, handed on as the check stored it
+	// It is raw: the report as the check stored it, with the project slugs known by now
 	GetSbomCheckReport(w http.ResponseWriter, r *http.Request)
 	// RunSbomCheck answers POST /maintenance/api/sbom-check/runs.
 	// Run the SBOM check now

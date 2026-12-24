@@ -113,6 +113,10 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 	if err != nil {
 		return ReportDTO{}, err
 	}
+	slugs, err := s.Q.ProjectSlugs(ctx)
+	if err != nil {
+		return ReportDTO{}, err
+	}
 	var openBefore []store.MtSbomTicket
 	if s.FileTickets {
 		openBefore, err = s.Q.ListOpenSbomTickets(ctx)
@@ -252,18 +256,19 @@ func (s *Service) Run(ctx context.Context) (ReportDTO, error) {
 	entries := make([]EntryDTO, 0, len(findings))
 	for _, f := range findings {
 		entries = append(entries, EntryDTO{
-			Project:    f.proj,
-			Repository: f.row.Repository,
-			Ecosystem:  f.row.Ecosystem,
-			Name:       f.row.Name,
-			Version:    f.row.Version,
-			Reason:     f.reason,
+			Project:     f.proj,
+			ProjectSlug: slugs.Of(f.proj),
+			Repository:  f.row.Repository,
+			Ecosystem:   f.row.Ecosystem,
+			Name:        f.row.Name,
+			Version:     f.row.Version,
+			Reason:      f.reason,
 		})
 	}
 	if warnings == nil {
 		warnings = []string{}
 	}
-	ticketsDTO, err := s.openTicketsDTO(ctx)
+	ticketsDTO, err := s.openTicketsDTO(ctx, slugs)
 	if err != nil {
 		return ReportDTO{}, err
 	}
@@ -421,7 +426,7 @@ func (s *Service) closeTicket(ctx context.Context, tk store.MtSbomTicket, now ti
 	return s.Q.CloseSbomTicket(ctx, store.CloseSbomTicketParams{ID: tk.ID, ClosedAt: &now})
 }
 
-func (s *Service) openTicketsDTO(ctx context.Context) ([]TicketDTO, error) {
+func (s *Service) openTicketsDTO(ctx context.Context, slugs store.ProjectSlugs) ([]TicketDTO, error) {
 	rows, err := s.Q.ListOpenSbomTickets(ctx)
 	if err != nil {
 		return nil, err
@@ -435,13 +440,14 @@ func (s *Service) openTicketsDTO(ctx context.Context) ([]TicketDTO, error) {
 		}
 		sort.Strings(vers)
 		out = append(out, TicketDTO{
-			Project:    tk.ProjectID,
-			Ecosystem:  tk.Ecosystem,
-			Name:       tk.Name,
-			TicketID:   tk.TicketID,
-			TicketSlug: tk.TicketSlug,
-			OpenedAt:   tk.OpenedAt.UTC(),
-			Versions:   vers,
+			Project:     tk.ProjectID,
+			ProjectSlug: slugs.Of(tk.ProjectID),
+			Ecosystem:   tk.Ecosystem,
+			Name:        tk.Name,
+			TicketID:    tk.TicketID,
+			TicketSlug:  tk.TicketSlug,
+			OpenedAt:    tk.OpenedAt.UTC(),
+			Versions:    vers,
 		})
 	}
 	return out, nil
