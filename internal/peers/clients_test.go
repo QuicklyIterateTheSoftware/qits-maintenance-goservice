@@ -87,8 +87,7 @@ func (p *peer) last(t *testing.T) seen {
 func allAt(base string) config.Config {
 	return config.Config{
 		ProjectsURL: base, ReleaseURL: base, GithostURL: base, DeploymentsURL: base,
-		SystemURL: base, ArtifactsURL: base, ObservabilityURL: base,
-		NodesURL: base, ArtifactsURL: base, ObservabilityURL: base,
+		SystemURL: base, NodesURL: base, ArtifactsURL: base, ObservabilityURL: base,
 		MavenRegistryURL: base + "/maven", NPMRegistryURL: base + "/npm", OCIRegistryURL: base + "/v2",
 		GoRegistryURL: base + "/go", MavenMirrorURL: base + "/central", NPMMirrorURL: base + "/npmjs",
 		GoMirrorURL: base + "/golang",
