@@ -28,6 +28,7 @@ type Config struct {
 	GithostURL     string
 	DeploymentsURL string
 	SystemURL      string
+	NodesURL       string // the nodes control service, of the project nodes; it has a landing host of its own
 	ArtifactsURL   string
 	// DaemonRepository is the qits-artifacts repository of type daemon-binaries
 	// whose browse listing the SBOM check reads for a daemon's stored versions
@@ -114,6 +115,14 @@ func Load() (Config, error) {
 		return fmt.Sprintf("https://%s.qits.%s%s", label, domain, suffix)
 	}
 
+	// landing is the landing host of another project of the platform.
+	landing := func(project string) string {
+		if domain == "" {
+			return ""
+		}
+		return "https://" + project + "." + domain
+	}
+
 	var goPrefixes []string
 	if raw := strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_INTERNAL_GO_PREFIXES")); raw != "" {
 		goPrefixes = splitCSV(raw)
@@ -135,6 +144,7 @@ func Load() (Config, error) {
 		GithostURL:     peer("QITS_MAINTENANCE_TARGETS_GITHOST_URL", "githost", ""),
 		DeploymentsURL: peer("QITS_MAINTENANCE_TARGETS_DEPLOYMENTS_URL", "deployments", ""),
 		SystemURL:      peer("QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "system", ""),
+		NodesURL:       strings.TrimRight(envOr("QITS_MAINTENANCE_TARGETS_NODES_URL", landing("nodes")), "/"),
 		ArtifactsURL:   peer("QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL", "registry", ""),
 
 		DaemonRepository: envOr("QITS_MAINTENANCE_ARTIFACTS_DAEMON_REPOSITORY", "daemons"),

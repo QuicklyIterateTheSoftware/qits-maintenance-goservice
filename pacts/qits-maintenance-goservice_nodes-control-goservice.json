@@ -1,0 +1,134 @@
+{
+  "consumer": {
+    "name": "qits-maintenance-goservice"
+  },
+  "interactions": [
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "nodes-control-goservice",
+            "operationId": "listAgentPins"
+          },
+          "qits-trigger": {
+            "app": "qits-maintenance-goservice",
+            "kind": "operation",
+            "operationId": "listDeployedPacts"
+          }
+        }
+      },
+      "description": "listDeployedPacts: listAgentPins",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "nodes, asked by an admin",
+          "params": {
+            "address": "192.168.1.5",
+            "authorization": "Bearer contract-qits-admin",
+            "node": "laptop",
+            "other": "platform"
+          }
+        }
+      ],
+      "request": {
+        "generators": {
+          "header": {
+            "Authorization": {
+              "expression": "${authorization}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Authorization": [
+            "Bearer contract-qits-admin"
+          ]
+        },
+        "matchingRules": {
+          "header": {
+            "Authorization": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "GET",
+        "path": "/nodes/api/pins"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "pins": [
+              {
+                "image": "qits/nodes-control",
+                "version": "2026.1224.93000"
+              }
+            ]
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.pins": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.pins[*].image": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.pins[*].version": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    }
+  ],
+  "metadata": {
+    "pactSpecification": {
+      "version": "4.0"
+    }
+  },
+  "provider": {
+    "name": "nodes-control-goservice"
+  }
+}

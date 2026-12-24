@@ -663,6 +663,16 @@
       "operations": []
     },
     {
+      "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtReportedVersion",
+      "table": "mt_reported_versions",
+      "marking": "technical",
+      "reason": "The agent versions the nodes control service last listed (qits-5155), read by DeployedPacts while that service does not answer, so that their pacts still count as deployed.",
+      "projectionOf": null,
+      "knownGap": null,
+      "dtos": [],
+      "operations": []
+    },
+    {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtRepository",
       "table": "mt_repository",
       "marking": "domain",

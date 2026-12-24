@@ -362,3 +362,17 @@ VALUES ($1, $2, $3, $4, $5)
 ON CONFLICT (repository, version) DO UPDATE SET
     providers = EXCLUDED.providers,
     read_at = EXCLUDED.read_at;
+
+-- name: GetReportedVersions :one
+SELECT image, versions, read_at
+FROM mt_reported_versions
+WHERE image = $1;
+
+-- name: UpsertReportedVersions :exec
+-- An answer read earlier never replaces a later one.
+INSERT INTO mt_reported_versions (image, versions, read_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (image) DO UPDATE SET
+    versions = EXCLUDED.versions,
+    read_at = EXCLUDED.read_at
+WHERE mt_reported_versions.read_at <= EXCLUDED.read_at;

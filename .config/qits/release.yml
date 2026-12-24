@@ -16,6 +16,7 @@ contracts:
   entities: docs/entities.json
   database: docs/database/
   pacts:
+    nodes-control-goservice: { packages: [maven] }
     qits-artifacts-goservice: { packages: [maven] }
     qits-certificates-service: { packages: [maven] }
     qits-deployments-goservice: { packages: [maven] }

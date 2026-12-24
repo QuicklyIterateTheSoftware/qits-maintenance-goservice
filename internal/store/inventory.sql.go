@@ -34,6 +34,19 @@ func (q *Queries) GetGitlinkTree(ctx context.Context, arg GetGitlinkTreeParams) 
 	return i, err
 }
 
+const getReportedVersions = `-- name: GetReportedVersions :one
+SELECT image, versions, read_at
+FROM mt_reported_versions
+WHERE image = $1
+`
+
+func (q *Queries) GetReportedVersions(ctx context.Context, image string) (MtReportedVersion, error) {
+	row := q.db.QueryRow(ctx, getReportedVersions, image)
+	var i MtReportedVersion
+	err := row.Scan(&i.Image, &i.Versions, &i.ReadAt)
+	return i, err
+}
+
 const listActionableBehindPins = `-- name: ListActionableBehindPins :many
 SELECT
     p.repository,
@@ -1271,5 +1284,26 @@ func (q *Queries) UpsertReleasePactProviders(ctx context.Context, arg UpsertRele
 		arg.Providers,
 		arg.ReadAt,
 	)
+	return err
+}
+
+const upsertReportedVersions = `-- name: UpsertReportedVersions :exec
+INSERT INTO mt_reported_versions (image, versions, read_at)
+VALUES ($1, $2, $3)
+ON CONFLICT (image) DO UPDATE SET
+    versions = EXCLUDED.versions,
+    read_at = EXCLUDED.read_at
+WHERE mt_reported_versions.read_at <= EXCLUDED.read_at
+`
+
+type UpsertReportedVersionsParams struct {
+	Image    string
+	Versions string
+	ReadAt   time.Time
+}
+
+// An answer read earlier never replaces a later one.
+func (q *Queries) UpsertReportedVersions(ctx context.Context, arg UpsertReportedVersionsParams) error {
+	_, err := q.db.Exec(ctx, upsertReportedVersions, arg.Image, arg.Versions, arg.ReadAt)
 	return err
 }

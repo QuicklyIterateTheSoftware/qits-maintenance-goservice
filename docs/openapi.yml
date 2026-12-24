@@ -1491,6 +1491,10 @@ paths:
     get:
       summary: The consumer pact versions a provider's deployed consumers were built
         against
+      description: >-
+        Deployed are the versions qits-deployments runs, the runners qits-system lists, and the agents
+        the nodes control service lists. While that last one does not answer, the versions of its last
+        answer keep counting.
       operationId: listDeployedPacts
       parameters:
       - name: provider

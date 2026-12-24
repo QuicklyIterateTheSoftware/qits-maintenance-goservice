@@ -150,15 +150,27 @@ func (c *Client) ByApplication(ctx context.Context) (map[string][]string, error)
 // RunnerVersions reads GET /system/api/pins from qits-system: the runner
 // versions that run on a target or are pinned, by image.
 func (c *Client) RunnerVersions(ctx context.Context) (map[string][]string, error) {
-	if c.Cfg.SystemURL == "" {
-		return nil, errors.New("qits-system URL is not configured")
+	return c.versionPins(ctx, "qits-system", c.Cfg.SystemURL, "/system/api/pins")
+}
+
+// NodeAgentVersions reads GET /nodes/api/pins from the nodes control service:
+// the versions of the agent that nodes last reported, by image, in the form of
+// qits-system's (qits-5155).
+func (c *Client) NodeAgentVersions(ctx context.Context) (map[string][]string, error) {
+	return c.versionPins(ctx, "the nodes control service", c.Cfg.NodesURL, "/nodes/api/pins")
+}
+
+// versionPins reads the versions by image that service lists at origin+path.
+func (c *Client) versionPins(ctx context.Context, service, origin, path string) (map[string][]string, error) {
+	if origin == "" {
+		return nil, errors.New(service + " URL is not configured")
 	}
-	status, body, err := c.get(ctx, c.Cfg.SystemURL+"/system/api/pins")
+	status, body, err := c.get(ctx, origin+path)
 	if err != nil {
-		return nil, fmt.Errorf("qits-system unreachable: %w", err)
+		return nil, fmt.Errorf("%s unreachable: %w", service, err)
 	}
 	if status < 200 || status >= 300 {
-		return nil, fmt.Errorf("qits-system answered %d", status)
+		return nil, fmt.Errorf("%s answered %d", service, status)
 	}
 	var doc struct {
 		Pins []struct {
@@ -167,13 +179,13 @@ func (c *Client) RunnerVersions(ctx context.Context) (map[string][]string, error
 		} `json:"pins"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil || doc.Pins == nil {
-		return nil, errors.New("qits-system answer carries no 'pins' array")
+		return nil, errors.New(service + " answer carries no 'pins' array")
 	}
 	out := make(map[string][]string, len(doc.Pins))
 	for _, p := range doc.Pins {
 		image, ver := strings.TrimSpace(p.Image), strings.TrimSpace(p.Version)
 		if image == "" || ver == "" {
-			return nil, errors.New("a qits-system pin carries no image or no version")
+			return nil, errors.New("a pin of " + service + " carries no image or no version")
 		}
 		out[image] = append(out[image], ver)
 	}

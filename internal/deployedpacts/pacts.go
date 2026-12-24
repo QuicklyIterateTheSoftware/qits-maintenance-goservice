@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -37,6 +38,13 @@ const (
 	MaxJarCacheSize        = 512
 	MaxIndexCacheSize      = 256
 	TraceDepthCap          = 8
+
+	// NodeAgentImage is the image name under which the nodes control service
+	// lists its agents' versions: its own image, as the agent is released with it.
+	NodeAgentImage = "qits/nodes-control"
+	// NodeAgentsWithin bounds the read of those versions: every answer about
+	// deployed pacts waits for it.
+	NodeAgentsWithin = 5 * time.Second
 )
 
 var (
@@ -86,6 +94,12 @@ type ReleaseBlobReader interface {
 // for the service or a target, which run after the next move.
 type RunnerReader interface {
 	RunnerVersions(ctx context.Context) (map[string][]string, error)
+}
+
+// NodeAgentReader reads the versions of the agents on the platform's nodes, by
+// image, from the nodes control service (qits-5155).
+type NodeAgentReader interface {
+	NodeAgentVersions(ctx context.Context) (map[string][]string, error)
 }
 
 // --- DTOs matching Java wire shapes verbatim ---------------------------------
@@ -143,6 +157,7 @@ type Service struct {
 	Q        *store.Queries
 	Deployed inventory.DeployedReader
 	Runners  RunnerReader
+	Agents   NodeAgentReader
 	Jars     JarFetcher
 	GitHost  ReleaseBlobReader
 	Clock    func() time.Time
@@ -807,6 +822,56 @@ func (s *Service) readRunners(ctx context.Context) (map[string][]string, error) 
 	return byImage, nil
 }
 
+// nodeAgents are the versions of the agents on the platform's nodes
+// (qits-5155). The nodes control service belongs to another project: a platform
+// may not have it, and nothing here fails without it. Not asked at all while no
+// release is known to publish its image. While it does not answer, the versions
+// of its last answer keep counting, however old: an agent does not stop because
+// the service that lists it is away. Only an answer without a version ends it.
+func (s *Service) nodeAgents(ctx context.Context) ([]string, error) {
+	if s.Agents == nil {
+		return nil, nil
+	}
+	at := s.now()
+	within, cancel := context.WithTimeout(ctx, NodeAgentsWithin)
+	defer cancel()
+	byImage, failure := s.Agents.NodeAgentVersions(within)
+	if failure == nil {
+		versions := slices.Clone(byImage[NodeAgentImage])
+		slices.Sort(versions)
+		versions = slices.Compact(versions)
+		if versions == nil {
+			versions = []string{}
+		}
+		raw, err := json.Marshal(versions)
+		if err != nil {
+			return nil, err
+		}
+		return versions, s.Q.UpsertReportedVersions(ctx, store.UpsertReportedVersionsParams{Image: NodeAgentImage, Versions: string(raw), ReadAt: at})
+	}
+	known, err := s.Q.GetReportedVersions(ctx, NodeAgentImage)
+	if errors.Is(err, pgx.ErrNoRows) {
+		s.warn(ctx, "the nodes control service never answered which agent versions run; none counts as deployed", "error", failure)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var versions []string
+	if err := json.Unmarshal([]byte(known.Versions), &versions); err != nil {
+		return nil, fmt.Errorf("the known agent versions are unreadable: %w", err)
+	}
+	s.warn(ctx, "the nodes control service does not answer; the agent versions of its last answer keep counting as deployed",
+		"error", failure, "versions", versions, "readAt", known.ReadAt)
+	return versions, nil
+}
+
+func (s *Service) warn(ctx context.Context, msg string, args ...any) {
+	if s.Log != nil {
+		s.Log.WarnContext(ctx, msg, args...)
+	}
+}
+
 func (s *Service) deployedByRepository(ctx context.Context, byApp map[string][]string) (map[string][]string, error) {
 	byRepoSet := make(map[string]map[string]bool)
 	add := func(repo, ver string) {
@@ -840,6 +905,21 @@ func (s *Service) deployedByRepository(ctx context.Context, byApp map[string][]s
 		}
 		for _, ver := range byApp[appName] {
 			add(ap.Repository, ver)
+		}
+	}
+
+	if published[NodeAgentImage] {
+		agents, err := s.nodeAgents(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, ap := range appProdRows {
+			if ap.PackageName != NodeAgentImage || ap.Repository == "" {
+				continue
+			}
+			for _, ver := range agents {
+				add(ap.Repository, ver)
+			}
 		}
 	}
 

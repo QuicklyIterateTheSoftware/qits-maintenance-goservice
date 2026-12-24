@@ -195,6 +195,11 @@ func (f *FakePeers) Reset() {
 			ContentType: "application/json",
 			Body:        []byte(`{"pins":[]}`),
 		},
+		"/nodes/api/pins": {
+			Status:      http.StatusOK,
+			ContentType: "application/json",
+			Body:        []byte(`{"pins":[]}`),
+		},
 	}
 }
 
@@ -264,6 +269,7 @@ func Start(t *testing.T) *Env {
 		GithostURL:            fp.URL,
 		DeploymentsURL:        fp.URL,
 		SystemURL:             fp.URL,
+		NodesURL:              fp.URL,
 		ArtifactsURL:          fp.URL,
 		ObservabilityURL:      fp.URL,
 		MavenRegistryURL:      fp.URL,
@@ -343,6 +349,7 @@ func Start(t *testing.T) *Env {
 		Q:        queries,
 		Deployed: peerClient,
 		Runners:  peerClient,
+		Agents:   peerClient,
 		Jars:     peerClient,
 		GitHost:  peerClient,
 		Log:      log,
@@ -447,6 +454,7 @@ func (e *Env) Reset(t testing.TB) {
 			mt_release_pin,
 			mt_release,
 			mt_release_request,
+			mt_reported_versions,
 			mt_repository,
 			mt_sbom_check_run,
 			mt_sbom_ticket,

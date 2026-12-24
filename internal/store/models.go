@@ -247,6 +247,12 @@ type MtReleaseRequest struct {
 	UpdatedAt           time.Time
 }
 
+type MtReportedVersion struct {
+	Image    string
+	Versions string
+	ReadAt   time.Time
+}
+
 type MtRepository struct {
 	Name                  string
 	Project               *string

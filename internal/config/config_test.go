@@ -12,7 +12,7 @@ var keys = []string{
 	"QITS_DB_RETRY_DEADLINE", "QITS_MAINTENANCE_CALL_TIMEOUT", "QITS_MAINTENANCE_TIME_ZONE",
 	"QITS_MAINTENANCE_TARGETS_PROJECTS_URL", "QITS_MAINTENANCE_TARGETS_RELEASE_URL",
 	"QITS_MAINTENANCE_TARGETS_GITHOST_URL", "QITS_MAINTENANCE_TARGETS_DEPLOYMENTS_URL",
-	"QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL",
+	"QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "QITS_MAINTENANCE_TARGETS_NODES_URL", "QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL",
 	"QITS_MAINTENANCE_TARGETS_OBSERVABILITY_URL", "QITS_MAINTENANCE_ARTIFACTS_DAEMON_REPOSITORY",
 	"QITS_MAINTENANCE_REGISTRIES_MAVEN_URL", "QITS_MAINTENANCE_REGISTRIES_NPM_URL",
 	"QITS_MAINTENANCE_REGISTRIES_OCI_URL", "QITS_MAINTENANCE_REGISTRIES_GO_URL",
@@ -112,6 +112,7 @@ func TestLoadDomainDerivesPeers(t *testing.T) {
 		"release":     c.ReleaseURL,
 		"deployments": c.DeploymentsURL,
 		"system":      c.SystemURL,
+		"nodes":       c.NodesURL,
 		"registry":    c.ArtifactsURL,
 		"observabil.": c.ObservabilityURL,
 	}
@@ -120,6 +121,7 @@ func TestLoadDomainDerivesPeers(t *testing.T) {
 		"release":     "https://release.qits.example.test",
 		"deployments": "https://deployments.qits.example.test",
 		"system":      "https://system.qits.example.test",
+		"nodes":       "https://nodes.example.test",
 		"registry":    "https://registry.qits.example.test",
 		"observabil.": "https://observability.qits.example.test",
 	}

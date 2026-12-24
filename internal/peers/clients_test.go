@@ -88,6 +88,7 @@ func allAt(base string) config.Config {
 	return config.Config{
 		ProjectsURL: base, ReleaseURL: base, GithostURL: base, DeploymentsURL: base,
 		SystemURL: base, ArtifactsURL: base, ObservabilityURL: base,
+		NodesURL: base, ArtifactsURL: base, ObservabilityURL: base,
 		MavenRegistryURL: base + "/maven", NPMRegistryURL: base + "/npm", OCIRegistryURL: base + "/v2",
 		GoRegistryURL: base + "/go", MavenMirrorURL: base + "/central", NPMMirrorURL: base + "/npmjs",
 		GoMirrorURL: base + "/golang",
@@ -789,6 +790,23 @@ func TestRunnerVersions(t *testing.T) {
 	}
 	if _, err := (&Client{}).RunnerVersions(ctx); err == nil {
 		t.Error("no qits-system URL: no error")
+	}
+}
+
+// The nodes control service answers in the form of qits-system.
+func TestNodeAgentVersions(t *testing.T) {
+	const route = "GET /nodes/api/pins"
+	got, err := newPeer(t, map[string]reply{route: {body: `{"generatedAt":"2026-12-24T00:00:00Z","pins":[
+		{"image":"qits/nodes-control","version":"2026.1224.93000","targets":[{"name":"laptop","reason":"RUNNING"}]}]}`}}).client().NodeAgentVersions(ctx)
+	if err != nil || !reflect.DeepEqual(got, map[string][]string{"qits/nodes-control": {"2026.1224.93000"}}) {
+		t.Fatalf("got %v (%v)", got, err)
+	}
+	if _, err := newPeer(t, map[string]reply{route: {status: 502}}).client().NodeAgentVersions(ctx); err == nil ||
+		!strings.Contains(err.Error(), "the nodes control service answered 502") {
+		t.Errorf("err = %v", err)
+	}
+	if _, err := (&Client{}).NodeAgentVersions(ctx); err == nil {
+		t.Error("no URL: no error")
 	}
 }
 

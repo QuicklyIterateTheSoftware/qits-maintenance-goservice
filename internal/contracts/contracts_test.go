@@ -28,6 +28,8 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bus"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
+	nodescontrol "qits.wohlben.eu/qits-maintenance-goservice/internal/contracts/foreign/nodes-control-goservice"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/peers"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
@@ -162,6 +164,40 @@ func systemPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 	)
+}
+
+// nodesControlPact is the read of the agent versions whose pacts count as
+// deployed (qits-5155). The provider is of the project nodes, so the pact is
+// written from a committed copy of its golden masters (qits-5163).
+func nodesControlPact(t *testing.T) contracts.ConsumerPact {
+	return contracts.MustReadGoldenMasters(t, nodescontrol.FS, "nodes-control-goservice").Pact(t, "qits-maintenance-goservice", nil,
+		contracts.GoldenRow{
+			Trigger:        contracts.OnOperation("listDeployedPacts"),
+			State:          "nodes, asked by an admin",
+			OperationID:    "listAgentPins",
+			Client:         peersGetClient,
+			RequestHeaders: map[string]string{"Authorization": "{authorization}"},
+			Consumes:       []string{"pins[*].image", "pins[*].version"},
+			AnyLength:      []string{"pins"}, // one per version in use
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: &http.Client{Transport: withAuthorization(op.Params["authorization"])}, Cfg: config.Config{NodesURL: base}}
+				got, err := c.NodeAgentVersions(ctx)
+				if err == nil && len(got[deployedpacts.NodeAgentImage]) == 0 {
+					err = fmt.Errorf("the agents read %v", got)
+				}
+				return err
+			},
+		},
+	)
+}
+
+// withAuthorization sends every request with this Authorization.
+type withAuthorization string
+
+func (a withAuthorization) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", string(a))
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 // observabilityPact is the memory report the memory-limit decisions read
@@ -573,6 +609,7 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		deploymentsPact(t),
 		githostPact(t),
 		systemPact(t),
+		nodesControlPact(t),
 		projectsPact(t),
 		observabilityPact(t),
 		releasePact(t),

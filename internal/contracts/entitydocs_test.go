@@ -66,6 +66,10 @@ var entityDocs = entitydocs.Options{
 			"Internal dispatcher deduplication memo recording which main-only release requests " +
 				"BumpDispatcher opened and for which pending change set.",
 		),
+		"mt_reported_versions": entitydocs.Technical(
+			"The agent versions the nodes control service last listed (qits-5155), read by DeployedPacts " +
+				"while that service does not answer, so that their pacts still count as deployed.",
+		),
 		"mt_repository": entitydocs.Domain(
 			"getAdoptionByRelease", "getBumpStanding", "getRepository",
 			"getRepositoryArchiveBlockers", "getRepositoryDownstream", "getSbomCheckReport",

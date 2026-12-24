@@ -235,6 +235,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Q:        queries,
 		Deployed: peerClient,
 		Runners:  peerClient,
+		Agents:   peerClient,
 		Jars:     peerClient,
 		GitHost:  peerClient,
 		Log:      log,

@@ -105,8 +105,8 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 14 {
-		t.Fatalf("Apply applied %d migrations, want 14", applied)
+	if applied != 15 {
+		t.Fatalf("Apply applied %d migrations, want 15", applied)
 	}
 	// V0013 (qits-4888) adds mt_project, empty until the first scan.
 	var projects int
