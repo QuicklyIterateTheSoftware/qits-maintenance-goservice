@@ -68,7 +68,7 @@
               "outcome": "CREATED"
             },
             "request": {
-              "id": "00000000-0000-4000-8000-000000000003"
+              "qualifiedId": "csa-rr-1"
             }
           },
           "contentType": "application/json",
@@ -89,12 +89,11 @@
                 }
               ]
             },
-            "$.request.id": {
+            "$.request.qualifiedId": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             }
@@ -170,7 +169,6 @@
           "content": {
             "requests": [
               {
-                "id": "00000000-0000-4000-8000-000000000011",
                 "pipeline": {
                   "phases": [
                     {
@@ -180,8 +178,9 @@
                   ]
                 },
                 "placement": {
-                  "targetId": null
+                  "node": null
                 },
+                "qualifiedId": "csa-rr-1",
                 "state": "FOLDED"
               }
             ]
@@ -206,15 +205,6 @@
                 }
               ]
             },
-            "$.requests[*].id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
             "$.requests[*].pipeline.phases": {
               "combine": "AND",
               "matchers": [
@@ -233,6 +223,14 @@
               ]
             },
             "$.requests[*].pipeline.phases[*].state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.requests[*].qualifiedId": {
               "combine": "AND",
               "matchers": [
                 {
@@ -394,7 +392,7 @@
               "outcome": "CREATED"
             },
             "request": {
-              "id": "00000000-0000-4000-8000-000000000003"
+              "qualifiedId": "csa-rr-1"
             }
           },
           "contentType": "application/json",
@@ -415,12 +413,11 @@
                 }
               ]
             },
-            "$.request.id": {
+            "$.request.qualifiedId": {
               "combine": "AND",
               "matchers": [
                 {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                  "match": "type"
                 }
               ]
             }
@@ -496,7 +493,6 @@
           "content": {
             "requests": [
               {
-                "id": "00000000-0000-4000-8000-000000000011",
                 "pipeline": {
                   "phases": [
                     {
@@ -506,8 +502,9 @@
                   ]
                 },
                 "placement": {
-                  "targetId": null
+                  "node": null
                 },
+                "qualifiedId": "csa-rr-1",
                 "state": "FOLDED"
               }
             ]
@@ -532,15 +529,6 @@
                 }
               ]
             },
-            "$.requests[*].id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
             "$.requests[*].pipeline.phases": {
               "combine": "AND",
               "matchers": [
@@ -559,6 +547,14 @@
               ]
             },
             "$.requests[*].pipeline.phases[*].state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.requests[*].qualifiedId": {
               "combine": "AND",
               "matchers": [
                 {
@@ -646,7 +642,6 @@
           "content": {
             "requests": [
               {
-                "id": "00000000-0000-4000-8000-000000000011",
                 "pipeline": {
                   "phases": [
                     {
@@ -656,8 +651,9 @@
                   ]
                 },
                 "placement": {
-                  "targetId": null
+                  "node": null
                 },
+                "qualifiedId": "csa-rr-1",
                 "state": "FOLDED"
               }
             ]
@@ -682,15 +678,6 @@
                 }
               ]
             },
-            "$.requests[*].id": {
-              "combine": "AND",
-              "matchers": [
-                {
-                  "match": "regex",
-                  "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
-                }
-              ]
-            },
             "$.requests[*].pipeline.phases": {
               "combine": "AND",
               "matchers": [
@@ -709,6 +696,14 @@
               ]
             },
             "$.requests[*].pipeline.phases[*].state": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.requests[*].qualifiedId": {
               "combine": "AND",
               "matchers": [
                 {

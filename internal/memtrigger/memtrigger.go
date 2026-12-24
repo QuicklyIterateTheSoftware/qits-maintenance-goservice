@@ -112,7 +112,7 @@ type Outcome struct {
 	// (a change is already pending), WAITING (a release is in flight, or the
 	// fold is not decided yet), NO_ROOM, REFUSED or FAILED.
 	Action    string
-	RequestID string
+	RequestID string // the qualified id, qx-rr-5
 	Detail    string
 }
 
@@ -214,7 +214,8 @@ func (t *Trigger) handle(ctx context.Context, repo string, props []proposal, may
 		}
 		return t.ask(ctx, o, catalogID, pending.RequestID, pending.Opened, string(propsJSON), pending, true)
 	case err == nil:
-		// Its request ended (finalized, withdrawn, obsolete): decide afresh.
+		// Its request ended (finalized, withdrawn, obsolete), or the row is from
+		// before qits-4926 and names it by its UUID: decide afresh.
 		_ = t.Q.DeleteMemoryLimitAsk(ctx, repo)
 	case !errors.Is(err, pgx.ErrNoRows):
 		o.Action, o.Detail = "FAILED", err.Error()
@@ -409,7 +410,8 @@ func (t *Trigger) Follow(ctx context.Context) error {
 
 // retry asks again on a request the trigger opened before its fold was
 // decided. The proposals need no new decision: qits-release reads the
-// decision afresh when the kind runs. A request that ended drops the row.
+// decision afresh when the kind runs. A request that ended drops the row, and so
+// does one the row names by its UUID (before qits-4926).
 func (t *Trigger) retry(ctx context.Context, a store.MtMemoryLimitAsk) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

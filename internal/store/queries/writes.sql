@@ -267,10 +267,11 @@ ON CONFLICT (request_id) DO UPDATE SET
 -- name: MarkReleaseRequestWithdrawn :execrows
 -- Records qits-release's WITHDRAWN on a request this service remembers
 -- (qits-4317). Update-only, as a request with no memo is not ours, and the
--- first withdrawal recorded wins, so a redelivery changes nothing.
+-- first withdrawal recorded wins, so a redelivery changes nothing. The key is
+-- the qualified id, and the UUID in a row from before qits-4926: both are given.
 UPDATE mt_release_request
-SET withdrawn_at = $2, withdrawn_reason = $3, updated_at = $4
-WHERE request_id = $1 AND withdrawn_at IS NULL;
+SET withdrawn_at = sqlc.arg(withdrawn_at), withdrawn_reason = sqlc.arg(withdrawn_reason), updated_at = sqlc.arg(updated_at)
+WHERE request_id = ANY(sqlc.arg(request_ids)::text[]) AND withdrawn_at IS NULL;
 
 -- name: ListDistinctPinsForLatestRefresh :many
 -- Distinct (ecosystem, name, kind) to refresh against registries (bounded to requested kinds),

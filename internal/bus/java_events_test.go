@@ -413,7 +413,7 @@ func TestJavaReleaseReleasedListener_ReleasedAndOtherStatesSettleCleanly(t *test
 	h := handlerOf(t, d, ConsumerReleaseReleased)
 	for _, state := range []string{"RELEASED", "FINALIZED", "OPEN", "REJECTED", ""} {
 		h(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-			Payload: `{"state":"` + state + `","releaseRequestId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1","detail":"x"}`})
+			Payload: `{"state":"` + state + `","releaseRequestQualifiedId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1","detail":"x"}`})
 	}
 	if generation(t, pool) != before || cJCount(t, pool, `SELECT count(*) FROM mt_scan`) != 0 ||
 		cJCount(t, pool, `SELECT count(*) FROM mt_finalized_release`) != 0 ||

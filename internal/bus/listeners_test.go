@@ -370,7 +370,8 @@ func TestReleaseWithdrawnRecordsTheMemo(t *testing.T) {
 	seedMemo(t, pool, "rr-1")
 	h := handlerOf(t, d, ConsumerReleaseReleased)
 	frame := func(state, id, detail, changedAt string) eventstream.Frame {
-		b, _ := json.Marshal(map[string]any{"state": state, "previousState": "FOLDED", "releaseRequestId": id,
+		b, _ := json.Marshal(map[string]any{"state": state, "previousState": "FOLDED",
+			"releaseRequestId": "uuid-of-" + id, "releaseRequestQualifiedId": id,
 			"repoId": "cat-1", "repoName": "qits-a", "branches": []string{"main"}, "detail": detail, "changedAt": changedAt})
 		return eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: string(b)}
 	}
@@ -400,6 +401,13 @@ func TestReleaseWithdrawnRecordsTheMemo(t *testing.T) {
 		t.Fatalf("memos = %d, want only rr-1", n)
 	}
 
+	// A memo from before qits-4926 has the request's UUID as its key.
+	seedMemo(t, pool, "uuid-of-rr-0")
+	h(frame("WITHDRAWN", "rr-0", "Withdrawn by alice", changed.Format(time.RFC3339Nano)))
+	if at, reason := withdrawal(t, pool, "uuid-of-rr-0"); at == nil || deref(reason) != "Withdrawn by alice" {
+		t.Fatalf("withdrawal of an old memo = %v %q", at, deref(reason))
+	}
+
 	// Without a readable changedAt the event's own time stands.
 	seedMemo(t, pool, "rr-2")
 	occurred := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
@@ -417,7 +425,7 @@ func TestReleaseReleasedListenerWritesNothingForOtherStates(t *testing.T) {
 	seedMemo(t, pool, "rr-1")
 	before := generation(t, pool)
 	handlerOf(t, d, ConsumerReleaseReleased)(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-		Payload: `{"state":"FINALIZED","releaseRequestId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1"}`})
+		Payload: `{"state":"FINALIZED","releaseRequestQualifiedId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1"}`})
 	if at, _ := withdrawal(t, pool, "rr-1"); generation(t, pool) != before || scansRequested(t, pool, "qits-a") != 0 || at != nil {
 		t.Error("the released listener wrote something for a FINALIZED")
 	}

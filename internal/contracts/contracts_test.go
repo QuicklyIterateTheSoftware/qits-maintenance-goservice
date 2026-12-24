@@ -300,12 +300,14 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 }
 
 // releasePact is what the bump dispatch and the memory-limit triggers (qits-3831)
-// use of qits-release: a repository's open requests, the ask for one, whose id
-// both store, and the memory-limit ask on it, of which only the status is read
+// use of qits-release: a repository's open requests, the ask for one, whose
+// qualified id both store, and the memory-limit ask on it, of which only the status is read
 // (202 taken, 409 why not).
 //
 // Not bound, for want of a recording of this listing: a request that is placed
-// (its placement.targetId is null here) and a released one with its quality gates.
+// (its placement.node is null here) and a released one with its quality gates. The
+// memory-limit ask names its request by the UUID the recording has in its path,
+// where the service sends the qualified id (qits-4926); qits-release takes both.
 func releasePact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
 	client := func(base string) *peers.Client {
@@ -318,7 +320,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			State:       "a folded release request with two branches",
 			OperationID: "listRepositoryReleaseRequests",
 			Client:      peersGetClient,
-			Consumes: []string{"requests[].id", "requests[].state", "requests[].placement.targetId",
+			Consumes: []string{"requests[].qualifiedId", "requests[].state", "requests[].placement.node",
 				"requests[].pipeline.phases[].phase", "requests[].pipeline.phases[].state"},
 			AnyLength: []string{"requests[].pipeline.phases"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -364,7 +366,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			State:       bumpState,
 			OperationID: "createReleaseRequest",
 			Client:      peersPostJSONClient,
-			Consumes:    []string{"request.id", "placement.outcome"},
+			Consumes:    []string{"request.qualifiedId", "placement.outcome"},
 			Body:        bumpBody,
 			BodyType:    "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
@@ -376,7 +378,7 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			State:       branchState,
 			OperationID: "createReleaseRequest",
 			Client:      peersPostJSONClient,
-			Consumes:    []string{"request.id", "placement.outcome"},
+			Consumes:    []string{"request.qualifiedId", "placement.outcome"},
 			Body:        branchBody,
 			BodyType:    "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {

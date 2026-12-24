@@ -871,15 +871,17 @@ var openRequestStates = map[string]bool{
 // phase) and its qualityGates (the publish and deployment gates); the flat
 // publishStatus/deployStatus and placed are read too.
 type listedRequestRow struct {
-	ID            string `json:"id"`
+	QualifiedID   string `json:"qualifiedId"`
 	State         string `json:"state"`
 	Placed        bool   `json:"placed"`
 	PublishStatus string `json:"publishStatus"`
 	DeployStatus  string `json:"deployStatus"`
-	// Placement.TargetID is the target holding the request's work volume
-	// (or running its step): a request with one is placed on a node.
+	// Placement.Node is the name of the target holding the request's work
+	// volume (or running its step): a request with one is placed on a node. It
+	// is null too when qits-release does not know the target's name; the request
+	// then counts as not placed, which opens fewer requests, never more.
 	Placement *struct {
-		TargetID *string `json:"targetId"`
+		Node *string `json:"node"`
 	} `json:"placement"`
 	QualityGates []struct {
 		Kind  string `json:"kind"`
@@ -939,11 +941,11 @@ func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestLi
 	for _, r := range raw {
 		st := strings.ToUpper(r.State)
 		out = append(out, bump.ListedRequest{
-			ID:       r.ID,
+			ID:       r.QualifiedID,
 			State:    st,
 			Open:     openRequestStates[st],
 			InFlight: st == "RELEASED" && !r.failed(),
-			Placed:   r.Placed || (r.Placement != nil && r.Placement.TargetID != nil && strings.TrimSpace(*r.Placement.TargetID) != ""),
+			Placed:   r.Placed || (r.Placement != nil && r.Placement.Node != nil && strings.TrimSpace(*r.Placement.Node) != ""),
 		})
 	}
 	return bump.RequestListing{Readable: true, Requests: out}
@@ -969,7 +971,7 @@ func (c *Client) OpenMainOnly(ctx context.Context, repoID, branch string) bump.R
 }
 
 // AskMemoryLimit asks qits-release for the memory-limit automation on a
-// request (qits-3831): POST …/release-requests/{requestId}/automations/
+// request, named by its qualified id (qits-3831): POST …/release-requests/{requestId}/automations/
 // memory-limit/runs, regenerate's door, which qits-release stores as the
 // request's ask so every later fold runs the kind too. 202 is taken; 409
 // says why not (the fold is not decided yet, the kind already runs, or it
@@ -1021,14 +1023,14 @@ func (c *Client) askRelease(ctx context.Context, repoID, branch, priority string
 	}
 	var doc struct {
 		Request struct {
-			ID string `json:"id"`
+			QualifiedID string `json:"qualifiedId"`
 		} `json:"request"`
 		Placement struct {
 			Outcome string `json:"outcome"`
 		} `json:"placement"`
 	}
 	_ = json.Unmarshal(answer, &doc)
-	return bump.RequestOutcome{Outcome: "REQUESTED", RequestID: doc.Request.ID, Placement: doc.Placement.Outcome}
+	return bump.RequestOutcome{Outcome: "REQUESTED", RequestID: doc.Request.QualifiedID, Placement: doc.Placement.Outcome}
 }
 
 // --- memlimit.ReportReader ---------------------------------------------------

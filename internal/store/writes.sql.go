@@ -993,26 +993,27 @@ func (q *Queries) MarkReleaseOnMain(ctx context.Context, arg MarkReleaseOnMainPa
 
 const markReleaseRequestWithdrawn = `-- name: MarkReleaseRequestWithdrawn :execrows
 UPDATE mt_release_request
-SET withdrawn_at = $2, withdrawn_reason = $3, updated_at = $4
-WHERE request_id = $1 AND withdrawn_at IS NULL
+SET withdrawn_at = $1, withdrawn_reason = $2, updated_at = $3
+WHERE request_id = ANY($4::text[]) AND withdrawn_at IS NULL
 `
 
 type MarkReleaseRequestWithdrawnParams struct {
-	RequestID       string
 	WithdrawnAt     *time.Time
 	WithdrawnReason *string
 	UpdatedAt       time.Time
+	RequestIds      []string
 }
 
 // Records qits-release's WITHDRAWN on a request this service remembers
 // (qits-4317). Update-only, as a request with no memo is not ours, and the
-// first withdrawal recorded wins, so a redelivery changes nothing.
+// first withdrawal recorded wins, so a redelivery changes nothing. The key is
+// the qualified id, and the UUID in a row from before qits-4926: both are given.
 func (q *Queries) MarkReleaseRequestWithdrawn(ctx context.Context, arg MarkReleaseRequestWithdrawnParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markReleaseRequestWithdrawn,
-		arg.RequestID,
 		arg.WithdrawnAt,
 		arg.WithdrawnReason,
 		arg.UpdatedAt,
+		arg.RequestIds,
 	)
 	if err != nil {
 		return 0, err

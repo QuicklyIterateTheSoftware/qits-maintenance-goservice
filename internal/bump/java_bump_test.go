@@ -399,7 +399,7 @@ func TestJavaBumpDispatch_TheStandingDoorShowsTheDecisionAndSendsNothing(t *test
 func (e *estate) withdraw(id, reason string, at time.Time) {
 	e.t.Helper()
 	n, err := e.q.MarkReleaseRequestWithdrawn(context.Background(), store.MarkReleaseRequestWithdrawnParams{
-		RequestID: id, WithdrawnAt: &at, WithdrawnReason: &reason, UpdatedAt: at})
+		RequestIds: []string{id}, WithdrawnAt: &at, WithdrawnReason: &reason, UpdatedAt: at})
 	if err != nil || n != 1 {
 		e.t.Fatalf("withdraw %s: %d rows, %v", id, n, err)
 	}

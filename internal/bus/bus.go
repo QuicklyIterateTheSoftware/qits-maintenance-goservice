@@ -344,7 +344,9 @@ func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) er
 // first withdrawal recorded wins, so a redelivery changes nothing.
 func handleReleaseWithdrawn(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
-		State            string `json:"state"`
+		State       string `json:"state"`
+		QualifiedID string `json:"releaseRequestQualifiedId"`
+		// ReleaseRequestID finds the memos from before qits-4926, whose key it is.
 		ReleaseRequestID string `json:"releaseRequestId"`
 		Detail           string `json:"detail"`
 		ChangedAt        string `json:"changedAt"`
@@ -352,8 +354,13 @@ func handleReleaseWithdrawn(ctx context.Context, d Deps, f eventstream.Frame) er
 	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
 		return nil
 	}
-	id := strings.TrimSpace(p.ReleaseRequestID)
-	if !strings.EqualFold(strings.TrimSpace(p.State), "WITHDRAWN") || id == "" {
+	var keys []string
+	for _, id := range []string{p.QualifiedID, p.ReleaseRequestID} {
+		if id = strings.TrimSpace(id); id != "" {
+			keys = append(keys, id)
+		}
+	}
+	if !strings.EqualFold(strings.TrimSpace(p.State), "WITHDRAWN") || len(keys) == 0 {
 		return nil
 	}
 	at := f.OccurredAt
@@ -366,12 +373,12 @@ func handleReleaseWithdrawn(ctx context.Context, d Deps, f eventstream.Frame) er
 	at = at.UTC()
 	reason := optStr(p.Detail)
 	if _, err := d.Q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
-		RequestID:       id,
+		RequestIds:      keys,
 		WithdrawnAt:     &at,
 		WithdrawnReason: reason,
 		UpdatedAt:       time.Now().UTC(),
 	}); err != nil {
-		return fmt.Errorf("record the withdrawal of release request %s: %w", id, err)
+		return fmt.Errorf("record the withdrawal of release request %s: %w", keys[0], err)
 	}
 	return nil
 }

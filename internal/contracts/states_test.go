@@ -59,7 +59,7 @@ const (
 	constEmbeddedPackage    = "left-pad"
 	constRepository         = "contract-service"
 	constRepositoryID       = "0c0a1d1e-0000-4000-8000-00000000c0de"
-	constRequestID          = "5e1f0c3a-2b4d-4e6f-8a9b-0c1d2e3f4a5b"
+	constRequestQualifiedID = "pinned-rr-1"
 	constHeadSHA            = "3f1a9c0b7d2e4f5a6b8c9d0e1f2a3b4c5d6e7f80"
 	constProjectID          = "00000000-0000-4000-8000-000000000001"
 	constOtherProjectID     = "00000000-0000-4000-8000-000000000002"
@@ -683,7 +683,7 @@ func (s *providerStates) bumpsHeldAndBlocked() map[string]any {
 	s.recordLatest("maven", constVersionedArtifact, strPtr("2026.821.1"), nil)
 	s.exec(`UPDATE mt_repository SET owed_since = $2 WHERE name = $1`, constRepository, timeScanned)
 	s.env.Peers.Answer("/release/api/repositories/"+constPinnedRepositoryID+"/release-requests",
-		`{"requests":[{"id":"`+constRequestID+`","state":"FOLDED"}]}`)
+		`{"requests":[{"qualifiedId":"`+constRequestQualifiedID+`","state":"FOLDED"}]}`)
 	s.env.Peers.Answer("/release/api/repositories/"+constRepositoryID+"/release-requests",
 		`{"requests":[]}`)
 	scriptCIQueueEmpty(s.env.Peers)

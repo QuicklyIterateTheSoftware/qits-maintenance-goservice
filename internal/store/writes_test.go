@@ -289,11 +289,11 @@ func TestReleaseRequestMemo(t *testing.T) {
 
 	// MarkReleaseRequestWithdrawn: first write wins, and a request with no memo is not ours.
 	n, err := q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
-		RequestID: "rr-1", WithdrawnAt: tp(t0.Add(time.Hour)), WithdrawnReason: sp("later"), UpdatedAt: t0})
+		RequestIds: []string{"rr-1"}, WithdrawnAt: tp(t0.Add(time.Hour)), WithdrawnReason: sp("later"), UpdatedAt: t0})
 	ok(t, err)
 	eq(t, "already withdrawn", n, int64(0))
 	n, err = q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
-		RequestID: "unknown", WithdrawnAt: tp(t0), WithdrawnReason: sp("x"), UpdatedAt: t0})
+		RequestIds: []string{"unknown"}, WithdrawnAt: tp(t0), WithdrawnReason: sp("x"), UpdatedAt: t0})
 	ok(t, err)
 	eq(t, "no memo", n, int64(0))
 

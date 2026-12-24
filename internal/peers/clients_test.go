@@ -827,12 +827,12 @@ func TestReadCIRoom(t *testing.T) {
 func TestListRequests(t *testing.T) {
 	const route = "GET /release/api/repositories/repo-1/release-requests"
 	rows := `[
-		{"id":"a","state":"pending","placed":true},
-		{"id":"b","state":"FOLDED"},{"id":"c","state":"READY"},{"id":"d","state":"CONFLICTED"},{"id":"e","state":"REJECTED"},
-		{"id":"f","state":"RELEASED"},
-		{"id":"g","state":"RELEASED","publishStatus":"failed"},
-		{"id":"h","state":"RELEASED","deployStatus":"FAILED"},
-		{"id":"i","state":"WITHDRAWN"}
+		{"qualifiedId":"a","state":"pending","placed":true},
+		{"qualifiedId":"b","state":"FOLDED"},{"qualifiedId":"c","state":"READY"},{"qualifiedId":"d","state":"CONFLICTED"},{"qualifiedId":"e","state":"REJECTED"},
+		{"qualifiedId":"f","state":"RELEASED"},
+		{"qualifiedId":"g","state":"RELEASED","publishStatus":"failed"},
+		{"qualifiedId":"h","state":"RELEASED","deployStatus":"FAILED"},
+		{"qualifiedId":"i","state":"WITHDRAWN"}
 	]`
 	want := map[string][2]bool{ // id -> {open, inFlight}
 		"a": {true, false}, "b": {true, false}, "c": {true, false}, "d": {true, false}, "e": {true, false},

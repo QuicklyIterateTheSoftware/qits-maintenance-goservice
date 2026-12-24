@@ -60,7 +60,7 @@ type CIRoomReader interface {
 
 // ListedRequest is one release request returned by qits-release for a repository.
 type ListedRequest struct {
-	ID       string
+	ID       string // the qualified id, qx-rr-5
 	State    string
 	Open     bool
 	InFlight bool
@@ -76,7 +76,7 @@ type RequestListing struct {
 // RequestOutcome is the result of opening/asking a main-only release request.
 type RequestOutcome struct {
 	Outcome   string // "REQUESTED", "RETRY", "REFUSED"
-	RequestID string
+	RequestID string // the qualified id, qx-rr-5
 	// Placement is qits-release's placement outcome: CREATED, JOINED or PRESENT.
 	Placement string
 	Message   string
@@ -660,6 +660,8 @@ func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Can
 		if open == nil {
 			continue
 		}
+		// A memo from before qits-4926 has the request's UUID as its key and is
+		// not found, so its request is asked once more.
 		memo, err := d.Q.GetReleaseRequestMemo(ctx, open.ID)
 		known := err == nil
 		if known && memo.Changes != nil && sameChanges(*memo.Changes, c.Changes) {

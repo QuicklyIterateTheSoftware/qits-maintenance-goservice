@@ -197,7 +197,7 @@ func owedScenarios() []owedScenario {
 			name:     "ReleaseRequestStateChanged/WITHDRAWN",
 			consumer: ConsumerReleaseReleased,
 			frame: eventstream.Frame{ID: "e-withdrawn", Name: "ReleaseRequestStateChanged",
-				Payload: `{"state":"WITHDRAWN","releaseRequestId":"rr-1","detail":"Withdrawn by alice","changedAt":"2026-12-21T09:30:00Z"}`},
+				Payload: `{"state":"WITHDRAWN","releaseRequestQualifiedId":"rr-1","detail":"Withdrawn by alice","changedAt":"2026-12-21T09:30:00Z"}`},
 			seed: func(t *testing.T, pool *db.Pool) {
 				t.Helper()
 				seedRepos(t, pool)
