@@ -559,13 +559,15 @@ type TicketDto struct {
 	Project string `json:"project"`
 	// The project's slug. Null until the first scan that hears of the project from qits-githost;
 	// a stored report then answers with it too.
-	ProjectSlug *string  `json:"projectSlug"`
-	Ecosystem   string   `json:"ecosystem"`
-	Name        string   `json:"name"`
-	TicketID    string   `json:"ticketId"`
-	TicketSlug  *string  `json:"ticketSlug"`
-	OpenedAt    Instant  `json:"openedAt"`
-	Versions    []string `json:"versions"`
+	ProjectSlug *string `json:"projectSlug"`
+	Ecosystem   string  `json:"ecosystem"`
+	Name        string  `json:"name"`
+	// The ticket's qualified id (`qits-123`); the UUID of a ticket filed before the service kept
+	// the qualified id. qits-projects takes both.
+	TicketID   string   `json:"ticketId"`
+	TicketSlug *string  `json:"ticketSlug"`
+	OpenedAt   Instant  `json:"openedAt"`
+	Versions   []string `json:"versions"`
 }
 
 // TraceDto is the document's schema.

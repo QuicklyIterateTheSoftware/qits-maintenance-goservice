@@ -673,9 +673,9 @@ func TestPresentVersionsNonGoKeepsSpelling(t *testing.T) {
 
 func TestTicketGet(t *testing.T) {
 	const route = "GET /projects/api/work/qits-1"
-	p := newPeer(t, map[string]reply{route: {body: `{"id":"u-1","qualifiedId":"qits-1","status":"REPORTED","ticketType":"MAINTENANCE"}`}})
+	p := newPeer(t, map[string]reply{route: {body: `{"qualifiedId":"qits-1","status":"REPORTED","ticketType":"MAINTENANCE"}`}})
 	got, err := p.client().Get(ctx, "qits-1")
-	if err != nil || !got.Exists || got.ID != "u-1" || got.Slug != "qits-1" || got.Status != "REPORTED" || got.TicketType != "MAINTENANCE" {
+	if err != nil || !got.Exists || got.Status != "REPORTED" || got.TicketType != "MAINTENANCE" {
 		t.Fatalf("Get = %+v, %v", got, err)
 	}
 	p = newPeer(t, map[string]reply{route: {status: 404}})
@@ -695,9 +695,9 @@ func TestTicketGet(t *testing.T) {
 func TestTicketCreate(t *testing.T) {
 	const route = "POST /projects/api/work"
 	// The createWork interaction of the projects pact.
-	p := newPeer(t, map[string]reply{route: {status: 201, body: `{"id":"00000000-0000-4000-8000-000000000002","qualifiedId":"contract-00000001-1","status":"REPORTED"}`}})
+	p := newPeer(t, map[string]reply{route: {status: 201, body: `{"qualifiedId":"contract-00000001-1","status":"REPORTED"}`}})
 	got, err := p.client().Create(ctx, "proj-1", "title", "impetus", "description")
-	if err != nil || got.ID != "00000000-0000-4000-8000-000000000002" || got.Slug != "contract-00000001-1" ||
+	if err != nil || got.QualifiedID != "contract-00000001-1" ||
 		got.Status != "REPORTED" || got.TicketType != "MAINTENANCE" || !got.Exists {
 		t.Fatalf("Create = %+v, %v", got, err)
 	}
@@ -713,7 +713,7 @@ func TestTicketCreate(t *testing.T) {
 	if ct := req.header.Get("Content-Type"); ct != "application/json" {
 		t.Errorf("Content-Type = %q", ct)
 	}
-	for _, rep := range []reply{{status: 403}, {body: `{`}} {
+	for _, rep := range []reply{{status: 403}, {body: `{`}, {status: 201, body: `{"id":"00000000-0000-4000-8000-000000000002","qualifiedId":null}`}} {
 		p := newPeer(t, map[string]reply{route: rep})
 		if _, err := p.client().Create(ctx, "p", "t", "i", "d"); err == nil {
 			t.Errorf("%+v: no error", rep)

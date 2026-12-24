@@ -23,7 +23,7 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 
 var now = time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 
-func tid(n int) string { return fmt.Sprintf("00000000-0000-0000-0000-%012d", n) }
+func tid(n int) string { return fmt.Sprintf("qits-%d", n) }
 
 func sp(s string) *string { return &s }
 
@@ -80,10 +80,10 @@ func (f *fakeTickets) Get(_ context.Context, id string) (sbomcheck.TicketInfo, e
 	if t, ok := f.tickets[id]; ok {
 		return *t, nil
 	}
-	return sbomcheck.TicketInfo{ID: id}, nil
+	return sbomcheck.TicketInfo{}, nil
 }
 
-func (f *fakeTickets) Create(_ context.Context, project, title, impetus, desc string) (sbomcheck.TicketInfo, error) {
+func (f *fakeTickets) Create(_ context.Context, _, title, impetus, desc string) (sbomcheck.TicketInfo, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.createErr != nil {
@@ -91,8 +91,8 @@ func (f *fakeTickets) Create(_ context.Context, project, title, impetus, desc st
 	}
 	f.seq++
 	n := f.seq
-	info := sbomcheck.TicketInfo{ID: tid(n), Slug: fmt.Sprintf("%s-%d", project, n), Status: "OPEN", TicketType: f.ticketTyp, Exists: true}
-	f.tickets[info.ID] = &info
+	info := sbomcheck.TicketInfo{QualifiedID: tid(n), Status: "OPEN", TicketType: f.ticketTyp, Exists: true}
+	f.tickets[info.QualifiedID] = &info
 	f.creates = append(f.creates, title)
 	f.impetuses = append(f.impetuses, impetus)
 	f.descs = append(f.descs, desc)

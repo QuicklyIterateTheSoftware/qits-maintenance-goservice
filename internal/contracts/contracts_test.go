@@ -473,7 +473,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			State:       createState,
 			OperationID: "createWork",
 			Client:      peersPostJSONClient,
-			Consumes:    []string{"id", "qualifiedId", "status"},
+			Consumes:    []string{"qualifiedId", "status"},
 			Body:        createBody,
 			BodyType:    "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {

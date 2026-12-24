@@ -728,17 +728,13 @@ func (c *Client) Get(ctx context.Context, ticketID string) (sbomcheck.TicketInfo
 		return sbomcheck.TicketInfo{}, fmt.Errorf("projects get work HTTP %d", status)
 	}
 	var doc struct {
-		ID          string `json:"id"`
-		QualifiedID string `json:"qualifiedId"`
-		Status      string `json:"status"`
-		TicketType  string `json:"ticketType"`
+		Status     string `json:"status"`
+		TicketType string `json:"ticketType"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return sbomcheck.TicketInfo{}, err
 	}
-	return sbomcheck.TicketInfo{
-		ID: doc.ID, Slug: doc.QualifiedID, Status: doc.Status, TicketType: doc.TicketType, Exists: true,
-	}, nil
+	return sbomcheck.TicketInfo{Status: doc.Status, TicketType: doc.TicketType, Exists: true}, nil
 }
 
 func (c *Client) Create(ctx context.Context, projectID, title, impetus, description string) (sbomcheck.TicketInfo, error) {
@@ -758,14 +754,16 @@ func (c *Client) Create(ctx context.Context, projectID, title, impetus, descript
 		return sbomcheck.TicketInfo{}, fmt.Errorf("projects create ticket HTTP %d", status)
 	}
 	var doc struct {
-		ID          string `json:"id"`
 		QualifiedID string `json:"qualifiedId"`
 		Status      string `json:"status"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
 		return sbomcheck.TicketInfo{}, err
 	}
-	return sbomcheck.TicketInfo{ID: doc.ID, Slug: doc.QualifiedID, Status: doc.Status, TicketType: "MAINTENANCE", Exists: true}, nil
+	if doc.QualifiedID == "" {
+		return sbomcheck.TicketInfo{}, errors.New("projects created a ticket and answered no qualifiedId")
+	}
+	return sbomcheck.TicketInfo{QualifiedID: doc.QualifiedID, Status: doc.Status, TicketType: "MAINTENANCE", Exists: true}, nil
 }
 
 func (c *Client) Comment(ctx context.Context, ticketID, commentBody string) error {

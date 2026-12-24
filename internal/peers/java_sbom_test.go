@@ -178,18 +178,18 @@ func TestJavaSbomIngestService_FetchSbom(t *testing.T) {
 	}
 }
 
-// readCommentAndDropAlsoWorkByBareUuid: the sbom check keeps the ticket's uuid and
-// reads, comments on and drops it by that id.
+// readCommentAndDropAlsoWorkByBareUuid: a row from before qits-4933 keeps the ticket's
+// uuid, and the sbom check reads, comments on and drops it by that id.
 func TestJavaTicketClient_ReadCommentAndDropAlsoWorkByBareUuid(t *testing.T) {
 	const id = "00000000-0000-4000-8000-000000000002"
 	p := newPeer(t, map[string]reply{
-		"GET /projects/api/work/" + id:                {body: `{"id":"` + id + `","qualifiedId":"qits-7","status":"REPORTED","ticketType":"MAINTENANCE"}`},
+		"GET /projects/api/work/" + id:                {body: `{"qualifiedId":"qits-7","status":"REPORTED","ticketType":"MAINTENANCE"}`},
 		"POST /projects/api/work/" + id + "/comments": {},
 		"POST /projects/api/work/" + id + "/status":   {},
 	})
 	c := p.client()
 	got, err := c.Get(ctx, id)
-	if err != nil || !got.Exists || got.ID != id || got.Slug != "qits-7" {
+	if err != nil || !got.Exists || got.Status != "REPORTED" || got.TicketType != "MAINTENANCE" {
 		t.Fatalf("Get = %+v, %v", got, err)
 	}
 	if err := c.Comment(ctx, id, "note"); err != nil {

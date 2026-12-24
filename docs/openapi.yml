@@ -949,6 +949,8 @@ components:
           type: string
         ticketId:
           type: string
+          description: The ticket's qualified id (`qits-123`); the UUID of a ticket filed before
+            the service kept the qualified id. qits-projects takes both.
         ticketSlug:
           type: [string, "null"]
         openedAt:

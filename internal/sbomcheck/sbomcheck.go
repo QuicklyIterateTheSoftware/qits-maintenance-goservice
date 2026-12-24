@@ -41,14 +41,14 @@ type PresenceChecker interface {
 
 // TicketInfo describes an existing ticket in qits-projects.
 type TicketInfo struct {
-	ID         string
-	Slug       string
-	Status     string
-	TicketType string
-	Exists     bool
+	QualifiedID string // qits-123; only Create fills it
+	Status      string
+	TicketType  string
+	Exists      bool
 }
 
-// TicketClient files, comments on, and closes SBOM tickets in qits-projects.
+// TicketClient files, comments on, and closes SBOM tickets in qits-projects. A ticketID is what
+// mt_sbom_ticket.ticket_id holds: a qualified id, or the UUID of a ticket filed before qits-4933.
 type TicketClient interface {
 	Get(ctx context.Context, ticketID string) (TicketInfo, error)
 	// Create files a MAINTENANCE ticket. The projects service refuses a ticket without an impetus.
@@ -355,18 +355,13 @@ func (s *Service) fileGroup(ctx context.Context, proj, eco, name string, grp []c
 		return err
 	}
 	rowID := uuid.NewString()
-	var slugPtr *string
-	if created.Slug != "" {
-		sl := created.Slug
-		slugPtr = &sl
-	}
 	if err := s.Q.UpsertSbomTicket(ctx, store.UpsertSbomTicketParams{
 		ID:         rowID,
 		ProjectID:  proj,
 		Ecosystem:  eco,
 		Name:       name,
-		TicketID:   created.ID,
-		TicketSlug: slugPtr,
+		TicketID:   created.QualifiedID,
+		TicketSlug: &created.QualifiedID,
 		OpenedAt:   now,
 	}); err != nil {
 		return err
@@ -379,7 +374,7 @@ func (s *Service) fileGroup(ctx context.Context, proj, eco, name string, grp []c
 	})
 	for _, item := range grp[1:] {
 		body := fmt.Sprintf("Release %s %s %s has no usable SBOM (%s).", eco, name, item.row.Version, item.reason)
-		_ = s.Tickets.Comment(ctx, created.ID, body)
+		_ = s.Tickets.Comment(ctx, created.QualifiedID, body)
 		_ = s.Q.InsertSbomTicketVersion(ctx, store.InsertSbomTicketVersionParams{
 			TicketRow:  rowID,
 			Version:    item.row.Version,
