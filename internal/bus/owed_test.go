@@ -170,14 +170,14 @@ func owedScenarios() []owedScenario {
 			name:     "SoftwareRelease",
 			consumer: ConsumerInternalLatest,
 			frame: eventstream.Frame{ID: "e-release", Name: "SoftwareRelease",
-				Payload: `{"packageType":"maven","packageName":"eu.wohlben:lib","version":"3.0.0","repository":"cat-1","section":"service"}`},
+				Payload: `{"packageType":"maven","packageName":"eu.wohlben:lib","version":"3.0.0","projectId":"qits","repoName":"qits-lib","section":"service"}`},
 			seed: seedRepos,
 		},
 		{
 			name:     "ReleaseRequestStateChanged",
 			consumer: ConsumerReleaseFinalized,
 			frame: eventstream.Frame{ID: "e-finalized", Name: "ReleaseRequestStateChanged",
-				Payload: `{"state":"FINALIZED","repoId":"cat-1","repoName":"qits-lib","version":"2.0.0"}`},
+				Payload: `{"state":"FINALIZED","projectSlug":"qits","repoName":"qits-lib","version":"2.0.0"}`},
 			seed: seedRepos,
 		},
 		{

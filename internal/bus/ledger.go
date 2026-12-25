@@ -21,6 +21,8 @@ import (
 const ConsumerReleaseLedger = "maintenance-release-ledger"
 
 // scmRelease is qits-release-service's SCMRelease payload, the fields read here.
+// projectId is the project's slug. repository is the repository's id: it is read
+// only of an event without a repositoryName, which is of before qits-4876.
 type scmRelease struct {
 	ProjectID      string `json:"projectId"`
 	Repository     string `json:"repository"`

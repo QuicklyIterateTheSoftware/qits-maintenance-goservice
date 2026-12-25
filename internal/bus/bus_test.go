@@ -161,7 +161,7 @@ func finalized(t *testing.T, d Deps, payload string) {
 func TestFinalizedRequestsAScanOfTheRepository(t *testing.T) {
 	d, pool := lifecycleDeps(t, map[string]string{"qits-workspace-oci": "cat-1"})
 
-	finalized(t, d, `{"state":"FINALIZED","previousState":"RELEASED","repoId":"cat-1","repoName":"qits-workspace-oci","version":"2026.1217.220802"}`)
+	finalized(t, d, `{"state":"FINALIZED","previousState":"RELEASED","repoName":"qits-workspace-oci","version":"2026.1217.220802"}`)
 
 	if n := scansRequested(t, pool, "qits-workspace-oci"); n != 1 {
 		t.Errorf("scans after FINALIZED: %d, want 1", n)
@@ -171,8 +171,8 @@ func TestFinalizedRequestsAScanOfTheRepository(t *testing.T) {
 func TestOtherStatesRequestNoScan(t *testing.T) {
 	d, pool := lifecycleDeps(t, map[string]string{"qits-workspace-oci": "cat-1"})
 
-	finalized(t, d, `{"state":"RELEASED","repoId":"cat-1","repoName":"qits-workspace-oci","version":"2026.1217.220802"}`)
-	finalized(t, d, `{"state":"REJECTED","repoId":"cat-1","repoName":"qits-workspace-oci"}`)
+	finalized(t, d, `{"state":"RELEASED","repoName":"qits-workspace-oci","version":"2026.1217.220802"}`)
+	finalized(t, d, `{"state":"REJECTED","repoName":"qits-workspace-oci"}`)
 	finalized(t, d, `not json`)
 
 	if n := scansRequested(t, pool, "qits-workspace-oci"); n != 0 {

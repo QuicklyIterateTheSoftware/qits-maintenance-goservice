@@ -28,7 +28,7 @@ func TestAWithdrawalTheBusRecordsIsWhatTheTickReads(t *testing.T) {
 			id := onlyOpened(t, d)
 
 			payload, _ := json.Marshal(map[string]any{
-				"releaseRequestId": id, "repoId": "cat-app", "repoName": "app", "state": "WITHDRAWN",
+				"releaseRequestQualifiedId": id, "repoName": "app", "state": "WITHDRAWN",
 				"previousState": "FOLDED", "branches": []string{"main"}, "detail": reason,
 				"changedAt": noon.Add(time.Minute).Format(time.RFC3339Nano),
 			})
