@@ -119,14 +119,15 @@ func handleBumping(t *testing.T, consumer, name string) func(context.Context, []
 }
 
 // releaseEventsPact is what the listeners read of qits-release's events, from
-// its scenario release and its withdrawal. SoftwareRelease's runId is read but
+// its scenario release and its withdrawal: a repository by its name, a project by
+// its slug, which projectId of the first two is (qits-4928). SoftwareRelease's runId is read but
 // the payload never carries it, so it is not bound.
 func releaseEventsPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, releasegoldenmasters.FS, "qits-release-service")
 	return gm.EventPact(t, "qits-maintenance-goservice",
 		contracts.GoldenEvent{
 			Event: "SoftwareRelease", Scenario: "release", Listener: bus.ConsumerInternalLatest,
-			Consumes: []string{"packageType", "packageName", "version", "repository", "projectId", "section"},
+			Consumes: []string{"packageType", "packageName", "version", "repoName", "projectId", "section"},
 			Handle:   handleBumping(t, bus.ConsumerInternalLatest, "SoftwareRelease"),
 		},
 		contracts.GoldenEvent{
@@ -136,20 +137,20 @@ func releaseEventsPact(t *testing.T) contracts.ConsumerPact {
 		},
 		contracts.GoldenEvent{
 			Event: "SCMRelease", Scenario: "release", Listener: bus.ConsumerReleaseLedger,
-			Consumes: []string{"projectId", "repository", "repositoryName", "version", "commitSha"},
+			Consumes: []string{"projectId", "repositoryName", "version", "commitSha"},
 			Handle:   handleLedger(t),
 		},
 		// The second ReleaseRequestStateChanged of the release is its FINALIZED.
 		contracts.GoldenEvent{
 			Event: "ReleaseRequestStateChanged", Scenario: "release", Occurrence: 2, Listener: bus.ConsumerReleaseFinalized,
-			Consumes: []string{"state", "repoId", "repoName", "version"}, Exact: []string{"state"},
+			Consumes: []string{"state", "projectSlug", "repoName", "version"}, Exact: []string{"state"},
 			Handle: handleScanning(t, bus.ConsumerReleaseFinalized, "ReleaseRequestStateChanged", "repoName"),
 		},
 		// maintenance-release-released records a WITHDRAWN (qits-4317).
 		contracts.GoldenEvent{
 			Event: "ReleaseRequestStateChanged", State: "a folded release request with two branches", OperationID: "withdrawReleaseRequest",
 			Listener: bus.ConsumerReleaseReleased,
-			Consumes: []string{"state", "releaseRequestQualifiedId", "releaseRequestId", "detail", "changedAt"}, Exact: []string{"state"},
+			Consumes: []string{"state", "releaseRequestQualifiedId", "detail", "changedAt"}, Exact: []string{"state"},
 			Handle: handleWithdrawn(t),
 		},
 	)

@@ -46,7 +46,7 @@ func fJMFinalized(t *testing.T, pool *db.Pool, repo string, versions ...string) 
 func fJMRelease(t *testing.T, d Deps, eco, name, ver, repo string) {
 	t.Helper()
 	handlerOf(t, d, ConsumerInternalLatest)(eventstream.Frame{Name: "SoftwareRelease",
-		Payload: `{"packageType":"` + eco + `","packageName":"` + name + `","version":"` + ver + `","repository":"` + repo + `"}`})
+		Payload: `{"packageType":"` + eco + `","packageName":"` + name + `","version":"` + ver + `","repoName":"` + repo + `"}`})
 }
 
 var fJMChecked = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
@@ -118,10 +118,10 @@ func TestJavaMaintenanceStore_TheForwardGuardIsTheEcosystemsOwnVersionOrder(t *t
 	}
 }
 
-func fJMFinalize(t *testing.T, d Deps, repoID, ver string) {
+func fJMFinalize(t *testing.T, d Deps, repo, ver string) {
 	t.Helper()
 	handlerOf(t, d, ConsumerReleaseFinalized)(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-		Payload: `{"state":"FINALIZED","repoId":"` + repoID + `","version":"` + ver + `"}`})
+		Payload: `{"state":"FINALIZED","repoName":"` + repo + `","version":"` + ver + `"}`})
 }
 
 func fJMAdoptedAt(t *testing.T, pool *db.Pool, name string) *time.Time {

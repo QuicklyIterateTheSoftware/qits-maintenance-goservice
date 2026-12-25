@@ -188,10 +188,10 @@ VALUES ($1, $2, $3, $4)
 ON CONFLICT (repository, version) DO NOTHING;
 
 -- name: ListFinalizedVersions :many
--- Every version the repository finalized. The caller orders them in the
--- package's ecosystem, which SQL cannot.
-SELECT version FROM mt_finalized_release
-WHERE repository = $1
+-- Every version the repository finalized, under any key a row may hold it by.
+-- The caller orders them in the package's ecosystem, which SQL cannot.
+SELECT DISTINCT version FROM mt_finalized_release
+WHERE repository = ANY(sqlc.arg(repositories)::text[])
 ORDER BY version ASC;
 
 -- name: UpsertPublishedArtifact :exec
@@ -201,12 +201,13 @@ ON CONFLICT (repository, ecosystem, name, version) DO UPDATE SET
     adopted_at = COALESCE(mt_published_artifact.adopted_at, EXCLUDED.adopted_at);
 
 -- name: ListUnadoptedPublishedByRepository :many
--- Every artifact the repository published that no finalization adopted yet.
+-- Every artifact the repository published that no finalization adopted yet,
+-- under any key a row may hold it by.
 -- The caller keeps those at or below the finalized version, in each package's
 -- ecosystem order.
 SELECT *
 FROM mt_published_artifact
-WHERE repository = $1 AND adopted_at IS NULL
+WHERE repository = ANY(sqlc.arg(repositories)::text[]) AND adopted_at IS NULL
 ORDER BY ecosystem ASC, name ASC, version ASC;
 
 -- name: IsUnfinalizedPublishedVersion :one
@@ -267,11 +268,11 @@ ON CONFLICT (request_id) DO UPDATE SET
 -- name: MarkReleaseRequestWithdrawn :execrows
 -- Records qits-release's WITHDRAWN on a request this service remembers
 -- (qits-4317). Update-only, as a request with no memo is not ours, and the
--- first withdrawal recorded wins, so a redelivery changes nothing. The key is
--- the qualified id, and the UUID in a row from before qits-4926: both are given.
+-- first withdrawal recorded wins, so a redelivery changes nothing. A row from
+-- before qits-4926 has the request's UUID as its key: those requests ended.
 UPDATE mt_release_request
 SET withdrawn_at = sqlc.arg(withdrawn_at), withdrawn_reason = sqlc.arg(withdrawn_reason), updated_at = sqlc.arg(updated_at)
-WHERE request_id = ANY(sqlc.arg(request_ids)::text[]) AND withdrawn_at IS NULL;
+WHERE request_id = sqlc.arg(request_id) AND withdrawn_at IS NULL;
 
 -- name: ListDistinctPinsForLatestRefresh :many
 -- Distinct (ecosystem, name, kind) to refresh against registries (bounded to requested kinds),

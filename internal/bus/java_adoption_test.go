@@ -17,19 +17,19 @@ import (
 
 func aJRelease(ver string) eventstream.Frame {
 	return eventstream.Frame{Name: "SoftwareRelease",
-		Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"` + ver + `","repository":"cat-1"}`}
+		Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"` + ver + `","repoName":"qits-ui-jslib"}`}
 }
 
-func aJFinalize(state, repoID, ver string) eventstream.Frame {
+func aJFinalize(state, repo, ver string) eventstream.Frame {
 	return eventstream.Frame{Name: "ReleaseRequestStateChanged",
-		Payload: `{"state":"` + state + `","repoId":"` + repoID + `","repoName":"qits-ui-jslib","version":"` + ver + `"}`}
+		Payload: `{"state":"` + state + `","repoName":"` + repo + `","version":"` + ver + `"}`}
 }
 
 func aJAdoptedAt(t *testing.T, pool *db.Pool, ver string) *time.Time {
 	t.Helper()
 	var at *time.Time
 	if err := pool.QueryRow(context.Background(),
-		`SELECT adopted_at FROM mt_published_artifact WHERE repository = 'cat-1' AND name = '@qits/ui' AND version = $1`, ver).Scan(&at); err != nil {
+		`SELECT adopted_at FROM mt_published_artifact WHERE repository = 'qits-ui-jslib' AND name = '@qits/ui' AND version = $1`, ver).Scan(&at); err != nil {
 		t.Fatalf("published %s: %v", ver, err)
 	}
 	return at
@@ -38,7 +38,7 @@ func aJAdoptedAt(t *testing.T, pool *db.Pool, ver string) *time.Time {
 func TestJavaFinalizedAdoption(t *testing.T) {
 	t.Run("aFinalizationThenItsSoftwareReleaseAdopts", func(t *testing.T) {
 		d, pool := releaseDeps(t)
-		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.1"))
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "qits-ui-jslib", "2026.1220.1"))
 		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "" {
 			t.Fatalf("latest moved before anything was published: %q", v)
 		}
@@ -55,7 +55,7 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 		d, pool := releaseDeps(t)
 		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))
 		fin := handlerOf(t, d, ConsumerReleaseFinalized)
-		frame := aJFinalize("FINALIZED", "cat-1", "2026.1220.1")
+		frame := aJFinalize("FINALIZED", "qits-ui-jslib", "2026.1220.1")
 		fin(frame)
 		first := aJAdoptedAt(t, pool, "2026.1220.1")
 		fin(frame)
@@ -79,8 +79,8 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 		d, pool := releaseDeps(t)
 		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.2"))
 		fin := handlerOf(t, d, ConsumerReleaseFinalized)
-		fin(aJFinalize("FINALIZED", "cat-2", "2026.1220.2"))
-		fin(aJFinalize("FINALIZED", "cat-1", "2026.1220.1"))
+		fin(aJFinalize("FINALIZED", "qits-other", "2026.1220.2"))
+		fin(aJFinalize("FINALIZED", "qits-ui-jslib", "2026.1220.1"))
 		if at := aJAdoptedAt(t, pool, "2026.1220.2"); at != nil {
 			t.Fatalf("adopted at %v", at)
 		}
@@ -100,7 +100,7 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 		for _, v := range []string{"2026.1220.1", "2026.1220.3", "2026.1220.2", "2026.1220.4"} {
 			rel(aJRelease(v))
 		}
-		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.3"))
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "qits-ui-jslib", "2026.1220.3"))
 		if v, _ := latest(t, pool, "npm", "@qits/ui"); v != "2026.1220.3" {
 			t.Fatalf("latest = %q, want the highest waiting version at or below the finalization", v)
 		}
@@ -121,11 +121,11 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 		d, pool := releaseDeps(t)
 		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))
 		fin := handlerOf(t, d, ConsumerReleaseFinalized)
-		fin(aJFinalize("OBSOLETE", "cat-1", "2026.1220.1"))
+		fin(aJFinalize("OBSOLETE", "qits-ui-jslib", "2026.1220.1"))
 		if at := aJAdoptedAt(t, pool, "2026.1220.1"); at != nil {
 			t.Fatalf("an obsolete request adopted at %v", at)
 		}
-		fin(aJFinalize("FINALIZED", "cat-1", "2026.1221.1"))
+		fin(aJFinalize("FINALIZED", "qits-ui-jslib", "2026.1221.1"))
 		if aJAdoptedAt(t, pool, "2026.1220.1") == nil {
 			t.Fatal("the obsoleted version is still waiting after a later finalization")
 		}
@@ -140,12 +140,12 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 	t.Run("aFinalizationAdoptsTheHighestWaitingVersionPerPackageAtOrBelowIt", func(t *testing.T) {
 		d, pool := releaseDeps(t)
 		rel := handlerOf(t, d, ConsumerInternalLatest)
-		rel(cJRelease("npm", "@qits/ui", "2026.1220.2", "cat-1"))
-		rel(cJRelease("npm", "@qits/ui", "2026.1220.10", "cat-1"))
-		rel(cJRelease("maven", "eu.wohlben.qits:lib", "2026.1220.9", "cat-1"))
-		rel(cJRelease("maven", "eu.wohlben.qits:lib", "2026.1220.11", "cat-1"))
-		rel(cJRelease("npm", "@qits/other", "2026.1220.3", "cat-2"))
-		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.10"))
+		rel(cJRelease("npm", "@qits/ui", "2026.1220.2", "qits-ui-jslib"))
+		rel(cJRelease("npm", "@qits/ui", "2026.1220.10", "qits-ui-jslib"))
+		rel(cJRelease("maven", "eu.wohlben.qits:lib", "2026.1220.9", "qits-ui-jslib"))
+		rel(cJRelease("maven", "eu.wohlben.qits:lib", "2026.1220.11", "qits-ui-jslib"))
+		rel(cJRelease("npm", "@qits/other", "2026.1220.3", "qits-other"))
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "qits-ui-jslib", "2026.1220.10"))
 		for eco, want := range map[string][2]string{
 			"npm":   {"@qits/ui", "2026.1220.10"},
 			"maven": {"eu.wohlben.qits:lib", "2026.1220.9"},
@@ -175,7 +175,7 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 	// FinalizedAdoptionTest.anArtifactPublishedAtOrBelowAnExistingFinalizationIsAdoptedOnTheSpot.
 	t.Run("anArtifactPublishedAtOrBelowAnExistingFinalizationIsAdoptedOnTheSpot", func(t *testing.T) {
 		d, pool := releaseDeps(t)
-		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "cat-1", "2026.1220.5"))
+		handlerOf(t, d, ConsumerReleaseFinalized)(aJFinalize("FINALIZED", "qits-ui-jslib", "2026.1220.5"))
 		rel := handlerOf(t, d, ConsumerInternalLatest)
 		rel(aJRelease("2026.1220.5"))
 		rel(aJRelease("2026.1220.4"))
@@ -197,7 +197,7 @@ func TestJavaFinalizedAdoption(t *testing.T) {
 		handlerOf(t, d, ConsumerInternalLatest)(aJRelease("2026.1220.1"))
 		fin := handlerOf(t, d, ConsumerReleaseFinalized)
 		for _, state := range []string{"RELEASED", "REJECTED", "OBSOLETE", "WITHDRAWN", "OPEN"} {
-			fin(aJFinalize(state, "cat-1", "2026.1220.1"))
+			fin(aJFinalize(state, "qits-ui-jslib", "2026.1220.1"))
 		}
 		var n int
 		_ = pool.QueryRow(context.Background(), `SELECT count(*) FROM mt_finalized_release`).Scan(&n)
@@ -247,11 +247,11 @@ func TestJavaAdoptionJourney_ARedeliveryOfEveryFrameChangesNothingAboutTheAnswer
 		frame    eventstream.Frame
 	}{
 		{ConsumerInternalLatest, eventstream.Frame{ID: ids.New().String(), Name: "SoftwareRelease", OccurredAt: at,
-			Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"2026.1220.1","repository":"cat-1"}`}},
+			Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"2026.1220.1","projectId":"qits","repoName":"qits-ui-jslib"}`}},
 		{ConsumerBranchTracking, libRelease},
 		{ConsumerReleaseLedger, libRelease},
 		{ConsumerReleaseFinalized, eventstream.Frame{ID: ids.New().String(), Name: "ReleaseRequestStateChanged", OccurredAt: at,
-			Payload: `{"state":"FINALIZED","repoId":"cat-1","repoName":"qits-ui-jslib","version":"2026.1220.1"}`}},
+			Payload: `{"state":"FINALIZED","projectSlug":"qits","repoName":"qits-ui-jslib","version":"2026.1220.1"}`}},
 		{ConsumerBranchTracking, feRelease},
 		{ConsumerReleaseLedger, feRelease},
 		{ConsumerBranchTracking, svcRelease},

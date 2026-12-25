@@ -624,15 +624,15 @@ func (q *Queries) ListDistinctPinsForLatestRefresh(ctx context.Context, arg List
 }
 
 const listFinalizedVersions = `-- name: ListFinalizedVersions :many
-SELECT version FROM mt_finalized_release
-WHERE repository = $1
+SELECT DISTINCT version FROM mt_finalized_release
+WHERE repository = ANY($1::text[])
 ORDER BY version ASC
 `
 
-// Every version the repository finalized. The caller orders them in the
-// package's ecosystem, which SQL cannot.
-func (q *Queries) ListFinalizedVersions(ctx context.Context, repository string) ([]string, error) {
-	rows, err := q.db.Query(ctx, listFinalizedVersions, repository)
+// Every version the repository finalized, under any key a row may hold it by.
+// The caller orders them in the package's ecosystem, which SQL cannot.
+func (q *Queries) ListFinalizedVersions(ctx context.Context, repositories []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listFinalizedVersions, repositories)
 	if err != nil {
 		return nil, err
 	}
@@ -881,15 +881,16 @@ func (q *Queries) ListSbomTicketVersions(ctx context.Context, ticketRow string) 
 const listUnadoptedPublishedByRepository = `-- name: ListUnadoptedPublishedByRepository :many
 SELECT id, repository, ecosystem, name, version, published_at, adopted_at
 FROM mt_published_artifact
-WHERE repository = $1 AND adopted_at IS NULL
+WHERE repository = ANY($1::text[]) AND adopted_at IS NULL
 ORDER BY ecosystem ASC, name ASC, version ASC
 `
 
-// Every artifact the repository published that no finalization adopted yet.
+// Every artifact the repository published that no finalization adopted yet,
+// under any key a row may hold it by.
 // The caller keeps those at or below the finalized version, in each package's
 // ecosystem order.
-func (q *Queries) ListUnadoptedPublishedByRepository(ctx context.Context, repository string) ([]MtPublishedArtifact, error) {
-	rows, err := q.db.Query(ctx, listUnadoptedPublishedByRepository, repository)
+func (q *Queries) ListUnadoptedPublishedByRepository(ctx context.Context, repositories []string) ([]MtPublishedArtifact, error) {
+	rows, err := q.db.Query(ctx, listUnadoptedPublishedByRepository, repositories)
 	if err != nil {
 		return nil, err
 	}
@@ -994,26 +995,26 @@ func (q *Queries) MarkReleaseOnMain(ctx context.Context, arg MarkReleaseOnMainPa
 const markReleaseRequestWithdrawn = `-- name: MarkReleaseRequestWithdrawn :execrows
 UPDATE mt_release_request
 SET withdrawn_at = $1, withdrawn_reason = $2, updated_at = $3
-WHERE request_id = ANY($4::text[]) AND withdrawn_at IS NULL
+WHERE request_id = $4 AND withdrawn_at IS NULL
 `
 
 type MarkReleaseRequestWithdrawnParams struct {
 	WithdrawnAt     *time.Time
 	WithdrawnReason *string
 	UpdatedAt       time.Time
-	RequestIds      []string
+	RequestID       string
 }
 
 // Records qits-release's WITHDRAWN on a request this service remembers
 // (qits-4317). Update-only, as a request with no memo is not ours, and the
-// first withdrawal recorded wins, so a redelivery changes nothing. The key is
-// the qualified id, and the UUID in a row from before qits-4926: both are given.
+// first withdrawal recorded wins, so a redelivery changes nothing. A row from
+// before qits-4926 has the request's UUID as its key: those requests ended.
 func (q *Queries) MarkReleaseRequestWithdrawn(ctx context.Context, arg MarkReleaseRequestWithdrawnParams) (int64, error) {
 	result, err := q.db.Exec(ctx, markReleaseRequestWithdrawn,
 		arg.WithdrawnAt,
 		arg.WithdrawnReason,
 		arg.UpdatedAt,
-		arg.RequestIds,
+		arg.RequestID,
 	)
 	if err != nil {
 		return 0, err

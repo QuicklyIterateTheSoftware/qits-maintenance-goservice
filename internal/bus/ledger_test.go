@@ -392,15 +392,19 @@ func TestReleaseLedger_PayloadVariants(t *testing.T) {
 	h(eventstream.Frame{Name: "SCMRelease", OccurredAt: at, Payload: `{"projectId":"qits","repository":"cat-c","version":"2.0.0","commitSha":"c-2"}`})
 	h(eventstream.Frame{Name: "SCMRelease", Payload: `{"projectId":"qits","repository":"cat-unknown","version":"3.0.0","commitSha":"c-2"}`})
 	h(eventstream.Frame{Name: "SCMRelease", Payload: `{"projectId":"qits","repositoryName":"qits-c","commitSha":"c-2"}`})
+	h(eventstream.Frame{Name: "SCMRelease", OccurredAt: at, Payload: `{"projectId":"qits","repositoryName":"qits-c","version":"4.0.0","commitSha":"c-2"}`})
 
 	if sha, rat, _, found := ledgerRow(t, pool, "qits-c", "1.0.0"); !found || sha != "c-tag" || !rat.Equal(at) {
 		t.Errorf("blank commitSha: found %v sha %q at %v", found, sha, rat)
 	}
+	if sha, _, _, found := ledgerRow(t, pool, "qits-c", "4.0.0"); !found || sha != "c-2" {
+		t.Errorf("no technical id: found %v sha %q", found, sha)
+	}
 	if sha, _, _, found := ledgerRow(t, pool, "qits-c", "2.0.0"); !found || sha != "c-2" {
 		t.Errorf("catalog id: found %v sha %q", found, sha)
 	}
-	if n := countRows(t, pool, `SELECT count(*) FROM mt_release`); n != 2 {
-		t.Errorf("rows = %d, want two", n)
+	if n := countRows(t, pool, `SELECT count(*) FROM mt_release`); n != 3 {
+		t.Errorf("rows = %d, want three", n)
 	}
 }
 

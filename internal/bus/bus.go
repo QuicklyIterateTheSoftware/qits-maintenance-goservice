@@ -4,6 +4,7 @@
 package bus
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -195,8 +196,9 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 		PackageType string `json:"packageType"`
 		PackageName string `json:"packageName"`
 		Version     string `json:"version"`
-		Repository  string `json:"repository"`
-		ProjectID   string `json:"projectId"`
+		RepoName    string `json:"repoName"`
+		Repository  string `json:"repository"` // its id, for an event without repoName
+		ProjectID   string `json:"projectId"`  // the project's slug
 		Section     string `json:"section"`
 		RunID       string `json:"runId"`
 	}
@@ -206,7 +208,6 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 	typ := strings.ToLower(strings.TrimSpace(p.PackageType))
 	name := strings.TrimSpace(p.PackageName)
 	ver := strings.TrimSpace(p.Version)
-	repoRaw := strings.TrimSpace(p.Repository)
 	if typ == "" || name == "" || ver == "" {
 		return nil
 	}
@@ -220,22 +221,11 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 		occurred = now
 	}
 
-	// Resolve canonical repo name for mt_artifact when known. A repository
-	// this inventory does not hold keeps the spelling the event gave.
-	canonicalRepo := repoRaw
-	if repoRaw != "" {
-		resolved, err := d.Q.ResolveCanonicalRepository(ctx, repoRaw)
-		switch {
-		case err == nil:
-			if resolved.Repository != "" {
-				canonicalRepo = resolved.Repository
-			}
-		case !errors.Is(err, pgx.ErrNoRows):
-			return fmt.Errorf("resolve repository %s: %w", repoRaw, err)
-		}
+	repo, err := repositoryOf(ctx, d, p.ProjectID, p.RepoName, p.Repository)
+	if err != nil {
+		return err
 	}
-
-	project, err := projectOf(ctx, d, p.ProjectID, canonicalRepo)
+	project, err := projectOf(ctx, d, p.ProjectID, repo.name)
 	if err != nil {
 		return err
 	}
@@ -245,17 +235,17 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 		RunID:     optUUID(p.RunID),
 	}
 	if sbom.Addressable(typ) {
-		if _, err := d.Sbom.Announced(ctx, typ, name, ver, optStr(canonicalRepo), occurred, origin); err != nil {
+		if _, err := d.Sbom.Announced(ctx, typ, name, ver, optStr(repo.name), occurred, origin); err != nil {
 			return fmt.Errorf("announce %s %s %s: %w", typ, name, ver, err)
 		}
 	}
 
 	// Record published artifact for finalization adoption gate (non-daemon ecosystems).
-	if eco, ok := pending.KnownEcosystem(typ); ok && eco != version.EcosystemGitlink && repoRaw != "" {
+	if eco, ok := pending.KnownEcosystem(typ); ok && eco != version.EcosystemGitlink && len(repo.keys) > 0 {
 		var adoptedAt *time.Time
-		finalized, err := d.Q.ListFinalizedVersions(ctx, repoRaw)
+		finalized, err := d.Q.ListFinalizedVersions(ctx, repo.keys)
 		if err != nil {
-			return fmt.Errorf("read the finalizations of %s: %w", repoRaw, err)
+			return fmt.Errorf("read the finalizations of %s: %w", repo.name, err)
 		}
 		// A release at or below a version its repository already finalized
 		// is covered by that finalization and adopted at once; one above
@@ -268,7 +258,7 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 		}
 		if err := d.Q.UpsertPublishedArtifact(ctx, store.UpsertPublishedArtifactParams{
 			ID:          uuid.NewString(),
-			Repository:  repoRaw,
+			Repository:  repo.keys[0],
 			Ecosystem:   eco,
 			Name:        name,
 			Version:     ver,
@@ -284,12 +274,90 @@ func handleSoftwareRelease(ctx context.Context, d Deps, f eventstream.Frame) err
 	return nil
 }
 
+// eventRepository is the repository a release event is about, as the rows hold it.
+type eventRepository struct {
+	// name is what mt_artifact holds: the name the inventory has for it now,
+	// else the one the event gave. A repository whose name another project's has
+	// in the inventory is "<project>/<name>".
+	name string
+	// keys are what mt_published_artifact and mt_finalized_release may hold it
+	// by; a row is written under the first. None for an event that names none.
+	keys []string
+}
+
+// repositoryOf finds the repository qits-release names by its project's slug and
+// its name (qits-4928). The rows keep the key they always had, its id at the git
+// host, but the inventory says it, not the event: a rename between a release's
+// events changes nothing then, and the version before this one, which takes the
+// id from the event, finds the rows of this one. A repository the inventory does
+// not hold yet has "<project>/<name>" for a key; that one is read beside the id
+// once a scan has found it. id is the event's own: it names only a repository
+// that has no name there, or an event of before qits-4876, and beside a name it
+// finds the rows the version before this one wrote under it.
+func repositoryOf(ctx context.Context, d Deps, project, name, id string) (eventRepository, error) {
+	name, id = strings.TrimSpace(name), strings.TrimSpace(id)
+	var keys []string
+	switch {
+	case name == "" && id == "":
+		return eventRepository{}, nil
+	case name == "":
+		name, keys = id, []string{id}
+	default:
+		project, err := d.Q.GitProject(ctx, strings.TrimSpace(project))
+		if err != nil {
+			return eventRepository{}, fmt.Errorf("read the projects' slugs: %w", err)
+		}
+		qualified := name
+		if project != "" {
+			qualified = project + "/" + name
+		}
+		keys = []string{qualified}
+		row, err := d.Q.GetRepository(ctx, name)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return eventRepository{name: name, keys: withKey(keys, id)}, nil
+		}
+		if err != nil {
+			return eventRepository{}, fmt.Errorf("read the row of %s: %w", name, err)
+		}
+		if row.Project != nil {
+			if differs, err := differentProjects(ctx, d.Q, *row.Project, project); err != nil || differs {
+				return eventRepository{name: qualified, keys: withKey(keys, id)}, err
+			}
+		}
+		if row.CatalogID != nil && strings.TrimSpace(*row.CatalogID) != "" {
+			keys = []string{strings.TrimSpace(*row.CatalogID), qualified}
+		}
+		keys = withKey(keys, id)
+	}
+	resolved, err := d.Q.ResolveCanonicalRepository(ctx, name)
+	switch {
+	case err == nil:
+		if resolved.Repository != "" {
+			name = resolved.Repository
+		}
+	case !errors.Is(err, pgx.ErrNoRows):
+		return eventRepository{}, fmt.Errorf("resolve repository %s: %w", name, err)
+	}
+	return eventRepository{name: name, keys: keys}, nil
+}
+
+// withKey is keys and id, when it is one and not among them.
+func withKey(keys []string, id string) []string {
+	if id == "" || slices.Contains(keys, id) {
+		return keys
+	}
+	return append(keys, id)
+}
+
 func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) error {
 	var p struct {
-		State    string `json:"state"`
-		RepoID   string `json:"repoId"`
-		RepoName string `json:"repoName"`
-		Version  string `json:"version"`
+		State       string `json:"state"`
+		ProjectSlug string `json:"projectSlug"`
+		RepoName    string `json:"repoName"`
+		Version     string `json:"version"`
+		// What names both in an event without the names (before qits-4876).
+		ProjectID string `json:"projectId"`
+		RepoID    string `json:"repoId"`
 	}
 	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
 		return nil
@@ -297,21 +365,24 @@ func handleReleaseFinalized(ctx context.Context, d Deps, f eventstream.Frame) er
 	if !strings.EqualFold(strings.TrimSpace(p.State), "FINALIZED") {
 		return nil
 	}
-	repoID := strings.TrimSpace(p.RepoID)
+	repo, err := repositoryOf(ctx, d, cmp.Or(strings.TrimSpace(p.ProjectSlug), p.ProjectID), p.RepoName, p.RepoID)
+	if err != nil {
+		return err
+	}
 	ver := strings.TrimSpace(p.Version)
-	if repoID != "" && ver != "" {
+	if len(repo.keys) > 0 && ver != "" {
 		now := time.Now().UTC()
 		if err := d.Q.UpsertFinalizedRelease(ctx, store.UpsertFinalizedReleaseParams{
 			ID:          uuid.NewString(),
-			Repository:  repoID,
+			Repository:  repo.keys[0],
 			Version:     ver,
 			FinalizedAt: now,
 		}); err != nil {
-			return fmt.Errorf("record finalized release %s %s: %w", repoID, ver, err)
+			return fmt.Errorf("record finalized release %s %s: %w", repo.name, ver, err)
 		}
-		waiting, err := d.Q.ListUnadoptedPublishedByRepository(ctx, repoID)
+		waiting, err := d.Q.ListUnadoptedPublishedByRepository(ctx, repo.keys)
 		if err != nil {
-			return fmt.Errorf("list waiting artifacts of %s: %w", repoID, err)
+			return fmt.Errorf("list waiting artifacts of %s: %w", repo.name, err)
 		}
 		if err := adoptUpTo(ctx, d, waiting, ver, "event:"+f.ID, now); err != nil {
 			return err
@@ -346,21 +417,14 @@ func handleReleaseWithdrawn(ctx context.Context, d Deps, f eventstream.Frame) er
 	var p struct {
 		State       string `json:"state"`
 		QualifiedID string `json:"releaseRequestQualifiedId"`
-		// ReleaseRequestID finds the memos from before qits-4926, whose key it is.
-		ReleaseRequestID string `json:"releaseRequestId"`
-		Detail           string `json:"detail"`
-		ChangedAt        string `json:"changedAt"`
+		Detail      string `json:"detail"`
+		ChangedAt   string `json:"changedAt"`
 	}
 	if err := json.Unmarshal([]byte(f.Payload), &p); err != nil {
 		return nil
 	}
-	var keys []string
-	for _, id := range []string{p.QualifiedID, p.ReleaseRequestID} {
-		if id = strings.TrimSpace(id); id != "" {
-			keys = append(keys, id)
-		}
-	}
-	if !strings.EqualFold(strings.TrimSpace(p.State), "WITHDRAWN") || len(keys) == 0 {
+	request := strings.TrimSpace(p.QualifiedID)
+	if !strings.EqualFold(strings.TrimSpace(p.State), "WITHDRAWN") || request == "" {
 		return nil
 	}
 	at := f.OccurredAt
@@ -373,12 +437,12 @@ func handleReleaseWithdrawn(ctx context.Context, d Deps, f eventstream.Frame) er
 	at = at.UTC()
 	reason := optStr(p.Detail)
 	if _, err := d.Q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
-		RequestIds:      keys,
+		RequestID:       request,
 		WithdrawnAt:     &at,
 		WithdrawnReason: reason,
 		UpdatedAt:       time.Now().UTC(),
 	}); err != nil {
-		return fmt.Errorf("record the withdrawal of release request %s: %w", keys[0], err)
+		return fmt.Errorf("record the withdrawal of release request %s: %w", request, err)
 	}
 	return nil
 }

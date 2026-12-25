@@ -28,7 +28,7 @@ func cJFinalize(t *testing.T, pool *db.Pool, repo string, versions ...string) {
 
 func cJRelease(typ, name, ver, repo string) eventstream.Frame {
 	return eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"` + typ + `","packageName":"` + name +
-		`","version":"` + ver + `","repository":"` + repo + `"}`}
+		`","version":"` + ver + `","repoName":"` + repo + `"}`}
 }
 
 func cJCount(t *testing.T, pool *db.Pool, sql string, args ...any) int {
@@ -336,7 +336,8 @@ func TestJavaSoftwareReleaseListener_TheRepositorySpelling(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := handlerOf(t, d, ConsumerInternalLatest)
-	h(cJRelease("npm", "@qits/ui", "1.0.0", "cat-7"))
+	h(eventstream.Frame{Name: "SoftwareRelease",
+		Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"1.0.0","repository":"cat-7"}`})
 	h(cJRelease("npm", "@qits/ui", "1.0.1", "qits-ui-frontend"))
 	for _, v := range []string{"1.0.0", "1.0.1"} {
 		if a, _ := cJArtifactRow(t, pool, "npm", "@qits/ui", v); a.repository != "qits-ui-frontend" {
@@ -392,7 +393,7 @@ func TestJavaReleaseFinalizedListener_AStateOtherThanFinalizedAdoptsNothing(t *t
 	h := handlerOf(t, d, ConsumerReleaseFinalized)
 	for _, state := range []string{"OPEN", "RELEASED", "REJECTED", "WITHDRAWN"} {
 		h(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-			Payload: `{"state":"` + state + `","repoId":"cat-1","repoName":"qits-ui-frontend","version":"2026.1220.1"}`})
+			Payload: `{"state":"` + state + `","repoName":"qits-ui-frontend","version":"2026.1220.1"}`})
 	}
 	if n := cJCount(t, pool, `SELECT count(*) FROM mt_finalized_release`); n != 0 {
 		t.Errorf("finalized rows = %d, want 0", n)
@@ -414,7 +415,7 @@ func TestJavaReleaseReleasedListener_ReleasedAndOtherStatesSettleCleanly(t *test
 	h := handlerOf(t, d, ConsumerReleaseReleased)
 	for _, state := range []string{"RELEASED", "FINALIZED", "OPEN", "REJECTED", ""} {
 		h(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-			Payload: `{"state":"` + state + `","releaseRequestQualifiedId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1","detail":"x"}`})
+			Payload: `{"state":"` + state + `","releaseRequestQualifiedId":"rr-1","repoName":"qits-a","version":"1","detail":"x"}`})
 	}
 	if generation(t, pool) != before || cJCount(t, pool, `SELECT count(*) FROM mt_scan`) != 0 ||
 		cJCount(t, pool, `SELECT count(*) FROM mt_finalized_release`) != 0 ||

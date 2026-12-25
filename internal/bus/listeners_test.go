@@ -289,22 +289,22 @@ func TestFinalizedRecordsTheReleaseAndAdoptsItsPublishedArtifacts(t *testing.T) 
 	d, pool := releaseDeps(t)
 	ctx := context.Background()
 	release := handlerOf(t, d, ConsumerInternalLatest)
-	release(eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"2026.1220.1","repository":"cat-1"}`})
-	release(eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"docker","packageName":"qits/img","version":"2026.1220.1","repository":"cat-1"}`})
-	release(eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"docker","packageName":"qits/img","version":"2026.1219.1","repository":"cat-1"}`})
+	release(eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"2026.1220.1","repoName":"qits-ui-frontend"}`})
+	release(eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"docker","packageName":"qits/img","version":"2026.1220.1","repoName":"qits-ui-frontend"}`})
+	release(eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"docker","packageName":"qits/img","version":"2026.1219.1","repoName":"qits-ui-frontend"}`})
 
 	handlerOf(t, d, ConsumerReleaseFinalized)(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-		Payload: `{"state":"finalized","repoId":" cat-1 ","repoName":"qits-ui-frontend","version":" 2026.1220.1 "}`})
+		Payload: `{"state":"finalized","repoName":" qits-ui-frontend ","version":" 2026.1220.1 "}`})
 
 	var n int
-	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mt_finalized_release WHERE repository = 'cat-1' AND version = '2026.1220.1'`).Scan(&n); err != nil || n != 1 {
+	if err := pool.QueryRow(ctx, `SELECT count(*) FROM mt_finalized_release WHERE repository = 'qits-ui-frontend' AND version = '2026.1220.1'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("finalized rows = %d, %v", n, err)
 	}
 	// The lower waiting version is covered by the finalization too (qits-4319).
 	want := []published{
-		{"cat-1", "docker", "qits/img", "2026.1219.1", true},
-		{"cat-1", "docker", "qits/img", "2026.1220.1", true},
-		{"cat-1", "npm", "@qits/ui", "2026.1220.1", true},
+		{"qits-ui-frontend", "docker", "qits/img", "2026.1219.1", true},
+		{"qits-ui-frontend", "docker", "qits/img", "2026.1220.1", true},
+		{"qits-ui-frontend", "npm", "@qits/ui", "2026.1220.1", true},
 	}
 	got := publishedRows(t, pool)
 	if len(got) != len(want) {
@@ -329,13 +329,79 @@ func TestFinalizedWithoutRepositoryOrVersionOnlyRescans(t *testing.T) {
 	d, pool := releaseDeps(t)
 	h := handlerOf(t, d, ConsumerReleaseFinalized)
 	before := generation(t, pool)
-	h(eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: `{"state":"FINALIZED","repoName":"qits-a","version":"1"}`})
-	h(eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: `{"state":"FINALIZED","repoId":"cat-1"}`})
+	h(eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: `{"state":"FINALIZED","repoName":"qits-a"}`})
+	h(eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: `{"state":"FINALIZED","version":"1"}`})
 	h(eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: `{"state":"FINALIZED"}`})
 	var n int
 	_ = pool.QueryRow(context.Background(), `SELECT count(*) FROM mt_finalized_release`).Scan(&n)
 	if n != 0 || generation(t, pool) != before || scansRequested(t, pool, "qits-a") != 1 {
 		t.Errorf("finalized rows %d, generation %d (was %d), scans %d", n, generation(t, pool), before, scansRequested(t, pool, "qits-a"))
+	}
+}
+
+// qits-release names a repository by its project's slug and its name, without a
+// technical id (qits-4928). The rows keep the key they always had, the
+// inventory's catalog id, so they are found across versions of this service.
+func TestAReleaseIsAdoptedByProjectAndName(t *testing.T) {
+	software := func(names, ver string) eventstream.Frame {
+		return eventstream.Frame{Name: "SoftwareRelease", Payload: `{"packageType":"npm","packageName":"@qits/ui","version":"` + ver + `",` + names + `}`}
+	}
+	finalized := func(names, ver string) eventstream.Frame {
+		return eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: `{"state":"FINALIZED","version":"` + ver + `",` + names + `}`}
+	}
+	const byName, byID = `"projectId":"qits","repoName":"qits-ui"`, `"projectId":"qits","repository":"cat-1"`
+	const finByName, finByID = `"projectSlug":"qits","repoName":"qits-ui"`, `"projectId":"0f9d4a1c-1111-4c3e-9a55-0000000000aa","repoId":"cat-1"`
+	const inventory = `INSERT INTO mt_repository (name, project, catalog_id, archetype, status) VALUES ('qits-ui', '0f9d4a1c-1111-4c3e-9a55-0000000000aa', 'cat-1', 'LIBRARY', 'OK')`
+	const scanned = `UPDATE mt_repository SET catalog_id = 'cat-1'`
+	for _, tc := range []struct {
+		name, setup, between string
+		first, second        eventstream.Frame
+		key, artifact        string
+		adopted              bool
+	}{
+		{"both by name", inventory, "", software(byName, "1.0.0"), finalized(finByName, "1.0.0"), "cat-1", "qits-ui", true},
+		{"finalized first", inventory, "", finalized(finByName, "1.0.0"), software(byName, "1.0.0"), "cat-1", "qits-ui", true},
+		{"published before the names", inventory, "", software(byID, "1.0.0"), finalized(finByName, "1.0.0"), "cat-1", "qits-ui", true},
+		{"finalized before the names", inventory, "", finalized(finByID, "1.0.0"), software(byName, "1.0.0"), "cat-1", "qits-ui", true},
+		{"not scanned yet", "", "", software(byName, "1.0.0"), finalized(finByName, "1.0.0"), "qits/qits-ui", "qits-ui", true},
+		{"scanned in between", "", inventory, software(byName, "1.0.0"), finalized(finByName, "1.0.0"), "qits/qits-ui", "qits-ui", true},
+		{"not scanned, published by the version before", "", "", software(byID, "1.0.0"), finalized(finByName+`,"repoId":"cat-1"`, "1.0.0"), "cat-1", "cat-1", true},
+		{"no catalog id yet", strings.Replace(inventory, "'cat-1'", "NULL", 1), scanned, software(byName, "1.0.0"), finalized(finByName, "1.0.0"), "qits/qits-ui", "qits-ui", true},
+		{"renamed and scanned in between", inventory,
+			`INSERT INTO mt_repository (name, project, catalog_id, archetype, status) VALUES ('qits-new', '0f9d4a1c-1111-4c3e-9a55-0000000000aa', 'cat-1', 'LIBRARY', 'OK')`,
+			software(byName, "1.0.0"), finalized(`"projectSlug":"qits","repoName":"qits-new"`, "1.0.0"), "cat-1", "qits-ui", true},
+		{"another project's of that name finalized", inventory, "", software(byName, "1.0.0"), finalized(`"projectSlug":"two","repoName":"qits-ui"`, "1.0.0"), "cat-1", "qits-ui", false},
+		{"another project's of that name published", inventory, "", software(`"projectId":"two","repoName":"qits-ui"`, "1.0.0"), finalized(finByName, "1.0.0"), "two/qits-ui", "two/qits-ui", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, pool := releaseDeps(t)
+			if _, err := pool.Exec(context.Background(), `INSERT INTO mt_project (id, slug) VALUES ('0f9d4a1c-1111-4c3e-9a55-0000000000aa', 'qits'), ('two', 'two')`); err != nil {
+				t.Fatal(err)
+			}
+			for i, f := range []eventstream.Frame{tc.first, tc.second} {
+				if stmt := []string{tc.setup, tc.between}[i]; stmt != "" {
+					if _, err := pool.Exec(context.Background(), stmt); err != nil {
+						t.Fatal(err)
+					}
+				}
+				consumer := ConsumerInternalLatest
+				if f.Name != "SoftwareRelease" {
+					consumer = ConsumerReleaseFinalized
+				}
+				handlerOf(t, d, consumer)(f)
+				handlerOf(t, d, consumer)(f) // a redelivery
+			}
+			if got := publishedRows(t, pool); len(got) != 1 || got[0] != (published{tc.key, "npm", "@qits/ui", "1.0.0", tc.adopted}) {
+				t.Errorf("published = %+v", got)
+			}
+			var repository string
+			if err := pool.QueryRow(context.Background(), `SELECT repository FROM mt_artifact`).Scan(&repository); err != nil || repository != tc.artifact {
+				t.Errorf("artifact of %q, want %q (%v)", repository, tc.artifact, err)
+			}
+			if v, _ := latest(t, pool, "npm", "@qits/ui"); (v == "1.0.0") != tc.adopted {
+				t.Errorf("latest = %q", v)
+			}
+		})
 	}
 }
 
@@ -371,8 +437,8 @@ func TestReleaseWithdrawnRecordsTheMemo(t *testing.T) {
 	h := handlerOf(t, d, ConsumerReleaseReleased)
 	frame := func(state, id, detail, changedAt string) eventstream.Frame {
 		b, _ := json.Marshal(map[string]any{"state": state, "previousState": "FOLDED",
-			"releaseRequestId": "uuid-of-" + id, "releaseRequestQualifiedId": id,
-			"repoId": "cat-1", "repoName": "qits-a", "branches": []string{"main"}, "detail": detail, "changedAt": changedAt})
+			"releaseRequestQualifiedId": id,
+			"repoName":                  "qits-a", "branches": []string{"main"}, "detail": detail, "changedAt": changedAt})
 		return eventstream.Frame{Name: "ReleaseRequestStateChanged", Payload: string(b)}
 	}
 	changed := time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC)
@@ -401,13 +467,6 @@ func TestReleaseWithdrawnRecordsTheMemo(t *testing.T) {
 		t.Fatalf("memos = %d, want only rr-1", n)
 	}
 
-	// A memo from before qits-4926 has the request's UUID as its key.
-	seedMemo(t, pool, "uuid-of-rr-0")
-	h(frame("WITHDRAWN", "rr-0", "Withdrawn by alice", changed.Format(time.RFC3339Nano)))
-	if at, reason := withdrawal(t, pool, "uuid-of-rr-0"); at == nil || deref(reason) != "Withdrawn by alice" {
-		t.Fatalf("withdrawal of an old memo = %v %q", at, deref(reason))
-	}
-
 	// Without a readable changedAt the event's own time stands.
 	seedMemo(t, pool, "rr-2")
 	occurred := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
@@ -425,7 +484,7 @@ func TestReleaseReleasedListenerWritesNothingForOtherStates(t *testing.T) {
 	seedMemo(t, pool, "rr-1")
 	before := generation(t, pool)
 	handlerOf(t, d, ConsumerReleaseReleased)(eventstream.Frame{Name: "ReleaseRequestStateChanged",
-		Payload: `{"state":"FINALIZED","releaseRequestQualifiedId":"rr-1","repoId":"cat-1","repoName":"qits-a","version":"1"}`})
+		Payload: `{"state":"FINALIZED","releaseRequestQualifiedId":"rr-1","repoName":"qits-a","version":"1"}`})
 	if at, _ := withdrawal(t, pool, "rr-1"); generation(t, pool) != before || scansRequested(t, pool, "qits-a") != 0 || at != nil {
 		t.Error("the released listener wrote something for a FINALIZED")
 	}

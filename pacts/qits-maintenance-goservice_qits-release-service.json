@@ -333,7 +333,7 @@
       },
       "contents": {
         "content": {
-          "repoId": "00000000-0000-4000-8000-000000000002",
+          "projectSlug": "contract",
           "repoName": "contract-suite-app",
           "state": "FINALIZED",
           "version": "2026.1208.170000"
@@ -344,12 +344,11 @@
       "description": "ReleaseRequestStateChanged published by release (2) to maintenance-release-finalized",
       "matchingRules": {
         "body": {
-          "$.repoId": {
+          "$.projectSlug": {
             "combine": "AND",
             "matchers": [
               {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                "match": "type"
               }
             ]
           },
@@ -397,7 +396,6 @@
         "content": {
           "changedAt": "2026-01-01T00:00:00Z",
           "detail": "Superseded by a smaller change.",
-          "releaseRequestId": "00000000-0000-4000-8000-000000000011",
           "releaseRequestQualifiedId": "csa-rr-1",
           "state": "WITHDRAWN"
         },
@@ -421,15 +419,6 @@
             "matchers": [
               {
                 "match": "type"
-              }
-            ]
-          },
-          "$.releaseRequestId": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
               }
             ]
           },
@@ -519,7 +508,6 @@
         "content": {
           "commitSha": "0000000000000000000000000000000000000002",
           "projectId": "contract",
-          "repository": "00000000-0000-4000-8000-000000000002",
           "repositoryName": "contract-suite-app",
           "version": "2026.1208.170000"
         },
@@ -542,15 +530,6 @@
             "matchers": [
               {
                 "match": "type"
-              }
-            ]
-          },
-          "$.repository": {
-            "combine": "AND",
-            "matchers": [
-              {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
               }
             ]
           },
@@ -599,7 +578,7 @@
           "packageName": "qits/contract-suite-app",
           "packageType": "docker",
           "projectId": "contract",
-          "repository": "00000000-0000-4000-8000-000000000002",
+          "repoName": "contract-suite-app",
           "section": "artifacts",
           "version": "2026.1208.170000"
         },
@@ -633,12 +612,11 @@
               }
             ]
           },
-          "$.repository": {
+          "$.repoName": {
             "combine": "AND",
             "matchers": [
               {
-                "match": "regex",
-                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+                "match": "type"
               }
             ]
           },

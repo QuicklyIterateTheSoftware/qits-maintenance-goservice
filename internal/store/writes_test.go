@@ -221,14 +221,14 @@ func TestReleasesAndPublishedArtifacts(t *testing.T) {
 	rp, _ = q.ListReleasePinsByReleaseIDs(ctx, []string{rid})
 	eq(t, "pins after delete", len(rp), 0)
 
-	fins, err := q.ListFinalizedVersions(ctx, "lib")
+	fins, err := q.ListFinalizedVersions(ctx, []string{"lib", "one/lib"})
 	ok(t, err)
 	eq(t, "finalized before", len(fins), 0)
 	fr := store.UpsertFinalizedReleaseParams{ID: uid(), Repository: "lib", Version: "1.0", FinalizedAt: t0}
 	ok(t, q.UpsertFinalizedRelease(ctx, fr))
 	ok(t, q.UpsertFinalizedRelease(ctx, fr))
 	ok(t, q.UpsertFinalizedRelease(ctx, store.UpsertFinalizedReleaseParams{ID: uid(), Repository: "other", Version: "2.0", FinalizedAt: t0}))
-	fins, _ = q.ListFinalizedVersions(ctx, "lib")
+	fins, _ = q.ListFinalizedVersions(ctx, []string{"lib", "one/lib"})
 	eq(t, "finalized after", len(fins) == 1 && fins[0] == "1.0", true)
 
 	pa := store.UpsertPublishedArtifactParams{ID: uid(), Repository: "lib", Ecosystem: "maven", Name: "g:a", Version: "1.0", PublishedAt: t0}
@@ -236,7 +236,7 @@ func TestReleasesAndPublishedArtifacts(t *testing.T) {
 	pa2 := pa
 	pa2.ID, pa2.Name = uid(), "g:b"
 	ok(t, q.UpsertPublishedArtifact(ctx, pa2))
-	un, err := q.ListUnadoptedPublishedByRepository(ctx, "lib")
+	un, err := q.ListUnadoptedPublishedByRepository(ctx, []string{"lib", "one/lib"})
 	ok(t, err)
 	if len(un) != 2 || un[0].Name != "g:a" {
 		t.Fatalf("unadopted = %+v", un)
@@ -245,7 +245,7 @@ func TestReleasesAndPublishedArtifacts(t *testing.T) {
 	// Re-upsert with a different adopted_at keeps the first.
 	pa.AdoptedAt = tp(t0.Add(time.Hour))
 	ok(t, q.UpsertPublishedArtifact(ctx, pa))
-	un, _ = q.ListUnadoptedPublishedByRepository(ctx, "lib")
+	un, _ = q.ListUnadoptedPublishedByRepository(ctx, []string{"lib", "one/lib"})
 	if len(un) != 1 || un[0].Name != "g:b" {
 		t.Fatalf("unadopted after = %+v", un)
 	}
@@ -289,11 +289,11 @@ func TestReleaseRequestMemo(t *testing.T) {
 
 	// MarkReleaseRequestWithdrawn: first write wins, and a request with no memo is not ours.
 	n, err := q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
-		RequestIds: []string{"rr-1"}, WithdrawnAt: tp(t0.Add(time.Hour)), WithdrawnReason: sp("later"), UpdatedAt: t0})
+		RequestID: "rr-1", WithdrawnAt: tp(t0.Add(time.Hour)), WithdrawnReason: sp("later"), UpdatedAt: t0})
 	ok(t, err)
 	eq(t, "already withdrawn", n, int64(0))
 	n, err = q.MarkReleaseRequestWithdrawn(ctx, store.MarkReleaseRequestWithdrawnParams{
-		RequestIds: []string{"unknown"}, WithdrawnAt: tp(t0), WithdrawnReason: sp("x"), UpdatedAt: t0})
+		RequestID: "unknown", WithdrawnAt: tp(t0), WithdrawnReason: sp("x"), UpdatedAt: t0})
 	ok(t, err)
 	eq(t, "no memo", n, int64(0))
 
