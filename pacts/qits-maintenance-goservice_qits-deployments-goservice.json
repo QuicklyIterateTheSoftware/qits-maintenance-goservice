@@ -6,6 +6,58 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-deployments-goservice",
+            "event": "DeploymentActive",
+            "listener": "maintenance-memory-limit",
+            "scenario": "a-release-is-deployed"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "applicationName": "contract-app",
+          "finishedAt": "2026-01-01T00:00:00Z"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "DeploymentActive published by a-release-is-deployed to maintenance-memory-limit",
+      "matchingRules": {
+        "body": {
+          "$.applicationName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.finishedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-release-is-deployed"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-deployments-goservice",
             "operationId": "listPins"

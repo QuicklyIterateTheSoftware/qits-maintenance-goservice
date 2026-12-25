@@ -6,6 +6,315 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "RepositoryArchived",
+            "listener": "maintenance-repository-lifecycle",
+            "scenario": "a-repository-is-archived"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "newName": "archived_contract-active",
+          "oldName": "contract-active",
+          "projectId": "contract"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "RepositoryArchived published by a-repository-is-archived to maintenance-repository-lifecycle",
+      "matchingRules": {
+        "body": {
+          "$.newName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.oldName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-repository-is-archived"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "RepositoryDeleted",
+            "listener": "maintenance-repository-lifecycle",
+            "operationId": "deleteProjectRepository"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "name": "contract-old-service",
+          "projectId": "contract",
+          "repositoryId": "00000000-0000-4000-8000-000000000004"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "RepositoryDeleted published by deleteProjectRepository to maintenance-repository-lifecycle",
+      "matchingRules": {
+        "body": {
+          "$.name": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.repositoryId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project with a wrapper repository",
+          "params": {
+            "adoptRepositoryId": "00000000-0000-4000-8000-000000000001",
+            "projectId": "00000000-0000-4000-8000-000000000002",
+            "projectSlug": "contract",
+            "repositoryId": "00000000-0000-4000-8000-000000000003",
+            "undeclaredRepositoryId": "00000000-0000-4000-8000-000000000004",
+            "wrapperRepositoryId": "00000000-0000-4000-8000-000000000005"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "RepositoryRenamed",
+            "listener": "maintenance-repository-lifecycle",
+            "operationId": "renameProjectRepository"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "newName": "qits-ci-goservice",
+          "oldName": "qits-ci-service",
+          "projectId": "contract"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "RepositoryRenamed published by renameProjectRepository to maintenance-repository-lifecycle",
+      "matchingRules": {
+        "body": {
+          "$.newName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.oldName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project with a wrapper repository",
+          "params": {
+            "adoptRepositoryId": "00000000-0000-4000-8000-000000000001",
+            "projectId": "00000000-0000-4000-8000-000000000002",
+            "projectSlug": "contract",
+            "repositoryId": "00000000-0000-4000-8000-000000000003",
+            "undeclaredRepositoryId": "00000000-0000-4000-8000-000000000004",
+            "wrapperRepositoryId": "00000000-0000-4000-8000-000000000005"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "RepositoryUnarchived",
+            "listener": "maintenance-repository-lifecycle",
+            "scenario": "a-repository-is-unarchived"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "newName": "contract-archived",
+          "oldName": "archived_contract-archived",
+          "projectId": "contract"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "RepositoryUnarchived published by a-repository-is-unarchived to maintenance-repository-lifecycle",
+      "matchingRules": {
+        "body": {
+          "$.newName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.oldName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario a-repository-is-unarchived"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-githost-goservice",
+            "event": "SCMPublishCommit",
+            "listener": "maintenance-branch-tracking",
+            "operationId": "commitFiles"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "branch": "main",
+          "repoName": "contract-service"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "SCMPublishCommit published by commitFiles to maintenance-branch-tracking",
+      "matchingRules": {
+        "body": {
+          "$.repoName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a repository with files on main",
+          "params": {
+            "directory": ".config/qits",
+            "path": ".config/qits/release.yml",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "repoName": "contract-service",
+            "repositoryId": "00000000-0000-4000-8000-000000000002",
+            "rev": "main",
+            "sha": "0000000000000000000000000000000000000001"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-githost-goservice",
             "operationId": "containsCommit"

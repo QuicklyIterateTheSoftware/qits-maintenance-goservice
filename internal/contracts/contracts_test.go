@@ -560,7 +560,7 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 }
 
 func ownPacts(t *testing.T) []contracts.ConsumerPact {
-	return []contracts.ConsumerPact{
+	return contracts.Merge(t,
 		contracts.IdpPact(t, idpgoldenmasters.FS, contracts.IdpCalls{
 			Discover:          auth.PactDiscover,
 			JWKS:              auth.PactJWKS,
@@ -597,7 +597,12 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		observabilityPact(t),
 		releasePact(t),
 		artifactsPact(t),
-	}
+		// The events the durable listeners read (qits-5245).
+		releaseEventsPact(t),
+		githostEventsPact(t),
+		deploymentEventsPact(t),
+		certificateEventsPact(t),
+	)
 }
 
 func TestOwnPacts(t *testing.T) {

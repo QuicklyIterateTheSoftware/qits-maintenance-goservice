@@ -322,6 +322,358 @@
     {
       "comments": {
         "references": {
+          "qits-event": {
+            "app": "qits-release-service",
+            "event": "ReleaseRequestStateChanged",
+            "listener": "maintenance-release-finalized",
+            "occurrence": 2,
+            "scenario": "release"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "repoId": "00000000-0000-4000-8000-000000000002",
+          "repoName": "contract-suite-app",
+          "state": "FINALIZED",
+          "version": "2026.1208.170000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "ReleaseRequestStateChanged published by release (2) to maintenance-release-finalized",
+      "matchingRules": {
+        "body": {
+          "$.repoId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.repoName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario release"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-release-service",
+            "event": "ReleaseRequestStateChanged",
+            "listener": "maintenance-release-released",
+            "operationId": "withdrawReleaseRequest"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "changedAt": "2026-01-01T00:00:00Z",
+          "detail": "Superseded by a smaller change.",
+          "releaseRequestId": "00000000-0000-4000-8000-000000000011",
+          "releaseRequestQualifiedId": "csa-rr-1",
+          "state": "WITHDRAWN"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "ReleaseRequestStateChanged published by withdrawReleaseRequest to maintenance-release-released",
+      "matchingRules": {
+        "body": {
+          "$.changedAt": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
+              }
+            ]
+          },
+          "$.detail": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.releaseRequestId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.releaseRequestQualifiedId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a folded release request with two branches",
+          "params": {
+            "branch": "ticket/qits-12",
+            "mergedSha": "0000000000000000000000000000000000000001",
+            "projectId": "00000000-0000-4000-8000-000000000001",
+            "qualifiedId": "csa-rr-1",
+            "repoId": "00000000-0000-4000-8000-000000000002",
+            "requestId": "00000000-0000-4000-8000-000000000011"
+          }
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-release-service",
+            "event": "SCMRelease",
+            "listener": "maintenance-branch-tracking",
+            "scenario": "release"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "repositoryName": "contract-suite-app"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "SCMRelease published by release to maintenance-branch-tracking",
+      "matchingRules": {
+        "body": {
+          "$.repositoryName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario release"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-release-service",
+            "event": "SCMRelease",
+            "listener": "maintenance-release-ledger",
+            "scenario": "release"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "commitSha": "0000000000000000000000000000000000000002",
+          "projectId": "contract",
+          "repository": "00000000-0000-4000-8000-000000000002",
+          "repositoryName": "contract-suite-app",
+          "version": "2026.1208.170000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "SCMRelease published by release to maintenance-release-ledger",
+      "matchingRules": {
+        "body": {
+          "$.commitSha": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.repository": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.repositoryName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario release"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-event": {
+            "app": "qits-release-service",
+            "event": "SoftwareRelease",
+            "listener": "maintenance-internal-latest",
+            "scenario": "release"
+          }
+        }
+      },
+      "contents": {
+        "content": {
+          "packageName": "qits/contract-suite-app",
+          "packageType": "docker",
+          "projectId": "contract",
+          "repository": "00000000-0000-4000-8000-000000000002",
+          "section": "artifacts",
+          "version": "2026.1208.170000"
+        },
+        "contentType": "application/json",
+        "encoded": false
+      },
+      "description": "SoftwareRelease published by release to maintenance-internal-latest",
+      "matchingRules": {
+        "body": {
+          "$.packageName": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.packageType": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.projectId": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.repository": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "regex",
+                "regex": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+              }
+            ]
+          },
+          "$.section": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          },
+          "$.version": {
+            "combine": "AND",
+            "matchers": [
+              {
+                "match": "type"
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "contentType": "application/json"
+      },
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "scenario release"
+        }
+      ],
+      "type": "Asynchronous/Messages"
+    },
+    {
+      "comments": {
+        "references": {
           "qits-call": {
             "app": "qits-release-service",
             "operationId": "createReleaseRequest"
