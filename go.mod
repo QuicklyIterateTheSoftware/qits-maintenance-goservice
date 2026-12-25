@@ -19,7 +19,7 @@ require (
 	qits.wohlben.eu/qits-integrations-golib v0.20261225.114225
 	qits.wohlben.eu/qits-observability-golden-masters v0.20261225.61424
 	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261225.123339
-	qits.wohlben.eu/qits-release-golden-masters v0.20261225.95852
+	qits.wohlben.eu/qits-release-golden-masters v0.20261225.125446
 	qits.wohlben.eu/qits-system-golden-masters v0.20261225.100803
 )
 
