@@ -255,14 +255,15 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 	t.Run("an open release request nobody can read", func(t *testing.T) {
 		defer env.Peers.Reset()
 		const listing = "/release/api/projects/qits/release-requests"
-		for body, says := range map[string]string{
-			"not json": "project qits",
-			`{"requests":[{"qualifiedId":"cs-rr-1","repoName":"` + repoName + `","state":"READY","mergedSha":"` + headSHA + `"}]}`: "cs-rr-1",
+		// In this order: the read after the loop needs the listing of cs-rr-1.
+		for _, c := range []struct{ listed, says string }{
+			{"not json", "project qits"},
+			{`{"requests":[{"qualifiedId":"cs-rr-1","repoName":"` + repoName + `","state":"READY","mergedSha":"` + headSHA + `"}]}`, "cs-rr-1"},
 		} {
-			env.Peers.Answer(listing, body)
+			env.Peers.Answer(listing, c.listed)
 			for _, path := range []string{"/maintenance/api/pins", "/maintenance/api/pins/images"} {
 				status, answer := reader.get(path)
-				if status != http.StatusServiceUnavailable || !strings.Contains(message(t, answer), says) {
+				if status != http.StatusServiceUnavailable || !strings.Contains(message(t, answer), c.says) {
 					t.Fatalf("%s: %d %s", path, status, answer)
 				}
 			}
