@@ -333,8 +333,9 @@ func githostPact(t *testing.T) contracts.ConsumerPact {
 	)
 }
 
-// releasePact is what the bump dispatch and the memory-limit triggers (qits-3831)
-// use of qits-release: a repository's open requests, the ask for one, whose
+// releasePact is what the keep-set reads of qits-release, a project's open requests
+// (qits-5370), and what the bump dispatch and the memory-limit triggers (qits-3831)
+// use of it: a repository's open requests, the ask for one, whose
 // qualified id both store, and the memory-limit ask on it, of which only the status is read
 // (202 taken, 409 why not).
 //
@@ -361,6 +362,26 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 				l := client(base).ListRequests(ctx, op.Params["repoId"])
 				if !l.Readable || len(l.Requests) != 1 || l.Requests[0].ID == "" || !l.Requests[0].Open || l.Requests[0].Placed {
 					return fmt.Errorf("the listing reads %+v", l)
+				}
+				return nil
+			},
+		}
+	}
+	// The folds whose pins the keep-set holds (qits-5370).
+	folds := func(operation string) contracts.GoldenRow {
+		return contracts.GoldenRow{
+			Trigger:     contracts.OnOperation(operation),
+			State:       "a release request whose running build step counted a part of its tests",
+			OperationID: "listProjectReleaseRequests",
+			Client:      peersGetClient,
+			Consumes:    []string{"requests[].qualifiedId", "requests[].repoName", "requests[].state", "requests[].mergedSha"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				l, err := client(base).ProjectRequests(ctx, op.Params["projectId"])
+				if err != nil {
+					return err
+				}
+				if len(l) != 1 || l[0].QualifiedID == "" || l[0].Repository == "" || l[0].State == "" || l[0].MergedSha == "" {
+					return fmt.Errorf("the project's listing reads %+v", l)
 				}
 				return nil
 			},
@@ -398,6 +419,8 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 		listing(contracts.OnOperation("getBumpStanding")),
 		listing(dispatch),
 		listing(deployed),
+		folds("listDependencyPins"),
+		folds("listImagePins"),
 		contracts.GoldenRow{
 			Trigger:     dispatch,
 			State:       bumpState,

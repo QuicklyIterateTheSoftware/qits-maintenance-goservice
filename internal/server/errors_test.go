@@ -26,6 +26,8 @@ func TestInventoryStatus(t *testing.T) {
 		{"deployments unanswered", fmt.Errorf("wrapped: %w", inventory.ErrDeploymentsUnanswered), http.StatusServiceUnavailable},
 		{"system unanswered", &deployedpacts.DomainError{Kind: deployedpacts.ErrSystemDown, Message: "system 502"}, http.StatusServiceUnavailable},
 		{"unrecorded deployment", &inventory.DomainError{Kind: inventory.ErrUnrecordedDeployment, Message: "unrecorded"}, http.StatusServiceUnavailable},
+		{"release unanswered", &inventory.DomainError{Kind: inventory.ErrReleaseUnanswered, Message: "release 502"}, http.StatusServiceUnavailable},
+		{"open fold unread", &inventory.DomainError{Kind: inventory.ErrFoldUnread, Message: "fold 404"}, http.StatusServiceUnavailable},
 		{"anything else", errors.New("db exploded"), 0},
 	} {
 		if got := inventoryStatus(c.err); got != c.status {

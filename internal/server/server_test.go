@@ -251,6 +251,30 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 		}
 	})
 
+	// The clean-up deletes nothing while an open request's pins are unknown (qits-5370).
+	t.Run("an open release request nobody can read", func(t *testing.T) {
+		defer env.Peers.Reset()
+		const listing = "/release/api/projects/qits/release-requests"
+		for body, says := range map[string]string{
+			"not json": "project qits",
+			`{"requests":[{"qualifiedId":"cs-rr-1","repoName":"` + repoName + `","state":"READY","mergedSha":"` + headSHA + `"}]}`: "cs-rr-1",
+		} {
+			env.Peers.Answer(listing, body)
+			for _, path := range []string{"/maintenance/api/pins", "/maintenance/api/pins/images"} {
+				status, answer := reader.get(path)
+				if status != http.StatusServiceUnavailable || !strings.Contains(message(t, answer), says) {
+					t.Fatalf("%s: %d %s", path, status, answer)
+				}
+			}
+		}
+		env.Peers.Answer("/git/qits/"+repoName+"/tree/"+headSHA+"?recursive=true", `{"entries":[{"path":"go.mod","type":"blob","sha":"b1"}]}`)
+		env.Peers.AnswerBytes("/git/qits/"+repoName+"/blob/"+headSHA+"/go.mod", []byte("module x\n\nrequire qits.wohlben.eu/qits-lib v0.1.2\n"))
+		status, answer := reader.get("/maintenance/api/pins")
+		if status != http.StatusOK || !strings.Contains(string(answer), "the open release request cs-rr-1") || !strings.Contains(string(answer), "v0.1.2") {
+			t.Fatalf("%d %s", status, answer)
+		}
+	})
+
 	// qits-orchestrator retries a 503 of the keep-set, not a 500 (qits-4737).
 	t.Run("qits-system answering garbage", func(t *testing.T) {
 		env.Peers.Answer("/system/api/pins", "not json")

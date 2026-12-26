@@ -19,6 +19,7 @@ import (
 	"qits.wohlben.eu/qits-integrations-golib/httpx"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/sbom"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/scan"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
@@ -873,6 +874,31 @@ func TestListRequests(t *testing.T) {
 		if got := newPeer(t, map[string]reply{route: rep}).client().ListRequests(ctx, "repo-1"); got.Readable {
 			t.Errorf("%+v: readable", rep)
 		}
+	}
+}
+
+func TestProjectRequests(t *testing.T) {
+	const route = "GET /release/api/projects/qits/release-requests"
+	got, err := newPeer(t, map[string]reply{route: {body: `{"requests":[
+		{"qualifiedId":"a-rr-1","repoName":"a","state":"FOLDED","mergedSha":"beef"},
+		{"qualifiedId":"b-rr-1","repoName":null,"state":"PENDING","mergedSha":null}]}`}}).client().ProjectRequests(ctx, "qits")
+	want := []inventory.ReleaseRequest{
+		{QualifiedID: "a-rr-1", Repository: "a", State: "FOLDED", MergedSha: "beef"}, {QualifiedID: "b-rr-1", State: "PENDING"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	for _, rep := range []reply{{status: 500}, {body: `nope`}, {body: `{}`}} {
+		if got, err := newPeer(t, map[string]reply{route: rep}).client().ProjectRequests(ctx, "qits"); err == nil {
+			t.Errorf("%+v reads %+v", rep, got)
+		}
+	}
+	if _, err := (&Client{HTTP: http.DefaultClient}).ProjectRequests(ctx, "qits"); err == nil {
+		t.Error("no URL: want an error")
+	}
+	down := newPeer(t, nil)
+	down.srv.Close()
+	if _, err := down.client().ProjectRequests(ctx, "qits"); err == nil {
+		t.Error("unreachable: want an error")
 	}
 }
 

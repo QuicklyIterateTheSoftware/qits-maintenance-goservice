@@ -196,7 +196,9 @@ func inventoryStatus(err error) int {
 		errors.Is(err, inventory.ErrEmptyImageKeepSet),
 		errors.Is(err, inventory.ErrDeploymentsUnanswered),
 		errors.Is(err, deployedpacts.ErrSystemDown), // the keep-set names the deployed pacts
-		errors.Is(err, inventory.ErrUnrecordedDeployment):
+		errors.Is(err, inventory.ErrUnrecordedDeployment),
+		errors.Is(err, inventory.ErrReleaseUnanswered),
+		errors.Is(err, inventory.ErrFoldUnread):
 		return http.StatusServiceUnavailable
 	}
 	return 0

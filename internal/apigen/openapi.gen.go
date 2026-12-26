@@ -1176,8 +1176,10 @@ func ListDependencyPins200(body PinSourceDto) ListDependencyPinsAnswer {
 }
 
 // ListDependencyPins503 answers 503. The answer would not be complete: the inventory holds no
-// repository at all, the deployed versions could not be read, or a deployed or rollback
-// release of a repository this inventory holds is not in the release ledger
+// repository at all, the deployed versions could not be read, a deployed or rollback release
+// of a repository this inventory holds is not in the release ledger, qits-release did not
+// list the open release requests, or the manifests of an open request's fold could not be
+// read (the message names the request); a fold still being read is there on a later call
 func ListDependencyPins503(body Message) ListDependencyPinsAnswer {
 	return ListDependencyPinsAnswer{apicall.JSON(503, body)}
 }

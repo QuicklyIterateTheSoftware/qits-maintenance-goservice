@@ -1650,6 +1650,12 @@ paths:
   /maintenance/api/pins:
     get:
       summary: Every internal artifact version the platform's manifests still pin
+      description: "What a clean-up must keep: the pins of every repository's main, of every release\
+        \ not on main yet, of every deployed or rollback release, and of the commit every open\
+        \ release request would release (qits-5370), with the images and daemons a pinned package\
+        \ carries and the pacts of what is deployed. A request is open until it is FINALIZED,\
+        \ WITHDRAWN or OBSOLETE; one that has not folded yet pins nothing. via says what holds a\
+        \ pin that is not main's own, such as 'the open release request qprgs-rr-248'."
       operationId: listDependencyPins
       responses:
         "200":
@@ -1660,8 +1666,11 @@ paths:
                 $ref: "#/components/schemas/PinSourceDto"
         "503":
           description: "The answer would not be complete: the inventory holds no repository\
-            \ at all, the deployed versions could not be read, or a deployed or rollback\
-            \ release of a repository this inventory holds is not in the release ledger"
+            \ at all, the deployed versions could not be read, a deployed or rollback\
+            \ release of a repository this inventory holds is not in the release ledger,\
+            \ qits-release did not list the open release requests, or the manifests of\
+            \ an open request's fold could not be read (the message names the request);\
+            \ a fold still being read is there on a later call"
           content:
             application/json:
               schema:
@@ -1683,6 +1692,8 @@ paths:
   /maintenance/api/pins/images:
     get:
       summary: Every external docker image tag the platform's manifests still pin
+      description: "The external images the manifests of every repository's main name, and those of\
+        \ the commit every open release request would release (qits-5370)."
       operationId: listImagePins
       responses:
         "200":

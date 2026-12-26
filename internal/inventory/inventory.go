@@ -4,12 +4,14 @@
 package inventory
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -121,6 +123,9 @@ type Service struct {
 	Deployed      DeployedReader
 	DeployedPacts DeployedPactsSource
 	Heal          ReleaseLedgerHealer
+	// Folds reads what the open release requests would release, so nothing
+	// they pin is deleted while they wait (qits-5370). Nil reads none.
+	Folds *OpenFolds
 	// Published reads the registries' published versions, so the pending
 	// counts resolve shared Maven properties and pact adoptions as bump does
 	// (qits-4318). Nil makes no lookups.
@@ -515,7 +520,11 @@ func (s Service) Pins(ctx context.Context) (PinSourceDTO, error) {
 		})
 	}
 
-	var pins []ArtifactPinDTO
+	folds, err := s.openFolds(ctx, repos)
+	if err != nil {
+		return PinSourceDTO{}, err
+	}
+	pins := foldPins(folds)
 	internalPins, err := s.Q.ListInternalRegistryPins(ctx)
 	if err != nil {
 		return PinSourceDTO{}, err
@@ -633,6 +642,10 @@ func (s Service) Images(ctx context.Context) ([]ImagePinDTO, error) {
 			Message: "inventory is empty: no repository has been scanned yet",
 		}
 	}
+	folds, err := s.openFolds(ctx, repos)
+	if err != nil {
+		return nil, err
+	}
 	imgRows, err := s.Q.ListExternalDockerImages(ctx)
 	if err != nil {
 		return nil, err
@@ -658,6 +671,14 @@ func (s Service) Images(ctx context.Context) ([]ImagePinDTO, error) {
 	for _, r := range imgRows {
 		out = append(out, ImagePinDTO{Name: r.Name, Version: r.Version})
 	}
+	for _, img := range foldImages(folds) {
+		if !slices.Contains(out, img) {
+			out = append(out, img)
+		}
+	}
+	slices.SortFunc(out, func(a, b ImagePinDTO) int {
+		return cmp.Or(cmp.Compare(a.Name, b.Name), cmp.Compare(a.Version, b.Version))
+	})
 	return out, nil
 }
 

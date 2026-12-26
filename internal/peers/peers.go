@@ -23,6 +23,7 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/deployedpacts"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/inventory"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memlimit"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/memtrigger"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
@@ -938,6 +939,41 @@ func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestLi
 		})
 	}
 	return bump.RequestListing{Readable: true, Requests: out}
+}
+
+// ProjectRequests implements inventory.ReleaseRequestSource with GET
+// /release/api/projects/{projectId}/release-requests, the project named by its
+// slug: every open request and the last few finalized ones.
+func (c *Client) ProjectRequests(ctx context.Context, project string) ([]inventory.ReleaseRequest, error) {
+	if c.Cfg.ReleaseURL == "" {
+		return nil, errors.New("qits-release URL is not configured")
+	}
+	u := fmt.Sprintf("%s/release/api/projects/%s/release-requests", c.Cfg.ReleaseURL, url.PathEscape(project))
+	status, body, err := c.get(ctx, u)
+	if err != nil {
+		return nil, fmt.Errorf("qits-release unreachable: %w", err)
+	}
+	if status < 200 || status >= 300 {
+		return nil, fmt.Errorf("qits-release answered %d", status)
+	}
+	var doc struct {
+		Requests []struct {
+			QualifiedID string `json:"qualifiedId"`
+			RepoName    string `json:"repoName"`
+			State       string `json:"state"`
+			MergedSha   string `json:"mergedSha"`
+		} `json:"requests"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Requests == nil {
+		return nil, errors.New("qits-release answer carries no 'requests' array")
+	}
+	out := make([]inventory.ReleaseRequest, 0, len(doc.Requests))
+	for _, r := range doc.Requests {
+		out = append(out, inventory.ReleaseRequest{
+			QualifiedID: r.QualifiedID, Repository: r.RepoName, State: r.State, MergedSha: r.MergedSha,
+		})
+	}
+	return out, nil
 }
 
 // RequestMainOnly asks qits-release for a LOWEST-priority main-only release request carrying changes.

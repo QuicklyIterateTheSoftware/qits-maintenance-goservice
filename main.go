@@ -245,6 +245,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Deployed:      peerClient,
 		DeployedPacts: deployedPactsSvc,
 		Heal:          scan.NewHealer(scanSvc),
+		Folds:         inventory.NewOpenFolds(peerClient, scanSvc),
 		Published:     peerClient,
 		Log:           log,
 	}

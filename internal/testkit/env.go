@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"sync"
 	"testing"
 	"time"
@@ -117,6 +118,8 @@ type FakePeers struct {
 	routes map[string]ScriptedResponse
 }
 
+var projectRequests = regexp.MustCompile(`^/release/api/projects/[^/]+/release-requests$`)
+
 // NewFakePeers starts a FakePeers server for t.
 func NewFakePeers(t testing.TB) *FakePeers {
 	t.Helper()
@@ -140,6 +143,10 @@ func (f *FakePeers) serve(w http.ResponseWriter, r *http.Request) {
 		resp, ok = f.routes[r.URL.Path]
 	}
 	f.mu.RUnlock()
+	if !ok && projectRequests.MatchString(r.URL.Path) {
+		// The keep-set asks for every project a test seeds: none has an open request.
+		resp, ok = ScriptedResponse{ContentType: "application/json", Body: []byte(`{"requests":[]}`)}, true
+	}
 	if !ok {
 		http.Error(w, "unscripted peer path: "+full, http.StatusNotFound)
 		return
@@ -359,6 +366,7 @@ func Start(t *testing.T) *Env {
 		Graph:         graphSvc,
 		Deployed:      peerClient,
 		DeployedPacts: deployedPactsSvc,
+		Folds:         inventory.NewOpenFolds(peerClient, scanSvc),
 		Log:           log,
 	}
 	bumpDispatcher := &bump.Dispatcher{

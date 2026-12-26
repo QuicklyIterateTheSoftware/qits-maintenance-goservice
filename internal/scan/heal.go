@@ -101,19 +101,9 @@ func (s Service) recordTaggedRelease(ctx context.Context, project, repo, tagVers
 // pins in one transaction: a release row without its pins is what blinds the
 // heal, so either both land or neither does.
 func (s Service) recordReleaseAt(ctx context.Context, project, repo, ver, sha string, occurredAt time.Time) error {
-	tree, err := s.GitHost.ListTree(ctx, project, repo, sha)
-	if err != nil {
-		return err
-	}
-	gitlinks := make(map[string]string)
-	for _, te := range tree {
-		if te.Type == "commit" && te.Sha != "" {
-			gitlinks[te.Path] = te.Sha
-		}
-	}
 	// A manifest the tree lists but githost does not serve fails the record
 	// rather than storing a release with fewer pins than it carries.
-	parsedPins, err := s.readManifests(ctx, project, repo, sha, tree, gitlinks, nil)
+	parsedPins, err := s.pinsAt(ctx, project, repo, sha)
 	if err != nil {
 		return err
 	}

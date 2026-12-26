@@ -825,8 +825,7 @@ func (s Service) scanRepository(ctx context.Context, entry CatalogEntry, catalog
 			Kind:         p.Kind,
 			Location:     p.Location,
 		})
-		if (p.Kind == pending.KindInternal && p.Ecosystem != version.EcosystemGitlink) ||
-			(p.Kind == pending.KindExternal && p.Ecosystem == version.EcosystemDocker) {
+		if keptArtifact(p) {
 			_ = s.Q.InsertMainPin(ctx, store.InsertMainPinParams{
 				ID:           uuid.NewString(),
 				Repository:   entry.Name,
@@ -1086,7 +1085,12 @@ func (s Service) recordGitlinkNpmPins(ctx context.Context, entry CatalogEntry, p
 		}
 		var tree []gitlinkTreePin
 		if unclear == nil {
-			tree, ok = s.gitlinkTree(ctx, repository, gitlinkPath, sub, sha)
+			var err error
+			tree, err = s.gitlinkTree(ctx, repository, sub, sha)
+			if ok = err == nil; !ok && s.Log != nil {
+				s.Log.Warn("a gitlinked submodule's tree could not be read; the npm pins it reached last time are kept",
+					"repository", repository, "gitlink", gitlinkPath, "submodule", submodule, "sha", sha, "error", err)
+			}
 		} else if s.Log != nil {
 			s.Log.Warn("a gitlinked submodule's repository is not clear; the npm pins it reached last time are kept",
 				"repository", repository, "gitlink", gitlinkPath, "submodule", submodule, "error", unclear)
@@ -1142,39 +1146,29 @@ func (s Service) recordGitlinkNpmPins(ctx context.Context, entry CatalogEntry, p
 }
 
 // gitlinkTree is the submodule's npm pins at sha: cached, or read and cached.
-// False is a tree that could not be read, which is not cached.
-func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string, sub CatalogEntry, sha string) ([]gitlinkTreePin, bool) {
+// A tree that could not be read is an error and is not cached.
+func (s Service) gitlinkTree(ctx context.Context, repository string, sub CatalogEntry, sha string) ([]gitlinkTreePin, error) {
 	cached, err := s.Q.GetGitlinkTree(ctx, store.GetGitlinkTreeParams{Submodule: sub.Name, Sha: sha})
 	switch {
 	case err == nil:
 		var out []gitlinkTreePin
 		if jerr := json.Unmarshal([]byte(cached.Pins), &out); jerr == nil {
-			return out, true
+			return out, nil
 		}
 		// A cache row that cannot be read is read again from the tree.
 	case !errors.Is(err, pgx.ErrNoRows):
-		if s.Log != nil {
-			s.Log.Warn("the gitlink tree cache could not be read", "repository", repository, "gitlink", gitlinkPath, "submodule", sub.Name, "sha", sha, "error", err)
-		}
-		return nil, false
-	}
-	unreadable := func(err error) ([]gitlinkTreePin, bool) {
-		if s.Log != nil {
-			s.Log.Warn("a gitlinked submodule's tree could not be read; the npm pins it reached last time are kept",
-				"repository", repository, "gitlink", gitlinkPath, "submodule", sub.Name, "sha", sha, "error", err)
-		}
-		return nil, false
+		return nil, fmt.Errorf("the gitlink tree cache could not be read: %w", err)
 	}
 	if sub.ProjectSlug == "" {
-		return unreadable(errors.New("the catalog names no project for it"))
+		return nil, errors.New("the catalog names no project for it")
 	}
 	tree, err := s.GitHost.ListTree(ctx, sub.ProjectSlug, sub.Name, sha)
 	if err != nil {
-		return unreadable(err)
+		return nil, err
 	}
 	cfg, readErr, parseErr := s.maintenanceConfig(ctx, sub.ProjectSlug, sub.Name, sha)
 	if readErr != nil {
-		return unreadable(readErr)
+		return nil, readErr
 	}
 	if parseErr != nil && s.Log != nil {
 		s.Log.Warn("a gitlinked submodule's maintenance.yml cannot be read; nothing is ignored",
@@ -1187,7 +1181,7 @@ func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string
 	}
 	parsed, err := s.readManifests(ctx, sub.ProjectSlug, sub.Name, sha, tree, nil, ignored)
 	if err != nil {
-		return unreadable(err)
+		return nil, err
 	}
 	out := []gitlinkTreePin{}
 	for _, p := range parsed {
@@ -1202,7 +1196,7 @@ func (s Service) gitlinkTree(ctx context.Context, repository, gitlinkPath string
 	}); err != nil && s.Log != nil {
 		s.Log.Warn("the gitlink tree could not be cached", "submodule", sub.Name, "sha", sha, "error", err)
 	}
-	return out, true
+	return out, nil
 }
 
 // recordGitlinkLatest sets the repository's gitlink mt_latest row to the
