@@ -359,6 +359,44 @@ func TestParsePackageJSON(t *testing.T) {
 	}
 }
 
+// A range counts as what pnpm-lock.yaml installs (qits-5494).
+func TestParsePackageJSONWithAPnpmLock(t *testing.T) {
+	pkg := `{"dependencies":{"@qits/angular":"2026.1.1","vite":"^8.0.0","linked":"^1.0.0"},"devDependencies":{"@qits/x-golden-masters":"^2026.1226.1"}}`
+	lock := `lockfileVersion: '9.0'
+
+importers:
+
+  .:
+    dependencies:
+      '@qits/angular':
+        specifier: 2026.1.1
+        version: 2026.1.1(@angular/core@22.2.2(rxjs@7.8.2))
+      linked:
+        specifier: ^1.0.0
+        version: link:../linked
+      vite:
+        specifier: ^8.0.0
+        version: 8.3.0
+    devDependencies:
+      '@qits/x-golden-masters':
+        specifier: ^2026.1226.1
+        version: 2026.1227.5
+  other:
+    dependencies:
+      vite:
+        specifier: ^7.0.0
+        version: 7.0.0
+`
+	got := map[string]string{}
+	for _, p := range ParsePackageJSON("package.json", pkg, lock, allRules) {
+		got[p.Name] = p.Version
+	}
+	want := map[string]string{"@qits/angular": "2026.1.1", "vite": "8.3.0", "linked": "1.0.0", "@qits/x-golden-masters": "2026.1227.5"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
 func TestParsePackageJSONMalformed(t *testing.T) {
 	if got := ParsePackageJSON("p.json", "{nope", "", allRules); got != nil {
 		t.Fatalf("got %+v", got)

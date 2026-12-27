@@ -603,7 +603,8 @@ func DedupePins(pins []ParsedPin) []ParsedPin {
 
 // --- package.json + package-lock.json parser ---------------------------------
 
-// ParsePackageJSON extracts npm pins from package.json, resolving ranges via package-lock.json when provided.
+// ParsePackageJSON extracts npm pins from package.json, resolving ranges via the lockfile beside it when
+// provided: the text of a package-lock.json, or of a pnpm-lock.yaml (qits-5494).
 func ParsePackageJSON(manifestPath, pkgContent, lockContent string, rules OwnershipRules) []ParsedPin {
 	var pkg struct {
 		Dependencies    map[string]string `json:"dependencies"`
@@ -667,7 +668,7 @@ func parsePackageLockVersions(lockContent string) map[string]string {
 		} `json:"dependencies"`
 	}
 	if err := json.Unmarshal([]byte(lockContent), &lock); err != nil {
-		return nil
+		return parsePnpmLockVersions(lockContent)
 	}
 	out := make(map[string]string)
 	for path, info := range lock.Packages {
@@ -683,6 +684,36 @@ func parsePackageLockVersions(lockContent string) map[string]string {
 	for name, info := range lock.Dependencies {
 		if info.Version != "" && out[name] == "" {
 			out[name] = info.Version
+		}
+	}
+	return out
+}
+
+// parsePnpmLockVersions are the versions a pnpm-lock.yaml installs for the package.json beside it, its
+// importer ".". A version carries the peers it was resolved with, "1.2.3(react@19.0.0)", and a link or a
+// tarball is no version. Without them a range counts as its lowest version, which is what the clean-up
+// would then keep.
+func parsePnpmLockVersions(lockContent string) map[string]string {
+	type deps map[string]struct {
+		Version string `yaml:"version"`
+	}
+	var lock struct {
+		Importers map[string]struct {
+			Dependencies    deps `yaml:"dependencies"`
+			DevDependencies deps `yaml:"devDependencies"`
+		} `yaml:"importers"`
+	}
+	if err := yaml.Unmarshal([]byte(lockContent), &lock); err != nil {
+		return nil
+	}
+	out := make(map[string]string)
+	root := lock.Importers["."]
+	for _, section := range []deps{root.DevDependencies, root.Dependencies} {
+		for name, info := range section {
+			ver, _, _ := strings.Cut(info.Version, "(")
+			if version.Readable(version.EcosystemNPM, ver) {
+				out[name] = ver
+			}
 		}
 	}
 	return out

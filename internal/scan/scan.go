@@ -1380,8 +1380,11 @@ func (s Service) readManifests(ctx context.Context, project, repo, ref string, t
 			}
 			if content, ok := read(te.Path); ok {
 				lockContent := ""
-				if lockPath := path.Join(path.Dir(te.Path), "package-lock.json"); listed[lockPath] {
-					lockContent, _ = read(lockPath)
+				for _, lock := range []string{"package-lock.json", "pnpm-lock.yaml"} {
+					if lockPath := path.Join(path.Dir(te.Path), lock); listed[lockPath] {
+						lockContent, _ = read(lockPath)
+						break
+					}
 				}
 				parsedPins = append(parsedPins, manifest.ParsePackageJSON(te.Path, content, lockContent, s.Ownership)...)
 			}

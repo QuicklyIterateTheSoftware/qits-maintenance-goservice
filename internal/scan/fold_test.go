@@ -34,6 +34,8 @@ func foldTree(goVersion string) estateTree {
 			"pom.xml":                 pom("", `<dependency><groupId>eu.wohlben.qits</groupId><artifactId>qits-lib</artifactId><version>2.0.0</version></dependency>`),
 			"web/package.json":        `{"dependencies":{"@qits/ui":"^3.0.0"}}`,
 			"web/package-lock.json":   `{"lockfileVersion":3,"packages":{"node_modules/@qits/ui":{"version":"3.1.0"}}}`,
+			"pnpm/package.json":       `{"dependencies":{"@qits/ui":"^3.0.0"}}`,
+			"pnpm/pnpm-lock.yaml":     "importers:\n  .:\n    dependencies:\n      '@qits/ui':\n        specifier: ^3.0.0\n        version: 3.2.0(rxjs@7.8.2)\n",
 			"Dockerfile":              "FROM qits/base:2026.1.1\nFROM alpine:3.20\n",
 			".config/qits/other.yml":  "",
 			"testdata/pkg/Dockerfile": "FROM qits/ignored:1.0.0\n",
@@ -83,6 +85,7 @@ func TestPinsOfAnOpenRequestsFold(t *testing.T) {
 		"go qits.wohlben.eu/qits-release-golden-masters v0.20261225.222822 go.mod",
 		"maven eu.wohlben.qits:qits-lib 2.0.0 pom.xml",
 		"npm @qits/ui 3.1.0 web/package.json",
+		"npm @qits/ui 3.2.0 pnpm/package.json",
 		"npm " + gnInternal + " 1.2.3 " + gnPath + "/package.json, gitlink:" + gnPath + "@" + gnSha,
 	}
 	slices.Sort(fold)
