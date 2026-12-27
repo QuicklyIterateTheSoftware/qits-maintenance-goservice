@@ -9,7 +9,7 @@ require (
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/pact-foundation/pact-go/v2 v2.9.1
 	gopkg.in/yaml.v3 v3.0.1
-	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261226.122213
+	qits.wohlben.eu/qits-artifacts-goservice-golden-masters v0.20261227.23828
 	qits.wohlben.eu/qits-certificates-golden-masters v0.20261225.61051
 	qits.wohlben.eu/qits-deployments-goservice-golden-masters v0.20261225.223029
 	qits.wohlben.eu/qits-events-golden-masters v0.20261226.133632
@@ -18,9 +18,9 @@ require (
 	qits.wohlben.eu/qits-idp-golden-masters v0.20261226.175548
 	qits.wohlben.eu/qits-integrations-golib v0.20261226.213140
 	qits.wohlben.eu/qits-observability-golden-masters v0.20261225.61424
-	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261227.5943
+	qits.wohlben.eu/qits-projects-goservice-golden-masters v0.20261227.30452
 	qits.wohlben.eu/qits-release-golden-masters v0.20261227.11607
-	qits.wohlben.eu/qits-system-golden-masters v0.20261227.11533
+	qits.wohlben.eu/qits-system-golden-masters v0.20261227.23927
 )
 
 require (
