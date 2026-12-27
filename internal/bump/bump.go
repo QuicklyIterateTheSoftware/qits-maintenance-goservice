@@ -65,6 +65,7 @@ type ListedRequest struct {
 	Open     bool
 	InFlight bool
 	Placed   bool
+	OpenedAt time.Time // zero when it is not known
 }
 
 // RequestListing is the response of listing a repository's release requests.
@@ -435,6 +436,10 @@ type rescan struct {
 // asked for again: a scan can fail.
 const RescanAgain = 10 * time.Minute
 
+// Opening is how long after its opening a release request still takes new
+// pact states alone. Later they would only start its build over (qits-5536).
+const Opening = 2 * time.Minute
+
 func (d *Dispatcher) now() time.Time {
 	if d.Clock != nil {
 		return d.Clock().UTC()
@@ -668,8 +673,8 @@ func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository,
 // qits-3381/qits-3382 moved it to qits-release. A release in flight is not
 // asked: its tag is cut. The ask is remembered on the request, so the same
 // list is asked once; a newer list (an upstream released) is asked again,
-// and qits-release runs the bump again with it. Newer pact states alone are
-// not asked again: they would start the request over. No CI room is needed, as no
+// and qits-release runs the bump again with it. Pact states alone are asked
+// for only while the request opens, and once: they would start it over. No CI room is needed, as no
 // request opens.
 func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Candidate) {
 	for _, c := range candidates {
@@ -692,6 +697,9 @@ func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Can
 			}
 		}
 		if open == nil {
+			continue
+		}
+		if len(withoutPactStates(c.Changes)) == 0 && !open.OpenedAt.IsZero() && now.Sub(open.OpenedAt) > Opening {
 			continue
 		}
 		// A memo from before qits-4926 has the request's UUID as its key and is

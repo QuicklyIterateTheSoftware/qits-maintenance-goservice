@@ -866,6 +866,8 @@ type listedRequestRow struct {
 	Placed        bool   `json:"placed"`
 	PublishStatus string `json:"publishStatus"`
 	DeployStatus  string `json:"deployStatus"`
+	// CreatedAt is when the request was opened.
+	CreatedAt time.Time `json:"createdAt"`
 	// Placement.Node is the name of the target holding the request's work
 	// volume (or running its step): a request with one is placed on a node. It
 	// is null too when qits-release does not know the target's name; the request
@@ -936,6 +938,7 @@ func (c *Client) ListRequests(ctx context.Context, repoID string) bump.RequestLi
 			Open:     openRequestStates[st],
 			InFlight: st == "RELEASED" && !r.failed(),
 			Placed:   r.Placed || (r.Placement != nil && r.Placement.Node != nil && strings.TrimSpace(*r.Placement.Node) != ""),
+			OpenedAt: r.CreatedAt,
 		})
 	}
 	return bump.RequestListing{Readable: true, Requests: out}

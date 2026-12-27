@@ -284,3 +284,68 @@ func TestNoAskWhenBumpsAreOff(t *testing.T) {
 		t.Fatalf("want no ask, got %d", len(rel.asks))
 	}
 }
+
+// Pact states that come after the request has opened wait for the next one;
+// an owed change is still asked for, and takes them along.
+func TestLatePactStatesDoNotStartAnOpenRequestOver(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.OpenDB(t))
+	owed(t, q, "2026.1201.1") // what is pinned: nothing is owed
+	pin(t, q)
+	if err := q.InsertPin(ctx, store.InsertPinParams{ID: uuid.NewString(), Repository: "app-svc", ManifestPath: "pom.xml", Ecosystem: "maven",
+		Name: "eu.wohlben.qits:up-golden-masters", Version: "2026.1201.1", Kind: "INTERNAL", Location: "property:states.version"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.UpsertLatest(ctx, store.UpsertLatestParams{ID: uuid.NewString(), Ecosystem: "maven",
+		Name: "eu.wohlben.qits:up-golden-masters", Latest: ptr("2026.1210.1"), CheckedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	openID := uuid.NewString()
+	rel := &fakeRelease{
+		listing: bump.RequestListing{Readable: true, Requests: []bump.ListedRequest{{ID: openID, State: "FOLDED", Open: true, OpenedAt: now.Add(-bump.Opening - time.Second)}}},
+		answer:  bump.RequestOutcome{Outcome: "REQUESTED", RequestID: openID, Placement: "JOINED"},
+	}
+	d := dispatcher(q, rel, &now)
+	tick := func() {
+		t.Helper()
+		if _, err := d.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tick(); len(rel.asks)+len(rel.opens) != 0 {
+		t.Fatalf("asks %+v, opens %+v, want none", rel.asks, rel.opens)
+	}
+	owed(t, q, "2026.1211.1")
+	now = now.Add(2 * time.Minute)
+	if tick(); len(rel.asks) != 1 || len(rel.asks[0].changes) != 2 {
+		t.Fatalf("asks = %+v, want one with both changes", rel.asks)
+	}
+}
+
+// While the request opens, pact states alone still go in.
+func TestAnOpeningRequestTakesPactStates(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.OpenDB(t))
+	owed(t, q, "2026.1201.1")
+	if err := q.InsertPin(ctx, store.InsertPinParams{ID: uuid.NewString(), Repository: "app-svc", ManifestPath: "pom.xml", Ecosystem: "maven",
+		Name: "eu.wohlben.qits:up-golden-masters", Version: "2026.1201.1", Kind: "INTERNAL", Location: "property:states.version"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.UpsertLatest(ctx, store.UpsertLatestParams{ID: uuid.NewString(), Ecosystem: "maven",
+		Name: "eu.wohlben.qits:up-golden-masters", Latest: ptr("2026.1210.1"), CheckedAt: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	openID := uuid.NewString()
+	rel := &fakeRelease{
+		listing: bump.RequestListing{Readable: true, Requests: []bump.ListedRequest{{ID: openID, State: "FOLDED", Open: true, OpenedAt: now.Add(-time.Minute)}}},
+		answer:  bump.RequestOutcome{Outcome: "REQUESTED", RequestID: openID, Placement: "JOINED"},
+	}
+	if _, err := dispatcher(q, rel, &now).Tick(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(rel.asks) != 1 {
+		t.Fatalf("asks = %+v, want one", rel.asks)
+	}
+}

@@ -355,12 +355,12 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			State:       "a folded release request with two branches",
 			OperationID: "listRepositoryReleaseRequests",
 			Client:      peersGetClient,
-			Consumes: []string{"requests[].qualifiedId", "requests[].state", "requests[].placement.node",
+			Consumes: []string{"requests[].qualifiedId", "requests[].state", "requests[].createdAt", "requests[].placement.node",
 				"requests[].pipeline.phases[].phase", "requests[].pipeline.phases[].state"},
 			AnyLength: []string{"requests[].pipeline.phases"},
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				l := client(base).ListRequests(ctx, op.Params["repoId"])
-				if !l.Readable || len(l.Requests) != 1 || l.Requests[0].ID == "" || !l.Requests[0].Open || l.Requests[0].Placed {
+				if !l.Readable || len(l.Requests) != 1 || l.Requests[0].ID == "" || !l.Requests[0].Open || l.Requests[0].Placed || l.Requests[0].OpenedAt.IsZero() {
 					return fmt.Errorf("the listing reads %+v", l)
 				}
 				return nil

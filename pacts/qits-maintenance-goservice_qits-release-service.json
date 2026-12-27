@@ -170,6 +170,7 @@
           "content": {
             "requests": [
               {
+                "createdAt": "2026-01-01T00:00:00Z",
                 "pipeline": {
                   "phases": [
                     {
@@ -203,6 +204,15 @@
                   "match": "type",
                   "max": 1,
                   "min": 1
+                }
+              ]
+            },
+            "$.requests[*].createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
                 }
               ]
             },
@@ -825,6 +835,7 @@
           "content": {
             "requests": [
               {
+                "createdAt": "2026-01-01T00:00:00Z",
                 "pipeline": {
                   "phases": [
                     {
@@ -858,6 +869,15 @@
                   "match": "type",
                   "max": 1,
                   "min": 1
+                }
+              ]
+            },
+            "$.requests[*].createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
                 }
               ]
             },
@@ -974,6 +994,7 @@
           "content": {
             "requests": [
               {
+                "createdAt": "2026-01-01T00:00:00Z",
                 "pipeline": {
                   "phases": [
                     {
@@ -1007,6 +1028,15 @@
                   "match": "type",
                   "max": 1,
                   "min": 1
+                }
+              ]
+            },
+            "$.requests[*].createdAt": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(:\\d{2}(\\.\\d{1,9})?)?(Z|[+-]\\d{2}:?\\d{2})$"
                 }
               ]
             },

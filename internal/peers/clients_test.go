@@ -845,7 +845,7 @@ func TestReadCIRoom(t *testing.T) {
 func TestListRequests(t *testing.T) {
 	const route = "GET /release/api/repositories/repo-1/release-requests"
 	rows := `[
-		{"qualifiedId":"a","state":"pending","placed":true},
+		{"qualifiedId":"a","state":"pending","placed":true,"createdAt":"2026-12-27T16:10:41.433450Z"},
 		{"qualifiedId":"b","state":"FOLDED"},{"qualifiedId":"c","state":"READY"},{"qualifiedId":"d","state":"CONFLICTED"},{"qualifiedId":"e","state":"REJECTED"},
 		{"qualifiedId":"f","state":"RELEASED"},
 		{"qualifiedId":"g","state":"RELEASED","publishStatus":"failed"},
@@ -866,7 +866,7 @@ func TestListRequests(t *testing.T) {
 				t.Errorf("%s = %+v, want open %v inFlight %v", r.ID, r, w[0], w[1])
 			}
 		}
-		if !got.Requests[0].Placed || got.Requests[0].State != "PENDING" {
+		if !got.Requests[0].Placed || got.Requests[0].State != "PENDING" || got.Requests[0].OpenedAt.Unix() != 1798387841 {
 			t.Errorf("first = %+v", got.Requests[0])
 		}
 	}
