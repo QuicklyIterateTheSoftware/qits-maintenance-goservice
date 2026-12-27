@@ -1299,7 +1299,9 @@ paths:
         summary: "List the owed version bumps: every repository owed a bump, whether a
           release request carries it (HELD), it waits on other owed repositories (BLOCKED,
           or CYCLE when they wait on each other), or it waits for room (READY), and what
-          its bump moves."
+          its bump moves. Also lists the repositories where only pact states moved
+          (NEXT_RELEASE): they are not owed a bump, and their next release request
+          carries it."
         notes:
         - --project and --repository leave only the matching repositories. The sentence
           after the table is the dispatcher's own and speaks of the whole platform.

@@ -126,6 +126,50 @@ func TestOpenRequestIsAskedForItsOwedBump(t *testing.T) {
 	}
 }
 
+// An open request is asked for pact states once; newer ones do not start it over.
+func TestOpenRequestIsAskedForPactStatesOnce(t *testing.T) {
+	ctx := context.Background()
+	q := store.New(testkit.OpenDB(t))
+	states := func(latest string) {
+		if err := q.UpsertLatest(ctx, store.UpsertLatestParams{ID: uuid.NewString(), Ecosystem: "maven",
+			Name: "eu.wohlben.qits:up-golden-masters", Latest: ptr(latest), CheckedAt: time.Now()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owed(t, q, "2026.1210.1")
+	states("2026.1210.1")
+	if err := q.InsertPin(ctx, store.InsertPinParams{ID: uuid.NewString(), Repository: "app-svc", ManifestPath: "pom.xml",
+		Ecosystem: "maven", Name: "eu.wohlben.qits:up-golden-masters", Version: "2026.1201.1", Kind: "INTERNAL",
+		Location: "property:up.version"}); err != nil {
+		t.Fatal(err)
+	}
+	openID := uuid.NewString()
+	rel := &fakeRelease{
+		listing: bump.RequestListing{Readable: true, Requests: []bump.ListedRequest{{ID: openID, State: "PENDING", Open: true}}},
+		answer:  bump.RequestOutcome{Outcome: "REQUESTED", RequestID: openID, Placement: "JOINED"},
+	}
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	d := dispatcher(q, rel, &now)
+	tick := func(want int, what string) {
+		t.Helper()
+		if _, err := d.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if len(rel.asks) != want || len(rel.opens) != 0 {
+			t.Fatalf("%s: asks %+v opens %+v", what, rel.asks, rel.opens)
+		}
+		now = now.Add(2 * time.Minute)
+	}
+	tick(1, "the open request takes the pact states")
+	states("2026.1211.1")
+	tick(1, "newer pact states")
+	pin(t, q)
+	tick(2, "an owed change beside them")
+	if len(rel.asks[1].changes) != 2 {
+		t.Fatalf("changes = %+v", rel.asks[1].changes)
+	}
+}
+
 // The request the dispatcher opened keeps its memo when it is asked again.
 func TestAskKeepsTheMainOnlyMemo(t *testing.T) {
 	ctx := context.Background()

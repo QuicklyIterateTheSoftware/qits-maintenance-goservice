@@ -94,12 +94,41 @@ type ReleaseClient interface {
 
 // --- BumpOrder ---------------------------------------------------------------
 
-// Candidate is one repository owed a bump.
+// Candidate is one repository with a bump to make.
 type Candidate struct {
 	Repository string
 	Group      string
 	Changes    []pending.Change
 	Held       bool
+	// NextRelease: only pact states moved and no release request is open. The
+	// bump is not owed: it opens no request, and the next request that somebody
+	// opens carries it.
+	NextRelease bool
+}
+
+// isPactStates tells a package of recorded pact states (golden masters) by its name.
+func isPactStates(name string) bool { return strings.HasSuffix(name, "golden-masters") }
+
+// withoutPactStates are the changes that are owed: all but the pact states.
+func withoutPactStates(changes []pending.Change) []pending.Change {
+	out := make([]pending.Change, 0, len(changes))
+	for _, c := range changes {
+		if !isPactStates(c.Name) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// owedOf are the candidates that are owed a bump.
+func owedOf(candidates []Candidate) []Candidate {
+	out := make([]Candidate, 0, len(candidates))
+	for _, c := range candidates {
+		if !c.NextRelease {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // Pick is a candidate chosen for dispatch.
@@ -109,7 +138,7 @@ type Pick struct {
 	CycleBroken bool
 }
 
-// OrderedStanding is one candidate's standing classification (READY, HELD, BLOCKED, CYCLE).
+// OrderedStanding is one candidate's standing classification (READY, HELD, BLOCKED, CYCLE, NEXT_RELEASE).
 type OrderedStanding struct {
 	Candidate Candidate
 	Reason    string
@@ -118,6 +147,7 @@ type OrderedStanding struct {
 
 // NextUpTo selects up to limit candidates (READY first, then at most 1 knot cycle-break).
 func NextUpTo(candidates []Candidate, producers map[string]string, limit int) []Pick {
+	candidates = owedOf(candidates)
 	if limit <= 0 || len(candidates) == 0 {
 		return nil
 	}
@@ -155,11 +185,11 @@ func NextUpTo(candidates []Candidate, producers map[string]string, limit int) []
 	return picks
 }
 
-// Standing classifies every candidate as READY, HELD, BLOCKED, or CYCLE.
+// Standing classifies every candidate as READY, HELD, BLOCKED, CYCLE, or NEXT_RELEASE.
 func Standing(candidates []Candidate, producers map[string]string) []OrderedStanding {
 	owed := make(map[string]bool, len(candidates))
 	held := make(map[string]bool)
-	for _, c := range candidates {
+	for _, c := range owedOf(candidates) {
 		owed[c.Repository] = true
 		if c.Held {
 			held[c.Repository] = true
@@ -173,6 +203,8 @@ func Standing(candidates []Candidate, producers map[string]string) []OrderedStan
 		bl := blockers[c.Repository]
 		reason := "READY"
 		switch {
+		case c.NextRelease:
+			reason, bl = "NEXT_RELEASE", []string{}
 		case c.Held:
 			reason = "HELD"
 		case len(bl) > 0 && inClosedKnot[c.Repository]:
@@ -193,7 +225,8 @@ func computeBlockers(candidates []Candidate, owed map[string]bool, producers map
 	out := make(map[string][]string, len(candidates))
 	for _, c := range candidates {
 		set := make(map[string]bool)
-		for _, ch := range c.Changes {
+		// Pact states delay nobody: the bump takes the ones published by then.
+		for _, ch := range withoutPactStates(c.Changes) {
 			var pub string
 			if strings.EqualFold(ch.Ecosystem, version.EcosystemGitlink) {
 				pub = ch.Name
@@ -474,7 +507,7 @@ func (d *Dispatcher) Standing(ctx context.Context) (StandingDTO, error) {
 		Capacity: int32Of(dec.capacity),
 		Free:     int32Of(dec.free),
 		CiQueued: int32Of(dec.ciQueued),
-		Owed:     int32(len(candidates)),
+		Owed:     int32(len(owedOf(candidates))),
 		Held:     int32(heldCount),
 		Picks:    picks,
 		Standing: standingEntries,
@@ -635,7 +668,8 @@ func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository,
 // qits-3381/qits-3382 moved it to qits-release. A release in flight is not
 // asked: its tag is cut. The ask is remembered on the request, so the same
 // list is asked once; a newer list (an upstream released) is asked again,
-// and qits-release runs the bump again with it. No CI room is needed, as no
+// and qits-release runs the bump again with it. Newer pact states alone are
+// not asked again: they would start the request over. No CI room is needed, as no
 // request opens.
 func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Candidate) {
 	for _, c := range candidates {
@@ -664,7 +698,7 @@ func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Can
 		// not found, so its request is asked once more.
 		memo, err := d.Q.GetReleaseRequestMemo(ctx, open.ID)
 		known := err == nil
-		if known && memo.Changes != nil && sameChanges(*memo.Changes, c.Changes) {
+		if known && memo.Changes != nil && sameOwed(*memo.Changes, c.Changes) {
 			continue
 		}
 		branch := "main"
@@ -727,6 +761,7 @@ type decision struct {
 }
 
 func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Candidate, producers map[string]string) decision {
+	candidates = owedOf(candidates)
 	if !d.Cfg.BumpEnabled {
 		return decision{outcome: "DISABLED", summary: "qits.maintenance.bump.enabled is false"}
 	}
@@ -995,9 +1030,21 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 			refusedList = append(refusedList, repo.Name)
 			continue
 		}
-		isHeld := d.isHeld(ctx, repo, changes, now)
+		var isHeld, nextRelease bool
+		if len(withoutPactStates(changes)) == 0 {
+			isHeld = d.hasOpenRequest(ctx, repo, now)
+			nextRelease = !isHeld
+		} else {
+			isHeld = d.isHeld(ctx, repo, changes, now)
+		}
 		osPtr := repo.OwedSince
-		if recordStamps && !isHeld && osPtr == nil {
+		if nextRelease {
+			if recordStamps && osPtr != nil {
+				_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: nil})
+			}
+			osPtr = nil
+		}
+		if recordStamps && !isHeld && !nextRelease && osPtr == nil {
 			t := now
 			osPtr = &t
 			_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: osPtr})
@@ -1008,7 +1055,7 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 		}
 		rows = append(rows, assessedRow{
 			repo:      repo,
-			candidate: Candidate{Repository: repo.Name, Group: groupName, Changes: changes, Held: isHeld},
+			candidate: Candidate{Repository: repo.Name, Group: groupName, Changes: changes, Held: isHeld, NextRelease: nextRelease},
 			owedSince: owedSinceMap[repo.Name],
 		})
 	}
@@ -1046,6 +1093,19 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 	return candidates, refusedList, owedSinceMap, nil
 }
 
+// hasOpenRequest tells whether a release request that can still take a bump is open.
+func (d *Dispatcher) hasOpenRequest(ctx context.Context, repo store.MtRepository, now time.Time) bool {
+	if repo.CatalogID == nil || strings.TrimSpace(*repo.CatalogID) == "" {
+		return false
+	}
+	for _, r := range d.cachedListing(ctx, *repo.CatalogID, now).Requests {
+		if r.Open {
+			return true
+		}
+	}
+	return false
+}
+
 func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, changes []pending.Change, now time.Time) bool {
 	if repo.CatalogID == nil || strings.TrimSpace(*repo.CatalogID) == "" {
 		return false
@@ -1069,7 +1129,7 @@ func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, change
 	if errors.Is(err, pgx.ErrNoRows) || err != nil {
 		return false
 	}
-	if newest.Changes == nil || !sameChanges(*newest.Changes, changes) {
+	if newest.Changes == nil || !sameOwed(*newest.Changes, changes) {
 		return false
 	}
 	if newest.WithdrawnAt != nil {
@@ -1206,6 +1266,16 @@ func (d *Dispatcher) producers(ctx context.Context) (map[string]string, error) {
 // in any order. The location is part of what an ask is: the bump step anchors
 // its edit on it, so a pin that moved (FROM:x to arg:Y) is a different ask
 // even when ecosystem, manifest, name and target version are unchanged.
+// sameOwed is sameChanges without the pact states.
+func sameOwed(storedJSON string, current []pending.Change) bool {
+	var stored []pending.Change
+	if err := json.Unmarshal([]byte(storedJSON), &stored); err != nil {
+		return false
+	}
+	raw, err := json.Marshal(withoutPactStates(stored))
+	return err == nil && sameChanges(string(raw), withoutPactStates(current))
+}
+
 func sameChanges(storedJSON string, current []pending.Change) bool {
 	var stored []pending.Change
 	if err := json.Unmarshal([]byte(storedJSON), &stored); err != nil {

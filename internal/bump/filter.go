@@ -26,7 +26,7 @@ type StandingFilter struct {
 // StandingOf is Standing with only the repositories f names. What the
 // dispatcher decides is computed for the platform first, so the outcome, the
 // summary, the capacity and what a bump waits on do not depend on f. Owed and
-// Held count the listed rows. A name nobody knows lists nothing.
+// Held count the listed rows that are owed. A name nobody knows lists nothing.
 func (d *Dispatcher) StandingOf(ctx context.Context, f StandingFilter) (StandingDTO, error) {
 	f.Project, f.Repository = strings.TrimSpace(f.Project), strings.TrimSpace(f.Repository)
 	if f.Project == "" && f.Repository == "" {
@@ -53,7 +53,9 @@ func (d *Dispatcher) StandingOf(ctx context.Context, f StandingFilter) (Standing
 			continue
 		}
 		out.Standing = append(out.Standing, e)
-		out.Owed++
+		if e.Reason != "NEXT_RELEASE" {
+			out.Owed++
+		}
 		if e.Reason == "HELD" {
 			out.Held++
 		}
