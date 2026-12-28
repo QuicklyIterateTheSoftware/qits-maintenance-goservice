@@ -152,8 +152,8 @@
           "content": {
             "pins": [
               {
-                "image": "qits/qits-mirror-node",
-                "version": "frozen-token-2"
+                "image": "qits/qits-mirror-node-go",
+                "version": "2026.1224.1"
               }
             ]
           },
