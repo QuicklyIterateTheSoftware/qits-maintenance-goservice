@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -21,7 +22,6 @@ import (
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
-	"qits.wohlben.eu/qits-maintenance-goservice/internal/version"
 )
 
 // --- DTOs matching GET /maintenance/api/bumps/standing verbatim --------------
@@ -109,6 +109,8 @@ type Candidate struct {
 	// bump is not owed: it opens no request, and the next request that somebody
 	// opens carries it.
 	NextRelease bool
+	// Unread: it is Held only because qits-release did not answer which requests it has.
+	Unread bool
 }
 
 // isPactStates tells a package of recorded pact states (golden masters) by its name.
@@ -232,12 +234,7 @@ func computeBlockers(candidates []Candidate, owed map[string]bool, producers map
 		set := make(map[string]bool)
 		// Pact states delay nobody: the bump takes the ones published by then.
 		for _, ch := range withoutPactStates(c.Changes) {
-			var pub string
-			if strings.EqualFold(ch.Ecosystem, version.EcosystemGitlink) {
-				pub = ch.Name
-			} else {
-				pub = producers[strings.ToLower(ch.Ecosystem)+" "+ch.Name]
-			}
+			pub := producerOf(ch, producers)
 			if pub != "" && pub != c.Repository && owed[pub] {
 				set[pub] = true
 			}
@@ -407,11 +404,22 @@ type Dispatcher struct {
 	Published PublishedSource
 	// Projects turns a project's name into its slug.
 	Projects ProjectReader
+	// Issues is told when bumps stand still (qits-5844). Nil files none.
+	Issues Issues
 
 	mu        sync.Mutex
 	listings  map[string]seenListing
-	refused   map[string]time.Time
+	refused   map[string]refusal
 	rescanned map[string]rescan
+
+	still standstill // only Tick touches it
+}
+
+// refusal is when qits-release refused a repository's bump. why is what it said to
+// a request of its own, "" for an ask onto an open one.
+type refusal struct {
+	at  time.Time
+	why string
 }
 
 // PublishedSource binds the registries' published-version listing to a
@@ -535,7 +543,7 @@ func int32Of(n *int) *int32 {
 // Tick evaluates standing, updates owed_since stamps, and opens main-only release requests for picks.
 func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 	now := d.now()
-	candidates, _, _, err := d.assess(ctx, now, true)
+	candidates, refused, owedSince, err := d.assess(ctx, now, true)
 	if err != nil {
 		return nil, err
 	}
@@ -547,13 +555,28 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 		d.inline(ctx, now, candidates)
 	}
 	dec := d.explain(ctx, now, candidates, producers)
-	if d.Releases == nil || len(dec.picks) == 0 {
+	if d.Releases == nil {
 		return nil, nil
 	}
-	var opened []string
-	for _, p := range dec.picks {
+	opened, failed := d.open(ctx, now, dec.picks)
+	d.sayWhy(dec, len(opened) > 0, failed)
+	d.watchStandstill(ctx, now, watched{
+		candidates: candidates, producers: producers, refused: refused, owedSince: owedSince, dec: dec, failed: failed,
+	})
+	return opened, nil
+}
+
+// open opens a main-only release request for each pick, and answers why the others were not opened, by repository.
+func (d *Dispatcher) open(ctx context.Context, now time.Time, picks []Pick) (opened []string, failed map[string]string) {
+	failed = map[string]string{}
+	for _, p := range picks {
 		row, err := d.Q.GetRepository(ctx, p.Candidate.Repository)
-		if err != nil || row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
+		if err != nil {
+			failed[p.Candidate.Repository] = "it could not be read from the database: " + err.Error()
+			continue
+		}
+		if row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
+			failed[p.Candidate.Repository] = "its id in the catalogue of qits-githost is not known"
 			continue
 		}
 		branch := "main"
@@ -561,10 +584,7 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 			branch = strings.TrimSpace(*row.MainBranch)
 		}
 		if stale := d.pinsBehindMain(ctx, row, branch, now); stale != "" {
-			if d.Log != nil {
-				d.Log.Info("the main-only release request is not opened",
-					"repository", p.Candidate.Repository, "reason", stale)
-			}
+			failed[p.Candidate.Repository] = stale
 			continue
 		}
 		res := d.Releases.RequestMainOnly(ctx, *row.CatalogID, branch, p.Candidate.Changes)
@@ -595,11 +615,14 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 			}
 		case "RETRY":
 			// Retry on next tick.
+			failed[p.Candidate.Repository] = "qits-release did not take its release request (" + shortened(res.Message) + ")"
 		default:
-			d.markRefused(p.Candidate.Repository, now)
+			why := "qits-release refused its release request (" + shortened(res.Message) + ")"
+			failed[p.Candidate.Repository] = why
+			d.markRefused(p.Candidate.Repository, why, now)
 		}
 	}
-	return opened, nil
+	return opened, failed
 }
 
 // pinsBehindMain says why a repository's pins cannot be trusted to name a
@@ -723,7 +746,7 @@ func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Can
 		case "RETRY":
 			continue
 		default:
-			d.markRefused(c.Repository, now)
+			d.markRefused(c.Repository, "", now)
 			if d.Log != nil {
 				d.Log.Warn("qits-release refused the bump ask for an open request",
 					"repository", c.Repository, "requestId", open.ID, "message", res.Message)
@@ -770,6 +793,11 @@ type decision struct {
 	free     *int
 	ciQueued *int
 	picks    []Pick
+	// why is the summary in plain words, for the issue; onPurpose, that somebody asked for it.
+	why       string
+	onPurpose bool
+	// key changes when the reason does, and not with its figures.
+	key string
 }
 
 func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Candidate, producers map[string]string) decision {
@@ -788,24 +816,38 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			outcome: "QUIET_HOURS",
 			summary: fmt.Sprintf("%d bump(s) are owed, and this hour is quiet (qits.maintenance.bump.dispatch.quiet-hours=%s)",
 				len(candidates), d.Cfg.BumpQuietHours),
+			why: "these are quiet hours (" + d.Cfg.BumpQuietHours + ")", onPurpose: true,
 		}
 	}
 	if d.CIRoom == nil {
-		return decision{outcome: "CI_UNREADABLE", summary: "qits-release is not configured, which counts as busy"}
+		return decision{outcome: "CI_UNREADABLE", summary: "qits-release is not configured, which counts as busy",
+			why: "the address of qits-release is not configured"}
 	}
 	room := d.CIRoom.ReadCIRoom(ctx)
 	if !room.Readable {
 		q := room.CIQueued
-		return decision{outcome: "CI_UNREADABLE", summary: room.Error + ", which counts as busy", ciQueued: &q}
+		return decision{outcome: "CI_UNREADABLE", summary: room.Error + ", which counts as busy", ciQueued: &q,
+			why: "qits-release does not say which nodes have room for a release (" + shortened(room.Error) + ")",
+			// What follows a colon is the detail of the error, which can differ each time.
+			key: strings.SplitN(room.Error, ": ", 2)[0]}
 	}
 
 	capacity, poolFree, running, releaseTargets := 0, 0, 0, 0
 	reserve := d.Cfg.BumpReservePerNode
 	perNodeFreeSum := 0
-	var closed []string
+	var closed, closedWords []string
+	maintained, others := 0, 0 // of the closed nodes that offer room for releases
 	for _, t := range room.Targets {
 		if t.AtMost <= 0 {
 			closed = append(closed, t.Name+": "+t.Reason)
+			closedWords = append(closedWords, t.Name+" "+closedInWords(t.Reason))
+			switch t.Reason {
+			case reasonMaintenance:
+				maintained++
+			case reasonNotOffered:
+			default:
+				others++
+			}
 			continue
 		}
 		releaseTargets++
@@ -823,6 +865,9 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			outcome:  "NO_SLOTS",
 			summary:  noNodeTakes(closed) + "; nothing may be dispatched",
 			capacity: &z, free: &z, ciQueued: &ciQ,
+			why:       noNodeInWords(closedWords),
+			onPurpose: maintained > 0 && others == 0,
+			key:       strings.Join(slices.Sorted(slices.Values(closed)), ", "),
 		}
 	}
 
@@ -839,6 +884,8 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d running), %d per node are kept for normal development (%d node(s)), and %d bump request(s) opened wait for a node",
 				poolFree, capacity, running, reserve, releaseTargets, opening),
 			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
+			why: fmt.Sprintf("no node has a place free for a bump: %d release(s) run, %d more would fit, %d place(s) on each node are kept for the releases that people ask for, and %d bump(s) that are open already wait for a node",
+				running, poolFree, reserve, opening),
 		}
 	}
 
@@ -1046,14 +1093,18 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 		}
 		if d.isRefused(repo.Name, now) {
 			refusedList = append(refusedList, repo.Name)
+			if repo.OwedSince != nil {
+				u := repo.OwedSince.UTC()
+				owedSinceMap[repo.Name] = &u
+			}
 			continue
 		}
-		var isHeld, nextRelease bool
+		var isHeld, unread, nextRelease bool
 		if len(withoutPactStates(changes)) == 0 {
 			isHeld = d.hasOpenRequest(ctx, repo, now)
 			nextRelease = !isHeld
 		} else {
-			isHeld = d.isHeld(ctx, repo, changes, now)
+			isHeld, unread = d.isHeld(ctx, repo, changes, now)
 		}
 		osPtr := repo.OwedSince
 		if nextRelease {
@@ -1062,7 +1113,7 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 			}
 			osPtr = nil
 		}
-		if recordStamps && !isHeld && !nextRelease && osPtr == nil {
+		if recordStamps && (!isHeld || unread) && !nextRelease && osPtr == nil {
 			t := now
 			osPtr = &t
 			_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: osPtr})
@@ -1073,7 +1124,7 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 		}
 		rows = append(rows, assessedRow{
 			repo:      repo,
-			candidate: Candidate{Repository: repo.Name, Group: groupName, Changes: changes, Held: isHeld, NextRelease: nextRelease},
+			candidate: Candidate{Repository: repo.Name, Group: groupName, Changes: changes, Held: isHeld, NextRelease: nextRelease, Unread: unread},
 			owedSince: owedSinceMap[repo.Name],
 		})
 	}
@@ -1124,46 +1175,48 @@ func (d *Dispatcher) hasOpenRequest(ctx context.Context, repo store.MtRepository
 	return false
 }
 
-func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, changes []pending.Change, now time.Time) bool {
+// isHeld tells whether no request of its own opens for the repository now; unread, that this is
+// only because qits-release did not answer.
+func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, changes []pending.Change, now time.Time) (held, unread bool) {
 	if repo.CatalogID == nil || strings.TrimSpace(*repo.CatalogID) == "" {
-		return false
+		return false, false
 	}
 	listing := d.cachedListing(ctx, *repo.CatalogID, now)
 	if !listing.Readable {
-		return true
+		return true, true
 	}
 	for _, r := range listing.Requests {
 		if r.Open || r.InFlight {
-			return true
+			return true, false
 		}
 	}
 	if repo.ReofferOwedAt != nil { // only ever hand-set since qits-3382
-		return false
+		return false, false
 	}
 	newest, err := d.Q.GetNewestOpenedReleaseRequest(ctx, store.GetNewestOpenedReleaseRequestParams{
 		Repository: repo.Name,
 		Purpose:    ptrStr("MAIN_ONLY"),
 	})
 	if errors.Is(err, pgx.ErrNoRows) || err != nil {
-		return false
+		return false, false
 	}
 	if newest.Changes == nil || !sameOwed(*newest.Changes, changes) {
-		return false
+		return false, false
 	}
 	if newest.WithdrawnAt != nil {
 		// Only qits-release's empty-fold withdrawal holds, and only for the
 		// nothing-found hold; a person's withdrawal (any other reason) frees
 		// the repository at once (Java BumpDispatcher.held, qits-4317).
 		if newest.WithdrawnReason == nil || !FoundNothing(*newest.WithdrawnReason) {
-			return false
+			return false, false
 		}
 		hold := d.Cfg.BumpNothingFoundHold
 		if hold <= 0 {
 			hold = 6 * time.Hour
 		}
-		return now.Sub(*newest.WithdrawnAt) < hold
+		return now.Sub(*newest.WithdrawnAt) < hold, false
 	}
-	return true
+	return true, false
 }
 
 // AddsNothing is what qits-release's empty-fold withdrawal says
@@ -1245,23 +1298,23 @@ func (d *Dispatcher) isRefused(repo string, now time.Time) bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	at, ok := d.refused[repo]
+	r, ok := d.refused[repo]
 	if !ok {
 		return false
 	}
-	if now.Sub(at) >= ttl {
+	if now.Sub(r.at) >= ttl {
 		delete(d.refused, repo)
 		return false
 	}
 	return true
 }
 
-func (d *Dispatcher) markRefused(repo string, now time.Time) {
+func (d *Dispatcher) markRefused(repo, why string, now time.Time) {
 	d.mu.Lock()
 	if d.refused == nil {
-		d.refused = make(map[string]time.Time)
+		d.refused = make(map[string]refusal)
 	}
-	d.refused[repo] = now
+	d.refused[repo] = refusal{at: now, why: why}
 	d.mu.Unlock()
 }
 

@@ -372,6 +372,21 @@ FROM mt_release_request
 WHERE opened = TRUE AND purpose = 'MAIN_ONLY' AND opened_at IS NOT NULL
 GROUP BY repository;
 
+-- name: ListBumpProgress :many
+-- What last happened to the releases of the repositories (qits-5844): when one was finalized, when a
+-- request that carried a bump was withdrawn, and when a bump was last asked for whose request was not
+-- withdrawn. The year 1970 stands for never.
+SELECT r.name AS repository,
+    COALESCE((SELECT MAX(f.finalized_at) FROM mt_finalized_release f WHERE f.repository = r.name), 'epoch')::timestamptz AS finalized_at,
+    COALESCE((SELECT MAX(q.withdrawn_at) FROM mt_release_request q WHERE q.repository = r.name), 'epoch')::timestamptz AS withdrawn_at,
+    COALESCE((SELECT MAX(q.updated_at) FROM mt_release_request q WHERE q.repository = r.name AND q.withdrawn_at IS NULL), 'epoch')::timestamptz AS asked_at
+FROM mt_repository r
+WHERE r.name = ANY(sqlc.arg(repositories)::text[]);
+
+-- name: TryLockBumpIssue :one
+-- Taken until the transaction ends, so that of two processes one looks for the issue and files it (qits-5844).
+SELECT pg_try_advisory_xact_lock(5844)::boolean AS locked;
+
 
 -- name: DeleteDeploymentFilesByRepository :exec
 DELETE FROM mt_deployment_file WHERE repository = $1;

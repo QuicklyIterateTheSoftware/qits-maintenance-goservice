@@ -801,6 +801,71 @@ func (c *Client) Drop(ctx context.Context, ticketID string) error {
 	return nil
 }
 
+// --- bump.Issues --------------------------------------------------------------
+
+// OpenIssue files an issue with POST /projects/api/work and answers its qualified id (qits-5844).
+func (c *Client) OpenIssue(ctx context.Context, projectSlug, title, description string) (string, error) {
+	status, body, err := c.postJSON(ctx, c.Cfg.ProjectsURL+"/projects/api/work", map[string]string{
+		"archetype": "ISSUE", "project": projectSlug, "title": title, "description": description,
+	})
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Errorf("projects create issue HTTP %d", status)
+	}
+	var doc struct {
+		QualifiedID string `json:"qualifiedId"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return "", err
+	}
+	if doc.QualifiedID == "" {
+		return "", errors.New("projects created an issue and answered no qualifiedId")
+	}
+	return doc.QualifiedID, nil
+}
+
+// FindOpenIssue reads GET /projects/api/work: the qualified id of the open issue whose title starts so,
+// "" when there is none.
+func (c *Client) FindOpenIssue(ctx context.Context, titleStart string) (string, error) {
+	status, body, err := c.get(ctx, c.Cfg.ProjectsURL+"/projects/api/work?archetype=ISSUE&status=OPEN")
+	if err != nil {
+		return "", err
+	}
+	if status < 200 || status >= 300 {
+		return "", fmt.Errorf("projects list issues HTTP %d", status)
+	}
+	var doc struct {
+		Entities []struct {
+			Title       string `json:"title"`
+			QualifiedID string `json:"qualifiedId"`
+		} `json:"entities"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil || doc.Entities == nil {
+		return "", errors.New("projects' issues carry no 'entities' array")
+	}
+	for _, e := range doc.Entities {
+		if strings.HasPrefix(e.Title, titleStart) {
+			return e.QualifiedID, nil
+		}
+	}
+	return "", nil
+}
+
+// ResolveIssue resolves an issue with POST /projects/api/work/{id}/status. One that is closed or gone is no error.
+func (c *Client) ResolveIssue(ctx context.Context, qualifiedID, reason string) error {
+	u := fmt.Sprintf("%s/projects/api/work/%s/status", c.Cfg.ProjectsURL, url.PathEscape(qualifiedID))
+	status, _, err := c.postJSON(ctx, u, map[string]string{"target": "RESOLVED", "reason": reason})
+	if err != nil {
+		return err
+	}
+	if status >= 200 && status < 300 || status == http.StatusNotFound || status == http.StatusConflict {
+		return nil
+	}
+	return fmt.Errorf("projects resolve issue HTTP %d", status)
+}
+
 // --- bump.CIRoomReader & bump.ReleaseClient ----------------------------------
 
 // ReadCIRoom reads GET /release/api/nodes from qits-release: which nodes take
