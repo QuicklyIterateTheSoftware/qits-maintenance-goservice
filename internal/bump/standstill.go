@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
@@ -13,8 +14,9 @@ import (
 )
 
 // Bumps that do not open cost nothing and break nothing, so nobody notices (qits-5844). Tick therefore says a
-// changed reason in the log once, and when the oldest bump has waited for standstillAlarm it files an issue,
-// which it resolves when bumps open again or none waits.
+// changed reason in the log once, and when the oldest bump has waited for standstillAlarm it files an issue.
+// The issue is about the bumps that stood still then, and stays until each of them opened or no longer waits,
+// or until nothing has stood still for standstillOver. So it does not come and go with the room on the nodes.
 //
 // Nothing is stored for it. Since when a bump waits follows from what is stored anyway (waitingSince), so a
 // restart does not begin anew. That an issue is there, qits-projects knows: it is found by the start of its
@@ -28,6 +30,9 @@ const (
 	purposeAlarm = 12 * time.Hour
 	// standstillSteady is how long this process has to see a standstill first, so that no passing state is told of.
 	standstillSteady = 5 * time.Minute
+	// standstillOver is how long nothing may stand still until it is over although some of the bumps still wait.
+	// It is longer than standstillAlarm, so that a queue in which a bump opens now and then keeps its one issue.
+	standstillOver = 2 * standstillAlarm
 	// issueRetry is the time between two tries to file or to resolve the issue.
 	issueRetry = 2 * time.Minute
 	// issueLook is the time between two looks for an issue that another process left open.
@@ -54,17 +59,42 @@ type Issues interface {
 	ResolveIssue(ctx context.Context, qualifiedID, reason string) error
 }
 
+// cause is why a bump does not open, for a reader who does not know the dispatch.
+type cause struct {
+	text    string // our own words, of at most causeMost characters
+	detail  string // the message of an error or another service, of any length
+	certain bool   // qits-release said no, so nothing has to show that it lasts
+}
+
+// whole is the cause with its detail, for the log.
+func (c cause) whole() string {
+	if c.detail == "" {
+		return c.text
+	}
+	return c.text + " (" + shortened(c.detail, 200) + ")"
+}
+
+// stuckOn is what keeps one repository's bump from opening while others may open.
+type stuckOn struct {
+	cause
+	unread      bool // the cause is that its requests cannot be read, which each tick finds out anew
+	first, last time.Time
+}
+
 // standstill is what this process remembers. All of it may be lost.
 type standstill struct {
-	said       string            // the key of the reason that the log has
-	saidFailed map[string]string // the same for each repository whose request does not open
-	purposeAt  time.Time         // when the cause was last one that somebody asked for
-	seenSince  time.Time         // since when this process sees the standstill, zero while there is none
-	told       bool
-	issue      string // its qualified id, "" while none is known
+	said       string             // the key of the reason that the log has
+	saidFailed map[string]string  // the same for each repository whose request does not open
+	stuck      map[string]stuckOn // by repository, until it opens or no longer waits
+	purposeAt  time.Time          // when the cause was last one that somebody asked for
+	seenSince  time.Time          // since when this process sees the standstill, zero while there is none
+	quietSince time.Time          // since when it sees none, zero while there is one
+	about      map[string]bool    // the repositories that stood still when it was told of, nil while it was not
+	issue      string             // its qualified id, "" while none is known
 	nextFile   time.Time
 	nextSettle time.Time
-	settleSaid bool // the log has that it could not be resolved
+	fileSaid   map[string]bool // the errors of filing that the log has
+	settleSaid bool            // the log has that it could not be resolved
 }
 
 // watched is what one tick found.
@@ -74,26 +104,22 @@ type watched struct {
 	refused    []string
 	owedSince  map[string]*time.Time
 	dec        decision
-	failed     map[string]string // why a picked bump was not opened, by repository
+	failed     map[string]cause // why a picked bump was not opened, by repository
 }
 
 // wait is one bump that could be under way and is not.
 type wait struct {
 	repository string
-	since      time.Time
-	why        string // its own cause, "" when it is that of all
-	unsure     bool   // its request may still be open
-}
-
-func (w wait) due(now time.Time) bool {
-	if w.unsure {
-		return now.Sub(w.since) >= purposeAlarm
-	}
-	return now.Sub(w.since) >= standstillAlarm
+	since      time.Time // what a reader is told: without a cause of its own, since the last bump opened
+	waited     time.Time // since when it waits itself
+	why        cause     // its own, empty when it is that of all
+	due        bool      // it has waited for too long
+	// asked: it is due, but the cause is or was just one that somebody asked for.
+	asked bool
 }
 
 // sayWhy logs why no bump opens, when that has changed.
-func (d *Dispatcher) sayWhy(dec decision, opened bool, failed map[string]string) {
+func (d *Dispatcher) sayWhy(dec decision, opened bool, failed map[string]cause) {
 	if d.Log == nil {
 		return
 	}
@@ -120,8 +146,8 @@ func (d *Dispatcher) sayWhy(dec decision, opened bool, failed map[string]string)
 			continue
 		}
 		// What follows a colon is the detail of an error, which can differ each time.
-		if key := strings.SplitN(why, ": ", 2)[0]; d.still.saidFailed[name] != key {
-			d.Log.Info("the main-only release request is not opened", "repository", name, "reason", why)
+		if key := why.text + beforeColon(why.detail); d.still.saidFailed[name] != key {
+			d.Log.Info("the main-only release request is not opened", "repository", name, "reason", why.whole())
 			d.still.saidFailed[name] = key
 		}
 	}
@@ -129,38 +155,39 @@ func (d *Dispatcher) sayWhy(dec decision, opened bool, failed map[string]string)
 
 // watchStandstill tells of bumps that have waited for too long, and settles that when it is over.
 func (d *Dispatcher) watchStandstill(ctx context.Context, now time.Time, w watched) {
-	waits, err := d.waits(ctx, w)
+	waits, err := d.waits(ctx, now, w)
 	if err != nil {
 		if d.Log != nil && ctx.Err() == nil {
 			d.Log.Warn("could not find out how long bumps have waited; the next tick does", "error", err)
 		}
 		return
 	}
-	if w.dec.onPurpose {
-		d.still.purposeAt = now
-	}
 	var due []wait
 	var oldest *wait
+	still := false // one of those that were told of still waits
 	for _, one := range waits {
-		if !one.due(now) {
+		still = still || d.still.about[one.repository]
+		if !one.due {
 			continue
 		}
 		due = append(due, one)
-		asked := one.why == "" && now.Sub(d.still.purposeAt) < standstillAlarm && now.Sub(one.since) < purposeAlarm
-		if oldest == nil && !asked {
+		if oldest == nil && !one.asked {
 			oldest = &one
 		}
 	}
-	switch {
-	case len(due) == 0:
+	if len(due) > 0 {
+		d.still.quietSince = time.Time{}
+	} else if d.still.quietSince.IsZero() {
+		d.still.quietSince = now
+	}
+	if len(due) == 0 || d.still.about != nil && !still {
 		d.still.seenSince = time.Time{}
-		over := "Automatic dependency updates start again."
-		if w.dec.outcome == "DISABLED" {
-			over = "Automatic dependency updates are switched off."
-		} else if len(waits) == 0 {
-			over = "No automatic dependency update waits any more."
+		if !still || now.Sub(d.still.quietSince) >= standstillOver {
+			d.settle(ctx, now, waits, overBecause(w, waits))
 		}
-		d.settle(ctx, now, over)
+		return
+	}
+	switch {
 	case oldest == nil:
 		d.still.seenSince = time.Time{}
 	case d.still.seenSince.IsZero():
@@ -170,18 +197,38 @@ func (d *Dispatcher) watchStandstill(ctx context.Context, now time.Time, w watch
 	}
 }
 
+// overBecause is the reason to resolve the issue with.
+func overBecause(w watched, waits []wait) string {
+	switch {
+	case w.dec.outcome == "DISABLED":
+		return "Automatic dependency updates are switched off."
+	case len(w.dec.picks) > len(w.failed):
+		return "Automatic dependency updates start again."
+	case len(waits) == 0:
+		return "No automatic dependency update waits any more."
+	}
+	return "The updates that stood still do not wait any more."
+}
+
 // waits are the bumps that nothing but the dispatch keeps from opening, the longest first: those that are READY
 // or in a CYCLE, those that wait only for such ones, those that qits-release refused, and those that are held
 // only because qits-release does not answer. One that a release carries, or that waits for its next release on
-// purpose (NEXT_RELEASE), is none.
-func (d *Dispatcher) waits(ctx context.Context, w watched) ([]wait, error) {
+// purpose (NEXT_RELEASE), is none, and neither is one that this tick opened.
+//
+// A bump waits for too long when it and every other has not opened for standstillAlarm, or when it has a cause of
+// its own that was found again and again for as long while others opened.
+func (d *Dispatcher) waits(ctx context.Context, now time.Time, w watched) ([]wait, error) {
+	if w.dec.onPurpose {
+		d.still.purposeAt = now
+	}
 	if w.dec.outcome == "DISABLED" {
+		d.still.stuck = nil
 		return nil, nil
 	}
-	refused := map[string]string{}
+	refused := map[string]cause{}
 	d.mu.Lock()
 	for _, name := range w.refused {
-		if why := d.refused[name].why; why != "" {
+		if why := d.refused[name].why; why.text != "" {
 			refused[name] = why
 		}
 	}
@@ -197,6 +244,7 @@ func (d *Dispatcher) waits(ctx context.Context, w watched) ([]wait, error) {
 		asked = append(asked, producersOf(o.Candidate, w.producers)...)
 	}
 	if len(asked) == 0 {
+		d.still.stuck = nil
 		return nil, nil
 	}
 	rows, err := d.Q.ListBumpProgress(ctx, asked)
@@ -216,52 +264,89 @@ func (d *Dispatcher) waits(ctx context.Context, w watched) ([]wait, error) {
 		lastOpened = latest(lastOpened, r.LastStartedAt)
 	}
 
+	justOpened := map[string]bool{}
+	for _, p := range w.dec.picks {
+		if _, is := w.failed[p.Candidate.Repository]; !is {
+			justOpened[p.Candidate.Repository] = true
+		}
+	}
+
 	var out []wait
-	found := map[string]wait{}
-	add := func(one wait, c Candidate) {
-		found[one.repository] = one
-		owed := w.owedSince[one.repository]
+	stuck := map[string]stuckOn{} // of those that still wait
+	unsure := map[string]bool{}   // by all that wait: whether a request of it may still be open
+	add := func(c Candidate, own cause, mayBeOpen bool) {
+		name := c.Repository
+		unsure[name] = mayBeOpen
+		owed := w.owedSince[name]
 		if owed == nil {
 			return // not owed for a whole tick yet
 		}
-		one.since = waitingSince(*owed, c, w.producers, progress)
-		if one.why == "" {
-			// While bumps open one after the other, the queue is long and nothing stands still.
-			one.since = latest(one.since, lastOpened)
+		on, has := d.still.stuck[name]
+		switch {
+		case own.text != "":
+			if !has {
+				on.first = now
+			}
+			on.cause, on.unread, on.last = own, c.Unread, now
+			has = true
+		case on.unread:
+			has = false // they can be read again
+		}
+		if has {
+			stuck[name] = on
+		}
+		limit := standstillAlarm
+		if mayBeOpen {
+			limit = purposeAlarm
+		}
+		since := waitingSince(*owed, c, w.producers, progress)
+		one := wait{repository: name, since: since, waited: since}
+		// While bumps open one after the other, the queue is long and nothing stands still.
+		allSince := latest(one.since, lastOpened)
+		allDue := now.Sub(allSince) >= limit
+		ownDue := has && now.Sub(one.since) >= limit && (on.certain || on.last.Sub(on.first) >= standstillAlarm)
+		one.due = allDue || ownDue
+		one.asked = one.due && !(has && on.certain) && now.Sub(d.still.purposeAt) < standstillAlarm && now.Sub(allSince) < purposeAlarm
+		if has && (on.certain || !allDue || w.dec.why.text == "") {
+			one.why = on.cause
+		} else {
+			one.since = allSince
 		}
 		out = append(out, one)
 	}
 	for name, why := range refused {
-		add(wait{repository: name, why: why}, Candidate{Repository: name})
+		add(Candidate{Repository: name}, why, false)
 	}
 	for _, o := range ordered {
 		c := o.Candidate
 		switch {
+		case justOpened[c.Repository]:
 		case o.Reason == "READY" || o.Reason == "CYCLE":
-			add(wait{repository: c.Repository, why: w.failed[c.Repository]}, c)
+			add(c, w.failed[c.Repository], false)
 		case c.Unread && len(o.BlockedBy) == 0:
 			p := progress[c.Repository]
-			add(wait{repository: c.Repository, unsure: p.AskedAt.After(p.FinalizedAt)}, c)
+			add(c, cause{text: "qits-release does not say if it has a release open"}, p.AskedAt.After(p.FinalizedAt))
 		}
 	}
 	for more := true; more; {
 		more = false
 		for _, o := range ordered {
 			c := o.Candidate
-			if _, is := found[c.Repository]; is || len(o.BlockedBy) == 0 || c.Held && !c.Unread {
+			if _, is := unsure[c.Repository]; is || justOpened[c.Repository] || len(o.BlockedBy) == 0 || c.Held && !c.Unread {
 				continue
 			}
-			unsure, all := false, true
+			mayBeOpen, all := false, true
 			for _, b := range o.BlockedBy {
-				blocker, is := found[b]
-				all, unsure = all && is, unsure || blocker.unsure
+				blocker, is := unsure[b]
+				all, mayBeOpen = all && is, mayBeOpen || blocker
 			}
 			if all {
-				add(wait{repository: c.Repository, unsure: unsure}, c)
+				add(c, cause{}, mayBeOpen)
 				more = true
 			}
 		}
 	}
+	d.still.stuck = stuck
 	slices.SortFunc(out, func(a, b wait) int {
 		if by := a.since.Compare(b.since); by != 0 {
 			return by
@@ -314,19 +399,34 @@ func latest(first time.Time, others ...time.Time) time.Time {
 
 // tell warns once, and files the issue unless it is there.
 func (d *Dispatcher) tell(ctx context.Context, now time.Time, oldest wait, due []wait, w watched) {
-	title, text := standstillIssue(oldest, due, w)
-	if !d.still.told {
-		d.still.told = true
-		if d.Log != nil {
-			d.Log.Warn("dependency bumps stand still", "since", oldest.since, "repository", oldest.repository, "waiting", len(due),
-				"outcome", w.dec.outcome, "reason", whyInWords(oldest, w))
-		}
+	names := make([]string, 0, len(due))
+	about := make(map[string]bool, len(due))
+	for _, one := range due {
+		names = append(names, one.repository)
+		about[one.repository] = true
+	}
+	lead, why, own := leadOf(oldest, w)
+	if d.still.about == nil && d.Log != nil {
+		d.Log.Warn("dependency bumps stand still", "since", oldest.since, "repository", lead, "waiting", len(due),
+			"repositories", strings.Join(names, ", "), "outcome", w.dec.outcome, "reason", why.whole(), "summary", w.dec.summary)
+	}
+	if d.still.issue == "" {
+		d.still.about = about
 	}
 	// An issue that somebody closed meanwhile stays closed.
 	if d.Issues == nil || d.still.issue != "" || now.Before(d.still.nextFile) {
 		return
 	}
-	d.still.nextFile = now.Add(issueRetry)
+	d.still.nextFile, d.still.nextSettle = now.Add(issueRetry), time.Time{}
+	others := len(about)
+	if about[lead] {
+		others--
+	}
+	reason := why.text
+	if own && others > 0 {
+		reason = "for the first, " + reason
+	}
+	title, text := StandstillIssue(lead, others, oldest.since, reason, why.detail)
 	ctx, cancel := context.WithTimeout(ctx, issueTimeout)
 	defer cancel()
 	err := d.Q.InTx(ctx, func(q *store.Queries) error {
@@ -343,106 +443,122 @@ func (d *Dispatcher) tell(ctx context.Context, now time.Time, oldest wait, due [
 		d.still.issue, err = d.Issues.OpenIssue(ctx, issueProject, title, text)
 		return err
 	})
-	if d.still.issue == "" && err != nil && d.Log != nil {
-		d.Log.Warn("no issue could be filed for bumps that stand still; it is tried again", "error", err)
-	}
-}
-
-// settle resolves the issue. One that a process before this one filed is looked for.
-func (d *Dispatcher) settle(ctx context.Context, now time.Time, why string) {
-	if d.still.told {
-		d.still.told = false
-		d.still.nextSettle = time.Time{}
-		if d.Log != nil {
-			d.Log.Info("dependency bumps do not stand still any more", "why", why)
-		}
-	}
-	if d.Issues == nil || now.Before(d.still.nextSettle) {
+	if d.still.issue != "" || err == nil {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, issueTimeout)
-	defer cancel()
-	err := func() (err error) {
-		if d.still.issue == "" {
-			if d.still.issue, err = d.Issues.FindOpenIssue(ctx, issueTitleStart); err != nil || d.still.issue == "" {
-				return err
+	if key := beforeColon(err.Error()); !d.still.fileSaid[key] && d.Log != nil {
+		d.Log.Warn("no issue could be filed for bumps that stand still; it is tried again, and only another error is logged", "error", err)
+		if d.still.fileSaid == nil {
+			d.still.fileSaid = map[string]bool{}
+		}
+		d.still.fileSaid[key] = true
+	}
+}
+
+// settle resolves the issue. One that a process before this one filed is looked for, and stays while a bump has
+// waited for long enough to be meant by it.
+func (d *Dispatcher) settle(ctx context.Context, now time.Time, waits []wait, why string) {
+	if d.Issues != nil {
+		if now.Before(d.still.nextSettle) {
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, issueTimeout)
+		defer cancel()
+		err := func() (err error) {
+			if d.still.issue == "" {
+				if d.still.issue, err = d.Issues.FindOpenIssue(ctx, issueTitleStart); err != nil || d.still.issue == "" {
+					return err
+				}
+				if d.still.about == nil {
+					for _, one := range waits {
+						if now.Sub(one.waited) >= standstillAlarm {
+							if d.still.about == nil {
+								d.still.about = map[string]bool{}
+							}
+							d.still.about[one.repository] = true
+						}
+					}
+					if d.still.about != nil {
+						return nil
+					}
+				}
 			}
-		}
-		return d.Issues.ResolveIssue(ctx, d.still.issue, why)
-	}()
-	if err != nil {
-		d.still.nextSettle = now.Add(issueRetry)
-		if !d.still.settleSaid && d.Log != nil {
-			d.Log.Warn("could not look for the issue of bumps that stood still, or not resolve it; it is tried again, and only the first try says so",
-				"issue", d.still.issue, "error", err)
-		}
-		d.still.settleSaid = true
-		return
-	}
-	d.still.issue, d.still.settleSaid, d.still.nextFile = "", false, time.Time{}
-	d.still.nextSettle = now.Add(issueLook)
-}
-
-// standstillIssue is the title and the text of the issue.
-func standstillIssue(oldest wait, due []wait, w watched) (title, text string) {
-	since := oldest.since.UTC().Format("2006-01-02 15:04 UTC")
-	const most = 5
-	names := make([]string, 0, most+1)
-	for i, one := range due {
-		if i == most {
-			names = append(names, fmt.Sprintf("%d more", len(due)-most))
-			break
-		}
-		names = append(names, one.repository)
-	}
-	repositories := "one repository"
-	if len(due) > 1 {
-		repositories = fmt.Sprintf("%d repositories", len(due))
-	}
-	text = "When a repository of the platform releases a new version, qits-maintenance opens the releases that bring it to the repositories that use it (bumps). " +
-		"Some of them do not start.\n\n" +
-		"**What stands still:** the automatic dependency updates of " + repositories + ": " + joined(names) + ". They keep older versions until then.\n\n" +
-		"**Why:** " + whyInWords(oldest, w) + ".\n\n" +
-		"**Since:** " + since + ".\n\n" +
-		"**Where to look:** `qits maintenance bumps` says what waits, and what holds it up now. " + whereToLook(oldest, w) + "\n\n" +
-		"Nothing is lost: the updates start by themselves once the cause is gone, and this issue is resolved by itself then."
-	return issueTitleStart + since + " and do not start", text
-}
-
-// whyInWords is the cause for a reader who does not know the dispatch.
-func whyInWords(oldest wait, w watched) string {
-	switch {
-	case oldest.why != "":
-		return "the update of " + oldest.repository + " cannot be opened: " + oldest.why
-	case w.dec.why != "":
-		return w.dec.why
-	case w.dec.outcome == "DISPATCH" && len(w.failed) > 0:
-		var all []string
-		for _, p := range w.dec.picks {
-			if why := w.failed[p.Candidate.Repository]; why != "" {
-				all = append(all, p.Candidate.Repository+": "+why)
+			if err = d.Issues.ResolveIssue(ctx, d.still.issue, why); err == nil {
+				d.still.issue = ""
 			}
+			return err
+		}()
+		if err != nil {
+			d.still.nextSettle = now.Add(issueRetry)
+			if !d.still.settleSaid && d.Log != nil {
+				d.Log.Warn("could not look for the issue of bumps that stood still, or not resolve it; it is tried again, and only the first try says so",
+					"issue", d.still.issue, "error", err)
+			}
+			d.still.settleSaid = true
+			return
 		}
-		return "the updates whose turn it is cannot be opened (" + strings.Join(all, "; ") + ")"
+		d.still.settleSaid = false
+		if d.still.issue != "" {
+			return // the one of a process before
+		}
+		d.still.nextSettle = now.Add(issueLook)
 	}
-	return "qits-release does not say which releases of these repositories are open"
+	if d.still.about != nil && d.Log != nil {
+		d.Log.Info("dependency bumps do not stand still any more", "why", why)
+	}
+	d.still.about, d.still.fileSaid, d.still.nextFile = nil, nil, time.Time{}
 }
 
-func whereToLook(oldest wait, w watched) string {
+// leadOf is the repository that the issue names, and why its bump does not open. When the oldest one waits for
+// another whose turn it is, it is that one. own tells that the cause is of this repository alone.
+func leadOf(oldest wait, w watched) (repository string, why cause, own bool) {
 	switch {
-	case oldest.why != "" || w.dec.outcome == "DISPATCH":
-		return "The log of qits-maintenance names each change of the reason."
-	case w.dec.outcome == "NO_SLOTS":
-		text := "`qits targets list` and `qits nodes list` say how the nodes are."
-		if strings.Contains(w.dec.key, reasonMaintenance) {
-			text += " `qits targets maintenance end` ends a maintenance that is not needed any more."
-		}
-		return text
-	case w.dec.outcome == "CI_BUSY":
-		return "`qits release-request list` says which releases run, and `qits targets list` how the nodes are."
+	case oldest.why.text != "":
+		return oldest.repository, oldest.why, true
+	case w.dec.why.text != "":
+		return oldest.repository, w.dec.why, false
 	}
-	return "`qits deployments list` says whether qits-release runs. If it alone was rolled back, it may be too old for this version of qits-maintenance: " +
-		"then roll it forward, or qits-maintenance back too."
+	for _, p := range w.dec.picks {
+		if why, is := w.failed[p.Candidate.Repository]; is {
+			return p.Candidate.Repository, why, true
+		}
+	}
+	return oldest.repository, cause{text: "qits-release does not say which releases are open"}, false
+}
+
+const (
+	// issueMost is how many characters (code points) qits-projects takes in the description of an issue. It has no
+	// limit for a title.
+	issueMost = 280
+	// nameMost is how many of a repository's name the issue has, and causeMost how many a cause may have.
+	nameMost  = 36
+	causeMost = 65
+	// detailLeast is how many characters of a detail say anything.
+	detailLeast = 8
+)
+
+// StandstillIssue is the title and the text of the issue. It is about the repository lead and so many others; why
+// is one of the causes here, and detail, which may have any length, gets the room that is left. The whole detail
+// and all names are in the log.
+func StandstillIssue(lead string, others int, since time.Time, why, detail string) (title, text string) {
+	at := since.UTC().Format("2006-01-02 15:04 UTC")
+	who := shortened(lead, nameMost)
+	switch {
+	case others == 1:
+		who += " and 1 more repository"
+	case others > 1:
+		who += fmt.Sprintf(" and %d more repositories", others)
+	}
+	before := "Automatic dependency updates of " + who + " have not started since " + at + ". Why: " + shortened(why, causeMost)
+	const after = ". Look with `qits maintenance bumps`. This issue resolves itself."
+	if detail != "" {
+		if room := issueMost - utf8.RuneCountInString(before+after) - len(" ()"); room >= detailLeast {
+			before += " (" + shortened(detail, room) + ")"
+		} else {
+			before += " (…)"
+		}
+	}
+	return issueTitleStart + at + " and do not start", before + after
 }
 
 // closedInWords says why a node takes no release, after its name.
@@ -462,25 +578,22 @@ func closedInWords(reason string) string {
 	return "does not take any (" + reason + ")"
 }
 
-func noNodeInWords(closed []string) string {
+func noNodeInWords(closed []string) cause {
 	if len(closed) == 0 {
-		return "no node takes a release, as qits-release knows no node"
+		return cause{text: "qits-release knows no node"}
 	}
-	return "no node takes a release: " + joined(closed)
+	return cause{text: "no node takes a release", detail: strings.Join(closed, ", ")}
 }
 
-func joined(parts []string) string {
-	if len(parts) < 2 {
-		return strings.Join(parts, "")
-	}
-	return strings.Join(parts[:len(parts)-1], ", ") + " and " + parts[len(parts)-1]
-}
+// beforeColon is a message without what follows a colon, which is the detail of an error and can differ each time.
+func beforeColon(s string) string { return strings.SplitN(s, ": ", 2)[0] }
 
-// shortened is a message of another service on one line, for a log line or an issue.
-func shortened(s string) string {
+// shortened is a text of another service on one line and with at most so many characters. A cut one ends with "…".
+func shortened(s string, most int) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if r := []rune(s); len(r) > 200 {
-		return string(r[:200]) + "…"
+	r := []rune(s)
+	if len(r) <= most {
+		return s
 	}
-	return s
+	return strings.TrimRight(string(r[:most-1]), " ,:;(") + "…"
 }

@@ -416,10 +416,10 @@ type Dispatcher struct {
 }
 
 // refusal is when qits-release refused a repository's bump. why is what it said to
-// a request of its own, "" for an ask onto an open one.
+// a request of its own, empty for an ask onto an open one.
 type refusal struct {
 	at  time.Time
-	why string
+	why cause
 }
 
 // PublishedSource binds the registries' published-version listing to a
@@ -567,23 +567,23 @@ func (d *Dispatcher) Tick(ctx context.Context) ([]string, error) {
 }
 
 // open opens a main-only release request for each pick, and answers why the others were not opened, by repository.
-func (d *Dispatcher) open(ctx context.Context, now time.Time, picks []Pick) (opened []string, failed map[string]string) {
-	failed = map[string]string{}
+func (d *Dispatcher) open(ctx context.Context, now time.Time, picks []Pick) (opened []string, failed map[string]cause) {
+	failed = map[string]cause{}
 	for _, p := range picks {
 		row, err := d.Q.GetRepository(ctx, p.Candidate.Repository)
 		if err != nil {
-			failed[p.Candidate.Repository] = "it could not be read from the database: " + err.Error()
+			failed[p.Candidate.Repository] = cause{text: "it could not be read from the database", detail: err.Error()}
 			continue
 		}
 		if row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
-			failed[p.Candidate.Repository] = "its id in the catalogue of qits-githost is not known"
+			failed[p.Candidate.Repository] = cause{text: "its id in qits-githost is not known"}
 			continue
 		}
 		branch := "main"
 		if row.MainBranch != nil && strings.TrimSpace(*row.MainBranch) != "" {
 			branch = strings.TrimSpace(*row.MainBranch)
 		}
-		if stale := d.pinsBehindMain(ctx, row, branch, now); stale != "" {
+		if stale := d.pinsBehindMain(ctx, row, branch, now); stale.text != "" {
 			failed[p.Candidate.Repository] = stale
 			continue
 		}
@@ -615,9 +615,9 @@ func (d *Dispatcher) open(ctx context.Context, now time.Time, picks []Pick) (ope
 			}
 		case "RETRY":
 			// Retry on next tick.
-			failed[p.Candidate.Repository] = "qits-release did not take its release request (" + shortened(res.Message) + ")"
+			failed[p.Candidate.Repository] = cause{text: "qits-release did not take its request", detail: res.Message}
 		default:
-			why := "qits-release refused its release request (" + shortened(res.Message) + ")"
+			why := cause{text: "qits-release refused its request", detail: res.Message, certain: true}
 			failed[p.Candidate.Repository] = why
 			d.markRefused(p.Candidate.Repository, why, now)
 		}
@@ -626,7 +626,7 @@ func (d *Dispatcher) open(ctx context.Context, now time.Time, picks []Pick) (ope
 }
 
 // pinsBehindMain says why a repository's pins cannot be trusted to name a
-// bump main still lacks, or "" when they can (qits-3995, Java
+// bump main still lacks, or nothing when they can (qits-3995, Java
 // BumpDispatcher.pinsBehindMain). The pending set is computed from the pins
 // the last scan read at head_sha; when main has moved since, main may already
 // pin every version the set names, and the request's bump would write
@@ -634,15 +634,15 @@ func (d *Dispatcher) open(ctx context.Context, now time.Time, picks []Pick) (ope
 // the commit the pins were read at. Otherwise the repository is scanned
 // again, once per head per RescanAgain, and the next tick decides on what
 // main pins now. An unreadable main opens nothing either.
-func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository, branch string, now time.Time) string {
+func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository, branch string, now time.Time) cause {
 	if d.Main == nil {
-		return ""
+		return cause{}
 	}
 	project := ""
 	if row.Project != nil {
 		var err error
 		if project, err = d.Q.GitProject(ctx, *row.Project); err != nil {
-			return branch + " could not be read (" + err.Error() + "), so its pins are not proved current"
+			return cause{text: "its main branch could not be read", detail: err.Error()}
 		}
 	}
 	head, err := d.Main.HeadSha(ctx, project, row.Name, branch)
@@ -652,7 +652,7 @@ func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository,
 		if err != nil {
 			why = err.Error()
 		}
-		return branch + " could not be read (" + why + "), so its pins are not proved current"
+		return cause{text: "its main branch could not be read", detail: why}
 	}
 	scanned := ""
 	if row.HeadSha != nil {
@@ -662,7 +662,7 @@ func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository,
 	if head == scanned {
 		delete(d.rescanned, row.Name)
 		d.mu.Unlock()
-		return ""
+		return cause{}
 	}
 	for k, v := range d.rescanned {
 		if now.Sub(v.at) >= RescanAgain {
@@ -689,8 +689,7 @@ func (d *Dispatcher) pinsBehindMain(ctx context.Context, row store.MtRepository,
 			}
 		}
 	}
-	return branch + " is at " + head + " and its pins were read at " + scanned +
-		"; it is scanned again and the next tick decides on what main pins now"
+	return cause{text: "its main branch moved and is not scanned yet", detail: "at " + head + ", scanned at " + scanned}
 }
 
 // inline asks qits-release to carry the owed bump in a repository's OPEN
@@ -746,7 +745,7 @@ func (d *Dispatcher) inline(ctx context.Context, now time.Time, candidates []Can
 		case "RETRY":
 			continue
 		default:
-			d.markRefused(c.Repository, "", now)
+			d.markRefused(c.Repository, cause{}, now)
 			if d.Log != nil {
 				d.Log.Warn("qits-release refused the bump ask for an open request",
 					"repository", c.Repository, "requestId", open.ID, "message", res.Message)
@@ -794,7 +793,7 @@ type decision struct {
 	ciQueued *int
 	picks    []Pick
 	// why is the summary in plain words, for the issue; onPurpose, that somebody asked for it.
-	why       string
+	why       cause
 	onPurpose bool
 	// key changes when the reason does, and not with its figures.
 	key string
@@ -816,18 +815,18 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			outcome: "QUIET_HOURS",
 			summary: fmt.Sprintf("%d bump(s) are owed, and this hour is quiet (qits.maintenance.bump.dispatch.quiet-hours=%s)",
 				len(candidates), d.Cfg.BumpQuietHours),
-			why: "these are quiet hours (" + d.Cfg.BumpQuietHours + ")", onPurpose: true,
+			why: cause{text: "these are quiet hours", detail: d.Cfg.BumpQuietHours}, onPurpose: true,
 		}
 	}
 	if d.CIRoom == nil {
 		return decision{outcome: "CI_UNREADABLE", summary: "qits-release is not configured, which counts as busy",
-			why: "the address of qits-release is not configured"}
+			why: cause{text: "the address of qits-release is not configured"}}
 	}
 	room := d.CIRoom.ReadCIRoom(ctx)
 	if !room.Readable {
 		q := room.CIQueued
 		return decision{outcome: "CI_UNREADABLE", summary: room.Error + ", which counts as busy", ciQueued: &q,
-			why: "qits-release does not say which nodes have room for a release (" + shortened(room.Error) + ")",
+			why: cause{text: "qits-release does not say which nodes have room", detail: room.Error},
 			// What follows a colon is the detail of the error, which can differ each time.
 			key: strings.SplitN(room.Error, ": ", 2)[0]}
 	}
@@ -884,8 +883,7 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d running), %d per node are kept for normal development (%d node(s)), and %d bump request(s) opened wait for a node",
 				poolFree, capacity, running, reserve, releaseTargets, opening),
 			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
-			why: fmt.Sprintf("no node has a place free for a bump: %d release(s) run, %d more would fit, %d place(s) on each node are kept for the releases that people ask for, and %d bump(s) that are open already wait for a node",
-				running, poolFree, reserve, opening),
+			why: cause{text: "no node has a place free for them", detail: fmt.Sprintf("releases running: %d", running)},
 		}
 	}
 
@@ -1309,7 +1307,7 @@ func (d *Dispatcher) isRefused(repo string, now time.Time) bool {
 	return true
 }
 
-func (d *Dispatcher) markRefused(repo, why string, now time.Time) {
+func (d *Dispatcher) markRefused(repo string, why cause, now time.Time) {
 	d.mu.Lock()
 	if d.refused == nil {
 		d.refused = make(map[string]refusal)

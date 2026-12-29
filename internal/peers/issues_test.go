@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/config"
@@ -70,6 +71,27 @@ func TestIssues(t *testing.T) {
 		}
 		if got != "POST /projects/api/work/qits-9/status" || sent != `{"reason":"over","target":"RESOLVED"}` {
 			t.Fatalf("resolve sent %s %s", got, sent)
+		}
+	}
+
+	// What a refusal says is in the error, on one line and bounded.
+	calls := map[string]func() error{
+		"create issue":  func() error { _, err := c.OpenIssue(ctx, "qits", "T", "D"); return err },
+		"list issues":   func() error { _, err := c.FindOpenIssue(ctx, "T"); return err },
+		"resolve issue": func() error { return c.ResolveIssue(ctx, "qits-9", "over") },
+	}
+	status = 400
+	for what, call := range calls {
+		for sent, want := range map[string]string{
+			`{"message":"An issue's description holds\n at most 280 characters."}`: ": An issue's description holds at most 280 characters.",
+			`<html>gateway`:            ": <html>gateway",
+			``:                         "",
+			strings.Repeat("é ", 5000): ": " + strings.Repeat("é ", 99) + "é…",
+		} {
+			answer = sent
+			if err := call(); err == nil || err.Error() != "projects "+what+" HTTP 400"+want {
+				t.Errorf("%s: %v, want …HTTP 400%s", what, err, want)
+			}
 		}
 	}
 

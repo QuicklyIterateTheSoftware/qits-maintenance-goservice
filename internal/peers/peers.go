@@ -812,7 +812,7 @@ func (c *Client) OpenIssue(ctx context.Context, projectSlug, title, description 
 		return "", err
 	}
 	if status < 200 || status >= 300 {
-		return "", fmt.Errorf("projects create issue HTTP %d", status)
+		return "", refusedCall("projects create issue", status, body)
 	}
 	var doc struct {
 		QualifiedID string `json:"qualifiedId"`
@@ -834,7 +834,7 @@ func (c *Client) FindOpenIssue(ctx context.Context, titleStart string) (string, 
 		return "", err
 	}
 	if status < 200 || status >= 300 {
-		return "", fmt.Errorf("projects list issues HTTP %d", status)
+		return "", refusedCall("projects list issues", status, body)
 	}
 	var doc struct {
 		Entities []struct {
@@ -856,14 +856,34 @@ func (c *Client) FindOpenIssue(ctx context.Context, titleStart string) (string, 
 // ResolveIssue resolves an issue with POST /projects/api/work/{id}/status. One that is closed or gone is no error.
 func (c *Client) ResolveIssue(ctx context.Context, qualifiedID, reason string) error {
 	u := fmt.Sprintf("%s/projects/api/work/%s/status", c.Cfg.ProjectsURL, url.PathEscape(qualifiedID))
-	status, _, err := c.postJSON(ctx, u, map[string]string{"target": "RESOLVED", "reason": reason})
+	status, body, err := c.postJSON(ctx, u, map[string]string{"target": "RESOLVED", "reason": reason})
 	if err != nil {
 		return err
 	}
 	if status >= 200 && status < 300 || status == http.StatusNotFound || status == http.StatusConflict {
 		return nil
 	}
-	return fmt.Errorf("projects resolve issue HTTP %d", status)
+	return refusedCall("projects resolve issue", status, body)
+}
+
+// refusedCall is the error of a call that was refused: the status and, on one line of at most 200 characters, what
+// the answer says, its message when it has one.
+func refusedCall(what string, status int, body []byte) error {
+	var refusal struct {
+		Message string `json:"message"`
+	}
+	said := string(body)
+	if json.Unmarshal(body, &refusal) == nil && strings.TrimSpace(refusal.Message) != "" {
+		said = refusal.Message
+	}
+	said = strings.Join(strings.Fields(strings.ToValidUTF8(said, "?")), " ")
+	if r := []rune(said); len(r) > maxPrinted {
+		said = string(r[:maxPrinted-1]) + "…"
+	}
+	if said == "" {
+		return fmt.Errorf("%s HTTP %d", what, status)
+	}
+	return fmt.Errorf("%s HTTP %d: %s", what, status, said)
 }
 
 // --- bump.CIRoomReader & bump.ReleaseClient ----------------------------------

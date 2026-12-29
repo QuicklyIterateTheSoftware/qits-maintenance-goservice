@@ -17,6 +17,110 @@
           }
         }
       },
+      "description": "bump.Dispatcher.Tick: createWork (an issue of the longest text)",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "a project exists",
+          "params": {
+            "projectId": "00000000-0000-4000-8000-000000000001"
+          }
+        }
+      ],
+      "request": {
+        "body": {
+          "content": {
+            "archetype": "ISSUE",
+            "description": "Automatic dependency updates of long-name-long-name-long-name-long-… and 999 more repositories have not started since 2026-12-29 08:00 UTC. Why: for the first, qits-release did not take its request (a longer answe…). Look with `qits maintenance bumps`. This issue resolves itself.",
+            "project": "00000000-0000-4000-8000-000000000001",
+            "title": "Automatic dependency updates have waited since 2026-12-29 08:00 UTC and do not start"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "generators": {
+          "body": {
+            "$.project": {
+              "expression": "${projectId}",
+              "type": "ProviderState"
+            }
+          }
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.project": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          }
+        },
+        "method": "POST",
+        "path": "/projects/api/work"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "qualifiedId": "contract-00000001-1"
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.qualifiedId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 201
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-projects-goservice",
+            "operationId": "createWork"
+          },
+          "qits-trigger": {
+            "app": "qits-maintenance-goservice",
+            "kind": "schedule",
+            "schedule": "bump.Dispatcher.Tick"
+          }
+        }
+      },
       "description": "bump.Dispatcher.Tick: createWork (an issue)",
       "pending": false,
       "providerStates": [
@@ -31,7 +135,7 @@
         "body": {
           "content": {
             "archetype": "ISSUE",
-            "description": "qits-release does not say which nodes have room for a release.",
+            "description": "Automatic dependency updates of qits-ci-service and 2 more repositories have not started since 2026-12-29 08:00 UTC. Why: qits-release does not say which nodes have room (qits-release answered 503). Look with `qits maintenance bumps`. This issue resolves itself.",
             "project": "00000000-0000-4000-8000-000000000001",
             "title": "Automatic dependency updates have waited since 2026-12-29 08:00 UTC and do not start"
           },

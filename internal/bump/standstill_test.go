@@ -10,16 +10,20 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/bump"
+	"qits.wohlben.eu/qits-maintenance-goservice/internal/pending"
 	"qits.wohlben.eu/qits-maintenance-goservice/internal/store"
 )
 
-// issues is qits-projects.
+// issues is qits-projects, with what it refuses: internal/work/create.go (requireShortIssue, intake) and move.go
+// (requireIssueMove) of qits-projects-goservice.
 type issues struct {
 	mu       sync.Mutex
+	tries    int
 	titles   []string // by id, from issue-1
 	texts    []string
 	projects []string
@@ -34,8 +38,15 @@ func (i *issues) OpenIssue(_ context.Context, project, title, text string) (stri
 	}
 	i.mu.Lock()
 	defer i.mu.Unlock()
+	i.tries++
 	if i.fail != nil {
 		return "", i.fail
+	}
+	switch {
+	case strings.TrimSpace(title) == "":
+		return "", errors.New("projects create issue HTTP 400: title is required")
+	case utf8.RuneCountInString(text) > 280:
+		return "", errors.New("projects create issue HTTP 400: An issue's description holds at most 280 characters. Put the analysis on the related work item.")
 	}
 	i.projects, i.titles, i.texts = append(i.projects, project), append(i.titles, title), append(i.texts, text)
 	return fmt.Sprintf("issue-%d", len(i.titles)), nil
@@ -61,6 +72,9 @@ func (i *issues) ResolveIssue(_ context.Context, id, reason string) error {
 	defer i.mu.Unlock()
 	if i.fail != nil {
 		return i.fail
+	}
+	if strings.TrimSpace(reason) == "" || strings.ContainsAny(strings.TrimSpace(reason), "\n\r") {
+		return errors.New("projects resolve issue HTTP 400: Moving an issue to RESOLVED needs a one-line reason.")
 	}
 	if i.resolved == nil {
 		i.resolved = map[string]string{}
@@ -130,13 +144,11 @@ func TestAStandstillIsToldOfAndSettled(t *testing.T) {
 	if i.projects[0] != "qits" || i.titles[0] != "Automatic dependency updates have waited since 2026-12-20 12:00 UTC and do not start" {
 		t.Fatalf("filed in %s: %s", i.projects[0], i.titles[0])
 	}
-	for _, part := range []string{"3 repositories: r1, r2 and r3.", "**Why:** qits-release does not say which nodes have room for a release (qits-release answered 503).",
-		"**Since:** 2026-12-20 12:00 UTC.", "`qits maintenance bumps`", "`qits deployments list`"} {
-		if !strings.Contains(i.texts[0], part) {
-			t.Errorf("the text lacks %q", part)
-		}
+	if want := "Automatic dependency updates of r1 and 2 more repositories have not started since 2026-12-20 12:00 UTC. " +
+		"Why: qits-release does not say which nodes have room (qits-release answered 503). " +
+		"Look with `qits maintenance bumps`. This issue resolves itself."; i.texts[0] != want {
+		t.Fatalf("text = %s", i.texts[0])
 	}
-	t.Log(i.texts[0])
 	pass(t, d, &now, time.Hour)
 	d = watching(e, rel, silent, &now, i)
 	pass(t, d, &now, time.Hour)
@@ -242,8 +254,7 @@ func TestAMaintenanceOfAllNodesIsNoStandstillAtOnce(t *testing.T) {
 	i.want(t, "after 11:59 of maintenance", 0, 0)
 	pass(t, d, &now, 10*time.Minute)
 	i.want(t, "after 12:09 of maintenance", 1, 0)
-	if want := "no node takes a release: laptop is in maintenance, workstation is in maintenance and main has no memory set aside for releases."; !strings.Contains(i.texts[0], want) ||
-		!strings.Contains(i.texts[0], "`qits targets maintenance end`") {
+	if want := "Why: no node takes a release (laptop is in maintenance, workstation is in maintenance, main has no memory set aside for releases)."; !strings.Contains(i.texts[0], want) {
 		t.Fatalf("text = %s", i.texts[0])
 	}
 
@@ -341,12 +352,12 @@ func TestWhyBumpsStandStill(t *testing.T) {
 		want []string
 	}{
 		{"the nodes are full", slots(0), func(e *estate, _ *scripted) { e.owes("app", catalog("cat-app"), long) },
-			[]string{"no node has a place free for a bump: 1 release(s) run, 0 more would fit", "`qits release-request list`", "one repository: app."}},
+			[]string{"updates of app have not started since 2026-12-20 09:00 UTC. Why: no node has a place free for them (releases running: 1)."}},
 		{"no node is known", fixedRoom{Readable: true}, func(e *estate, _ *scripted) { e.owes("app", catalog("cat-app"), long) },
-			[]string{"qits-release knows no node", "`qits nodes list`"}},
+			[]string{"Why: qits-release knows no node."}},
 		{"the nodes are away", fixedRoom{Readable: true, Targets: []bump.TargetInfo{{Name: "a", Reason: "AWAY"}, {Name: "b", Reason: "QUARANTINED"}, {Name: "c", Reason: "UNKNOWN"}, {Name: "d", Reason: "NEW"}}},
 			func(e *estate, _ *scripted) { e.owes("app", catalog("cat-app"), long) },
-			[]string{"a is away, b is in quarantine, c does not report its load and d does not take any (NEW)"}},
+			[]string{"Why: no node takes a release (a is away, b is in quarantine, c does not report its load, d does not take any (NEW))."}},
 		{"qits-release answers nothing at all", silent, func(e *estate, r *scripted) {
 			e.owes("app", catalog("cat-app"), long)
 			r.listings["cat-app"] = bump.RequestListing{}
@@ -354,26 +365,26 @@ func TestWhyBumpsStandStill(t *testing.T) {
 		{"only the requests cannot be read", slots(4), func(e *estate, r *scripted) {
 			e.owes("app", catalog("cat-app"), long)
 			r.listings["cat-app"] = bump.RequestListing{}
-		}, []string{"qits-release does not say which releases of these repositories are open", "`qits deployments list`"}},
+		}, []string{"Why: qits-release does not say if it has a release open."}},
 		{"one is refused while others open", slots(4), func(e *estate, r *scripted) {
 			e.owes("app", catalog("cat-app"), long)
 			r.mainOnly = bump.RequestOutcome{Outcome: "REFUSED", Message: "HTTP 400: no\nsuch branch"}
 			e.dispatched("another", noon)
-		}, []string{"the update of app cannot be opened: qits-release refused its release request (HTTP 400: no such branch)", "The log of qits-maintenance"}},
+		}, []string{"updates of app have", "Why: qits-release refused its request (HTTP 400: no such branch)."}},
 		{"one is not taken, and the next waits for it", slots(4), func(e *estate, r *scripted) {
 			e.owes("lib", catalog("cat-lib"), long)
 			e.produces("lib", "lib-out")
 			e.owes("app", catalog("cat-app"), owedSince(noon.Add(-4*time.Hour)))
 			e.behind("app", "lib-out")
 			r.mainOnly = bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 502"}
-		}, []string{"2 repositories: app and lib.", "the updates whose turn it is cannot be opened (lib: qits-release did not take its release request (HTTP 502))"}},
+		}, []string{"updates of lib and 1 more repository have", "Why: for the first, qits-release did not take its request (HTTP 502)."}},
 		{"it is in no catalogue", slots(4), func(e *estate, _ *scripted) { e.owes("app", long) },
-			[]string{"its id in the catalogue of qits-githost is not known"}},
+			[]string{"Why: its id in qits-githost is not known."}},
 		{"many", slots(0), func(e *estate, _ *scripted) {
 			for n := range 7 {
 				e.owes(fmt.Sprintf("r%d", n), catalog(fmt.Sprintf("cat-%d", n)), long)
 			}
-		}, []string{"7 repositories: r0, r1, r2, r3, r4 and 2 more."}},
+		}, []string{"updates of r0 and 6 more repositories have"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEstate(t)
@@ -381,7 +392,8 @@ func TestWhyBumpsStandStill(t *testing.T) {
 			c.seed(e, rel)
 			pass(t, watching(e, rel, c.room, &now, i), &now, 10*time.Minute)
 			i.want(t, "after 10 minutes", 1, 0)
-			for _, want := range c.want {
+			t.Logf("%d: %s", utf8.RuneCountInString(i.texts[0]), i.texts[0])
+			for _, want := range append(c.want, "Look with `qits maintenance bumps`. This issue resolves itself.") {
 				if !strings.Contains(i.texts[0], want) {
 					t.Errorf("the text lacks %q:\n%s", want, i.texts[0])
 				}
@@ -439,7 +451,213 @@ func TestAReasonIsLoggedOnce(t *testing.T) {
 	d.CIRoom = slots(0)
 	lines("full", "outcome=CI_BUSY")
 	d.CIRoom = slots(4)
-	lines("not taken", "nothing holds up the dependency bumps any more", "did not take its release request (HTTP 503)")
+	lines("not taken", "nothing holds up the dependency bumps any more", "did not take its request (HTTP 503)")
 	rel.mainOnly.Outcome = "REQUESTED"
 	lines("opened", "opened main-only bump release request", "outcome=WAITING_ON_RELEASES")
+}
+
+// mixed is a qits-release that answers for one repository in another way than for the others.
+type mixed struct {
+	*scripted
+	stuck string
+	out   *bump.RequestOutcome
+}
+
+func (m *mixed) RequestMainOnly(ctx context.Context, id, branch string, changes []pending.Change) bump.RequestOutcome {
+	if id == m.stuck && m.out != nil {
+		return *m.out
+	}
+	return m.scripted.RequestMainOnly(ctx, id, branch, changes)
+}
+
+// busy is room that comes and goes: so many ticks each way, 0 for room all the time.
+func busy(every int) roomFunc {
+	n := 0
+	return func() bump.CIRoomReading {
+		if n++; every > 0 && (n/every)%2 == 1 {
+			return bump.CIRoomReading(slots(0))
+		}
+		return bump.CIRoomReading(slots(4))
+	}
+}
+
+// among ticks for so many hours, and each hour another repository has a bump that opens.
+func among(t *testing.T, e *estate, d *bump.Dispatcher, now *time.Time, hours int) {
+	t.Helper()
+	for range hours {
+		name := "o" + now.Format("021504")
+		e.owes(name, catalog("cat-"+name))
+		pass(t, d, now, 59*time.Minute)
+		*now = now.Add(time.Minute)
+	}
+}
+
+// One repository that stands still while others open has one issue, however the room on the nodes changes, until
+// it opens itself.
+func TestOneIsStuckAmongOthers(t *testing.T) {
+	for _, outcome := range []string{"RETRY", "REFUSED", "UNREAD"} {
+		for _, every := range []int{0, 3, 20} {
+			t.Run(fmt.Sprintf("%s-%d", outcome, every), func(t *testing.T) {
+				e := newEstate(t)
+				e.owes("stuck", catalog("cat-stuck"), owedSince(noon.Add(-3*time.Hour)))
+				now, i := noon, &issues{}
+				rel := &mixed{scripted: takes(), stuck: "cat-stuck"}
+				if outcome == "UNREAD" {
+					rel.listings["cat-stuck"] = bump.RequestListing{}
+				} else {
+					rel.out = &bump.RequestOutcome{Outcome: outcome, Message: "HTTP 500"}
+				}
+				d := watching(e, rel, busy(every), &now, i)
+				among(t, e, d, &now, 12)
+				i.want(t, "after 12 hours", 1, 0)
+				if !strings.HasPrefix(i.texts[0], "Automatic dependency updates of stuck have not started since 2026-12-20 09:00 UTC. Why: qits-release ") {
+					t.Errorf("text = %s", i.texts[0])
+				}
+				d = watching(e, rel, busy(every), &now, i) // restarted
+				among(t, e, d, &now, 12)
+				i.want(t, "after a restart and 12 more hours", 1, 0)
+
+				rel.out = nil
+				rel.listings["cat-stuck"] = bump.RequestListing{Readable: true}
+				d.Cfg.BumpRefusalTTL = time.Minute
+				among(t, e, d, &now, 1)
+				i.want(t, "once it opened", 1, 1)
+			})
+		}
+	}
+}
+
+// A bump that is not taken for some minutes, after it waited in a long queue that moves, does not stand still.
+func TestAShortFailureAfterALongQueue(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		fail func(*mixed)
+	}{
+		{"not taken", func(m *mixed) { m.out = &bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 503"} }},
+		{"unread", func(m *mixed) { m.listings["cat-app"] = bump.RequestListing{} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEstate(t)
+			e.owes("app", catalog("cat-app"), owedSince(noon.Add(-11*time.Hour)))
+			e.dispatched("another", noon.Add(-time.Minute))
+			now, i := noon, &issues{}
+			rel := &mixed{scripted: takes(), stuck: "cat-app"}
+			c.fail(rel)
+			d := watching(e, rel, slots(4), &now, i)
+			pass(t, d, &now, 20*time.Minute)
+			// A maintenance that begins then was asked for.
+			d.CIRoom = maintenance
+			pass(t, d, &now, 10*time.Hour)
+			rel.listings["cat-app"] = bump.RequestListing{Readable: true}
+			d.CIRoom = slots(4)
+			pass(t, d, &now, 30*time.Minute)
+			i.want(t, "at the end", 0, 0)
+		})
+	}
+}
+
+// A queue in which a bump opens now and then has no issue while the pauses are short, and one when they are long.
+func TestASlowQueueHasOneIssue(t *testing.T) {
+	for gap, filed := range map[int]int{90: 0, 150: 1} {
+		t.Run(fmt.Sprint(gap), func(t *testing.T) {
+			e := newEstate(t)
+			for n := range 10 {
+				e.owes(fmt.Sprintf("r%02d", n), catalog(fmt.Sprintf("cat-%d", n)))
+			}
+			now, i, n := noon, &issues{}, 0
+			d := watching(e, takes(), roomFunc(func() bump.CIRoomReading {
+				if n++; n%gap == 0 {
+					return bump.CIRoomReading(slots(1))
+				}
+				return bump.CIRoomReading(slots(0))
+			}), &now, i)
+			pass(t, d, &now, 14*time.Hour)
+			i.want(t, "while it is slow", filed, 0)
+			d = watching(e, takes(), slots(0), &now, i) // restarted
+			pass(t, d, &now, 10*time.Minute)
+			i.want(t, "after a restart", filed, 0)
+			d.CIRoom = slots(4)
+			pass(t, d, &now, 5*time.Minute)
+			i.want(t, "once all opened", filed, filed)
+		})
+	}
+}
+
+// Bumps that open steadily for 4 hours after a standstill settle it, though some of that time still wait.
+func TestAQueueThatMovesAgainIsSettled(t *testing.T) {
+	e := newEstate(t)
+	for n := range 12 {
+		e.owes(fmt.Sprintf("r%02d", n), catalog(fmt.Sprintf("cat-%d", n)))
+	}
+	now, i, n := noon, &issues{}, 0
+	d := watching(e, takes(), silent, &now, i)
+	pass(t, d, &now, 3*time.Hour)
+	i.want(t, "after 3 hours", 1, 0)
+	d.CIRoom = roomFunc(func() bump.CIRoomReading {
+		if n++; n%60 == 1 {
+			return bump.CIRoomReading(slots(1))
+		}
+		return bump.CIRoomReading(slots(0))
+	})
+	pass(t, d, &now, 3*time.Hour)
+	i.want(t, "3 hours after it", 1, 0)
+	pass(t, d, &now, time.Hour+10*time.Minute)
+	i.want(t, "4 hours after it", 1, 1)
+}
+
+// The same refusal is in the log once, however often filing is tried.
+func TestARefusedIssueIsLoggedOnce(t *testing.T) {
+	e := newEstate(t)
+	e.owes("app", catalog("cat-app"), owedSince(noon.Add(-3*time.Hour)))
+	now, i := noon, &issues{fail: errors.New("projects create issue HTTP 400: no")}
+	d := watching(e, takes(), silent, &now, i)
+	var log bytes.Buffer
+	d.Log = slog.New(slog.NewTextHandler(&log, nil))
+	pass(t, d, &now, time.Hour)
+	i.fail = errors.New("projects create issue HTTP 403: not you")
+	pass(t, d, &now, time.Hour)
+	if n := strings.Count(log.String(), "no issue could be filed"); n != 2 ||
+		!strings.Contains(log.String(), "HTTP 400: no") || !strings.Contains(log.String(), "HTTP 403: not you") {
+		t.Fatalf("%d lines:\n%s", n, log.String())
+	}
+	i.fail = nil
+	pass(t, d, &now, 3*time.Minute)
+	i.want(t, "once it is taken", 1, 0)
+}
+
+// With the longest names and messages an issue is filed too.
+func TestTheLongestIssueIsTaken(t *testing.T) {
+	long := owedSince(noon.Add(-3 * time.Hour))
+	name := strings.Repeat("very-long-", 9)
+	words := strings.Repeat("ünknown wörds ", 60)
+	var closed []bump.TargetInfo
+	for n := range 30 {
+		closed = append(closed, bump.TargetInfo{Name: fmt.Sprintf("node-with-a-long-name-%d", n), Reason: "NOT_OFFERED"})
+	}
+	for _, c := range []struct {
+		name string
+		room fixedRoom
+		out  bump.RequestOutcome
+	}{
+		{"silent", fixedRoom{Error: "qits-release unreachable: " + words}, bump.RequestOutcome{}},
+		{"closed", fixedRoom{Readable: true, Targets: closed}, bump.RequestOutcome{}},
+		{"full", slots(0), bump.RequestOutcome{}},
+		{"not taken", slots(200), bump.RequestOutcome{Outcome: "RETRY", Message: words}},
+		{"refused", slots(200), bump.RequestOutcome{Outcome: "REFUSED", Message: words}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			e := newEstate(t)
+			for n := range 101 {
+				e.owes(fmt.Sprintf("%s%d", name, n), catalog(fmt.Sprintf("cat-%d", n)), long)
+			}
+			now, i, rel := noon, &issues{}, takes()
+			rel.mainOnly = c.out
+			pass(t, watching(e, rel, c.room, &now, i), &now, 6*time.Minute)
+			i.want(t, "after 6 minutes", 1, 0)
+			t.Logf("%d: %s", utf8.RuneCountInString(i.texts[0]), i.texts[0])
+			if !strings.Contains(i.texts[0], " and 100 more repositories have") || !strings.HasSuffix(i.texts[0], "). Look with `qits maintenance bumps`. This issue resolves itself.") {
+				t.Errorf("text = %s", i.texts[0])
+			}
+		})
+	}
 }

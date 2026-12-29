@@ -34,7 +34,8 @@ name with a reason.
 ## When dependency bumps stand still
 
 A changed reason why no bump opens is in the log once. When the oldest bump that could open has waited for
-2 hours, the service files an issue in the project `qits`, and resolves it when bumps open again or none
-waits. A cause that somebody asked for, a maintenance of all nodes or the quiet hours, counts only after
+2 hours, the service files one issue in the project `qits`. It resolves it when each bump that stood still then
+has opened or no longer waits, or when nothing has stood still for 4 hours. A bump that qits-release does not
+take while others open counts once that has failed for 2 hours. A cause that somebody asked for, a maintenance of all nodes or the quiet hours, counts only after
 12 hours. Bumps that wait for the next release (`NEXT_RELEASE`), and those that a release carries, do not
 count. The rules are in `internal/bump/standstill.go`.

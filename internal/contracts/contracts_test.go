@@ -7,7 +7,10 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/pact-foundation/pact-go/v2/matchers"
 	"github.com/pact-foundation/pact-go/v2/models"
@@ -511,18 +514,40 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		t.Fatal(err)
 	}
 	commentBody, _ := json.Marshal(map[string]string{"body": "Still missing SBOM for 2026.1001.1."})
-	const (
-		issueTitle = "Automatic dependency updates have waited since 2026-12-29 08:00 UTC and do not start"
-		issueText  = "qits-release does not say which nodes have room for a release."
-	)
-	issueBody, err := json.Marshal(map[string]any{
-		"archetype":   "ISSUE",
-		"project":     matchers.FromProviderState(op.Expression("{projectId}"), op.Params["projectId"]),
-		"title":       issueTitle,
-		"description": issueText,
-	})
-	if err != nil {
-		t.Fatal(err)
+	// The issue as the dispatch words it: a usual one, and the longest that it can be (qits-5844).
+	issueSince := time.Date(2026, 12, 29, 8, 0, 0, 0, time.UTC)
+	issue := func(variant, title, text string) contracts.GoldenRow {
+		body, err := json.Marshal(map[string]any{
+			"archetype":   "ISSUE",
+			"project":     matchers.FromProviderState(op.Expression("{projectId}"), op.Params["projectId"]),
+			"title":       title,
+			"description": text,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return contracts.GoldenRow{
+			Trigger:     contracts.OnSchedule("bump.Dispatcher.Tick"),
+			State:       createState,
+			OperationID: "createWork",
+			Variant:     variant,
+			Client:      peersPostJSONClient,
+			Consumes:    []string{"qualifiedId"},
+			Body:        body,
+			BodyType:    "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				_, err := c.OpenIssue(ctx, op.Params["projectId"], title, text)
+				return err
+			},
+		}
+	}
+	issueTitle, issueText := bump.StandstillIssue("qits-ci-service", 2, issueSince,
+		"qits-release does not say which nodes have room", "qits-release answered 503")
+	longTitle, longText := bump.StandstillIssue(strings.Repeat("long-name-", 9), 999, issueSince,
+		"for the first, qits-release did not take its request", strings.Repeat("a longer answer ", 40))
+	if n := utf8.RuneCountInString(longText); n != 280 {
+		t.Fatalf("the longest text has %d characters, want the 280 that qits-projects takes", n)
 	}
 	dispatch := contracts.OnSchedule("bump.Dispatcher.Tick")
 	return gm.Pact(t, "qits-maintenance-goservice", nil,
@@ -601,21 +626,8 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 		// The issue of bumps that stand still (qits-5844).
-		contracts.GoldenRow{
-			Trigger:     dispatch,
-			State:       createState,
-			OperationID: "createWork",
-			Variant:     "(an issue)",
-			Client:      peersPostJSONClient,
-			Consumes:    []string{"qualifiedId"},
-			Body:        issueBody,
-			BodyType:    "application/json",
-			Call: func(ctx context.Context, base string, op contracts.Operation) error {
-				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
-				_, err := c.OpenIssue(ctx, op.Params["projectId"], issueTitle, issueText)
-				return err
-			},
-		},
+		issue("(an issue)", issueTitle, issueText),
+		issue("(an issue of the longest text)", longTitle, longText),
 		contracts.GoldenRow{
 			Trigger:     dispatch,
 			State:       "two projects with open issues",
