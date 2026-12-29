@@ -810,37 +810,36 @@ func TestNodeAgentVersions(t *testing.T) {
 	}
 }
 
+// --- qits-release ----------------------------------------------------------------
+
+// The room for bumps is qits-release's answer; what is no readable one counts as
+// busy, a 404 of a version before the read too (qits-5764).
 func TestReadCIRoom(t *testing.T) {
-	const route = "GET /system/api/targets"
-	cases := []struct {
+	const route = "GET /release/api/nodes"
+	for _, tc := range []struct {
 		name string
 		rep  reply
 		want bump.CIRoomReading
 	}{
-		// The listTargets interaction of the system pact: a bare array.
-		{"pact array", reply{body: `[{"connected":true,"quarantined":false,"releaseMemory":{"provisioned":1,"requestsAtOnce":2,"requestsFree":1}}]`},
-			bump.CIRoomReading{Readable: true, Targets: []bump.TargetInfo{{Connected: true, RequestsAtOnce: 2, RequestsFree: 1, Provisioned: 1}}}},
-		{"wrapped, no memory", reply{body: `{"targets":[{"connected":false,"quarantined":true}]}`},
-			bump.CIRoomReading{Readable: true, Targets: []bump.TargetInfo{{Quarantined: true}}}},
-		{"non-2xx", reply{status: 502}, bump.CIRoomReading{Error: "qits-system answered 502"}},
-		{"malformed", reply{body: `nope`}, bump.CIRoomReading{Error: "qits-system targets did not parse"}},
-	}
-	for _, tc := range cases {
+		{"nodes of both homes", reply{body: `{"waiting":1,"nodes":[
+			{"node":"laptop","home":"QITS_SYSTEM","takesRequests":true,"reason":null,"detail":null,"running":1,"waiting":0,"atMost":3,"fits":2},
+			{"node":"ws-proof","home":"NODES_CONTROL","takesRequests":false,"reason":"BUSY","detail":"x","running":2,"waiting":1,"atMost":4,"fits":0}]}`},
+			bump.CIRoomReading{Readable: true, Targets: []bump.TargetInfo{
+				{Name: "laptop", AtMost: 3, Fits: 2, Running: 1}, {Name: "ws-proof", Reason: "BUSY", AtMost: 4, Running: 2}}}},
+		{"no node", reply{body: `{"waiting":0,"nodes":[]}`}, bump.CIRoomReading{Readable: true}},
+		{"unreadable there", reply{status: 503}, bump.CIRoomReading{Error: "qits-release answered 503"}},
+		{"an older qits-release", reply{status: 404}, bump.CIRoomReading{Error: "qits-release answered 404"}},
+		{"malformed", reply{body: `nope`}, bump.CIRoomReading{Error: "qits-release's nodes did not parse"}},
+		{"no list", reply{body: `{}`}, bump.CIRoomReading{Error: "qits-release's nodes did not parse"}},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := newPeer(t, map[string]reply{route: tc.rep}).client().ReadCIRoom(ctx)
-			if got.Readable != tc.want.Readable || !strings.HasPrefix(got.Error, tc.want.Error) || len(got.Targets) != len(tc.want.Targets) {
-				t.Fatalf("reading = %+v", got)
-			}
-			for i := range got.Targets {
-				if got.Targets[i] != tc.want.Targets[i] {
-					t.Fatalf("target %d = %+v, want %+v", i, got.Targets[i], tc.want.Targets[i])
-				}
+			if got.Readable != tc.want.Readable || !strings.HasPrefix(got.Error, tc.want.Error) || !slices.Equal(got.Targets, tc.want.Targets) {
+				t.Fatalf("reading = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
 }
-
-// --- qits-release ----------------------------------------------------------------
 
 func TestListRequests(t *testing.T) {
 	const route = "GET /release/api/repositories/repo-1/release-requests"

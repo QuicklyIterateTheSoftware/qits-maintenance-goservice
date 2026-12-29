@@ -371,11 +371,9 @@ func quarkusBomPin(ver string) seedPin {
 }
 
 func scriptCIQueueEmpty(fp *testkit.FakePeers) {
-	// Fixture.scriptCiQueueEmpty: 1 target "workstation", connected=true, quarantined=false,
-	// requestsAtOnce = 5 (POOL_SLOTS 4 + RESERVE 1), provisioned = 0, requestsFree = 5.
-	id := uuid.NewMD5(uuid.Nil, []byte("workstation")).String()
-	body := `[{"id":"` + id + `","name":"workstation","connected":true,"quarantined":false,"releaseMemory":{"total":20000,"used":0,"free":20000,"requestsAtOnce":5,"provisioned":0,"requestsFree":5},"registered":true}]`
-	fp.Answer("/system/api/targets", body)
+	// Fixture.scriptCiQueueEmpty: 1 node "workstation" that takes 5 release
+	// requests (POOL_SLOTS 4 + RESERVE 1) and has none.
+	fp.Answer("/release/api/nodes", `{"waiting":0,"nodes":[{"node":"workstation","home":"QITS_SYSTEM","takesRequests":true,"reason":null,"detail":null,"running":0,"waiting":0,"atMost":5,"fits":5}]}`)
 }
 
 func pactJarPath(artifactID, ver string) string {

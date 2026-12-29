@@ -132,21 +132,6 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 func systemPact(t *testing.T) contracts.ConsumerPact {
 	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
 	return gm.Pact(t, "qits-maintenance-goservice", nil,
-		contracts.GoldenRow{
-			Trigger:     contracts.OnOperation("getBumpStanding"),
-			State:       "a target with a release lease",
-			OperationID: "listTargets",
-			Client:      peersGetClient,
-			Consumes:    []string{"$[*].connected", "$[*].quarantined", "$[*].releaseMemory.requestsAtOnce", "$[*].releaseMemory.requestsFree", "$[*].releaseMemory.provisioned"},
-			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
-				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{SystemURL: base}}
-				r := c.ReadCIRoom(ctx)
-				if !r.Readable {
-					return context.DeadlineExceeded
-				}
-				return nil
-			},
-		},
 		// The runner versions whose pacts count as deployed (qits-4737).
 		contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("listDeployedPacts"),
@@ -431,6 +416,28 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 			BodyType:    "application/json",
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				return asked(client(base).RequestMainOnly(ctx, op.Params["repoId"], bumps.Branch, bumps.Changes))
+			},
+		},
+		// The room for the bumps, on every node in whichever home (qits-5764).
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("getBumpStanding"),
+			State:       "nodes that take release requests, one of them full and one away",
+			OperationID: "listReleaseNodes",
+			Client:      peersGetClient,
+			Consumes:    []string{"nodes[].node", "nodes[].reason", "nodes[].atMost", "nodes[].fits", "nodes[].running"},
+			// A node that takes requests has no reason: each element as it is.
+			KeepsElements: []string{"nodes"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				r := client(base).ReadCIRoom(ctx)
+				if !r.Readable || len(r.Targets) != 3 {
+					return fmt.Errorf("the room reads %+v", r)
+				}
+				full, takes, away := r.Targets[0], r.Targets[1], r.Targets[2]
+				if full.Reason == "" || full.Fits != 0 || full.AtMost == 0 || full.Running == 0 ||
+					takes.Reason != "" || takes.Fits == 0 || away.Reason == "" || away.AtMost != 0 {
+					return fmt.Errorf("the nodes read %+v", r.Targets)
+				}
+				return nil
 			},
 		},
 		contracts.GoldenRow{

@@ -36,16 +36,20 @@ type (
 
 // --- External peer interfaces for BumpDispatcher -----------------------------
 
-// TargetInfo summarizes one target node's release capacity from qits-system.
+// TargetInfo is what qits-release says of one node and its release requests, in
+// whichever home their containers are (qits-5764).
 type TargetInfo struct {
-	Connected      bool
-	Quarantined    bool
-	RequestsAtOnce int
-	RequestsFree   int
-	Provisioned    int
+	Name string
+	// Reason is why it takes no more now, "" while it does.
+	Reason string
+	// AtMost is about how many it has room for at once, 0 while it takes none
+	// however few run; Fits how many more it takes now, and Running how many it has.
+	AtMost  int
+	Fits    int
+	Running int
 }
 
-// CIRoomReading is the cluster capacity snapshot from qits-system.
+// CIRoomReading is qits-release's answer which nodes take release requests.
 type CIRoomReading struct {
 	Readable bool
 	Error    string
@@ -53,7 +57,7 @@ type CIRoomReading struct {
 	Targets  []TargetInfo
 }
 
-// CIRoomReader queries qits-system for release capacity.
+// CIRoomReader asks qits-release for the room.
 type CIRoomReader interface {
 	ReadCIRoom(ctx context.Context) CIRoomReading
 }
@@ -787,7 +791,7 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 		}
 	}
 	if d.CIRoom == nil {
-		return decision{outcome: "CI_UNREADABLE", summary: "qits-system is not configured, which counts as busy"}
+		return decision{outcome: "CI_UNREADABLE", summary: "qits-release is not configured, which counts as busy"}
 	}
 	room := d.CIRoom.ReadCIRoom(ctx)
 	if !room.Readable {
@@ -795,21 +799,21 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 		return decision{outcome: "CI_UNREADABLE", summary: room.Error + ", which counts as busy", ciQueued: &q}
 	}
 
-	eligible, capacity, poolFree, provisioned, releaseTargets := 0, 0, 0, 0, 0
+	capacity, poolFree, running, releaseTargets := 0, 0, 0, 0
 	reserve := d.Cfg.BumpReservePerNode
 	perNodeFreeSum := 0
+	var closed []string
 	for _, t := range room.Targets {
-		if t.Connected && !t.Quarantined {
-			eligible++
-			if t.RequestsAtOnce > 0 {
-				releaseTargets++
-				capacity += t.RequestsAtOnce
-				poolFree += t.RequestsFree
-				provisioned += t.Provisioned
-				if adj := t.RequestsFree - reserve; adj > 0 {
-					perNodeFreeSum += adj
-				}
-			}
+		if t.AtMost <= 0 {
+			closed = append(closed, t.Name+": "+t.Reason)
+			continue
+		}
+		releaseTargets++
+		capacity += t.AtMost
+		poolFree += t.Fits
+		running += t.Running
+		if adj := t.Fits - reserve; adj > 0 {
+			perNodeFreeSum += adj
 		}
 	}
 	ciQ := room.CIQueued
@@ -817,7 +821,7 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 		z := 0
 		return decision{
 			outcome:  "NO_SLOTS",
-			summary:  fmt.Sprintf("no connected, unquarantined target takes a release request (%d of %d target(s) connected and unquarantined); nothing may be dispatched", eligible, len(room.Targets)),
+			summary:  noNodeTakes(closed) + "; nothing may be dispatched",
 			capacity: &z, free: &z, ciQueued: &ciQ,
 		}
 	}
@@ -832,8 +836,8 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 	if free == 0 {
 		return decision{
 			outcome: "CI_BUSY",
-			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d provisioned), %d per node are kept for normal development (%d node(s)), and %d bump request(s) opened wait for a node",
-				poolFree, capacity, provisioned, reserve, releaseTargets, opening),
+			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d running), %d per node are kept for normal development (%d node(s)), and %d bump request(s) opened wait for a node",
+				poolFree, capacity, running, reserve, releaseTargets, opening),
 			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
 		}
 	}
@@ -865,9 +869,17 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 	}
 }
 
+// noNodeTakes says why no node takes a release request, however few run.
+func noNodeTakes(closed []string) string {
+	if len(closed) == 0 {
+		return "no node takes a release request: qits-release knows none"
+	}
+	return "no node takes a release request (" + strings.Join(closed, ", ") + ")"
+}
+
 // Room answers whether another automation may open a release request now
 // under the rules the bump dispatch applies to its own (qits-3831): not in
-// the quiet hours, qits-system readable, and a release slot free beyond the
+// the quiet hours, qits-release readable, and a release slot free beyond the
 // per-node reserve kept for normal development. When there is no room it says
 // why.
 func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
@@ -876,7 +888,7 @@ func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 		return false, fmt.Sprintf("this hour is quiet (qits.maintenance.bump.dispatch.quiet-hours=%s)", d.Cfg.BumpQuietHours)
 	}
 	if d.CIRoom == nil {
-		return false, "qits-system is not configured, which counts as busy"
+		return false, "qits-release is not configured, which counts as busy"
 	}
 	room := d.CIRoom.ReadCIRoom(ctx)
 	if !room.Readable {
@@ -885,10 +897,8 @@ func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 	reserve := d.Cfg.BumpReservePerNode
 	free := 0
 	for _, t := range room.Targets {
-		if t.Connected && !t.Quarantined && t.RequestsAtOnce > 0 {
-			if adj := t.RequestsFree - reserve; adj > 0 {
-				free += adj
-			}
+		if adj := t.Fits - reserve; t.AtMost > 0 && adj > 0 {
+			free += adj
 		}
 	}
 	if free <= 0 {

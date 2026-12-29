@@ -167,11 +167,11 @@ func TestJavaBumpQuietHours_AQuietHourOpensNothingAndSaysWhy(t *testing.T) {
 }
 
 // TestJavaSystemTarget ports the Java SystemTargetTest and the room scenarios
-// of BumpDispatchTest: the room for bumps is qits-system's requestsFree per
+// of BumpDispatchTest: the room for bumps is what qits-release says fits per
 // node, less the reserve kept on that node, never lent across nodes.
 func TestJavaSystemTarget(t *testing.T) {
-	node := func(atOnce, free, provisioned int) bump.TargetInfo {
-		return bump.TargetInfo{Connected: true, RequestsAtOnce: atOnce, RequestsFree: free, Provisioned: provisioned}
+	node := func(atOnce, free, running int) bump.TargetInfo {
+		return bump.TargetInfo{AtMost: atOnce, Fits: free, Running: running}
 	}
 	cases := []struct {
 		name    string
@@ -180,9 +180,9 @@ func TestJavaSystemTarget(t *testing.T) {
 		outcome string
 		free    int
 	}{
-		{"a target without release memory offers no room", 1, []bump.TargetInfo{{Connected: true}}, "NO_SLOTS", 0},
+		{"a target without release memory offers no room", 1, []bump.TargetInfo{{Reason: "NOT_OFFERED"}}, "NO_SLOTS", 0},
 		{"zero total offers no room even with a cap", 0, []bump.TargetInfo{node(0, 3, 0)}, "NO_SLOTS", 0},
-		{"the room is what qits-system's placement gives", 1, []bump.TargetInfo{node(6, 2, 1)}, "DISPATCH", 1},
+		{"the room is what qits-release answers", 1, []bump.TargetInfo{node(6, 2, 1)}, "DISPATCH", 1},
 		{"a node with three of six requests provisioned takes two bumps", 1, []bump.TargetInfo{node(6, 3, 3)}, "DISPATCH", 2},
 		{"a node whose only free request is its reserve is busy", 1, []bump.TargetInfo{node(6, 1, 5)}, "CI_BUSY", 0},
 		{"an ended request on that node opens one", 1, []bump.TargetInfo{node(6, 2, 4)}, "DISPATCH", 1},
@@ -193,7 +193,7 @@ func TestJavaSystemTarget(t *testing.T) {
 		{"nodes of two, three and six open their free requests less the reserve", 1,
 			[]bump.TargetInfo{node(2, 2, 0), node(3, 3, 0), node(6, 6, 0)}, "DISPATCH", 8},
 		{"a quarantined or disconnected target is ignored", 1,
-			[]bump.TargetInfo{{RequestsAtOnce: 5, RequestsFree: 5}, {Connected: true, Quarantined: true, RequestsAtOnce: 5, RequestsFree: 5}, node(2, 2, 0)},
+			[]bump.TargetInfo{{Reason: "AWAY"}, {Reason: "QUARANTINED", Running: 1}, node(2, 2, 0)},
 			"DISPATCH", 1},
 	}
 	e := newEstate(t)

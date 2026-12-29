@@ -174,7 +174,7 @@ func (s *scripted) AskBump(_ context.Context, repoID, br string, changes []pendi
 func slots(free ...int) fixedRoom {
 	r := fixedRoom{Readable: true, CIQueued: 2}
 	for _, f := range free {
-		r.Targets = append(r.Targets, bump.TargetInfo{Connected: true, RequestsAtOnce: 4, RequestsFree: f, Provisioned: 1})
+		r.Targets = append(r.Targets, bump.TargetInfo{Name: "node", AtMost: 4, Fits: f, Running: 1})
 	}
 	return r
 }
@@ -231,25 +231,31 @@ func TestStandingOutcomes(t *testing.T) {
 		{name: "nothing owed", outcome: "NOTHING_OWED", summary: "nothing is owed"},
 		{name: "quiet hours", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.Cfg.BumpQuietHours = "11:00-13:00" },
 			outcome: "QUIET_HOURS", summary: "1 bump(s) are owed, and this hour is quiet"},
-		{name: "no qits-system", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.CIRoom = nil },
+		{name: "no qits-release", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.CIRoom = nil },
 			outcome: "CI_UNREADABLE", summary: "not configured"},
-		{name: "qits-system unreadable", owe: true,
+		{name: "qits-release unreadable", owe: true,
 			mutate: func(_ *estate, d *bump.Dispatcher) {
-				d.CIRoom = fixedRoom{Error: "qits-system answered 502", CIQueued: 7}
+				d.CIRoom = fixedRoom{Error: "qits-release answered 502", CIQueued: 7}
 			},
-			outcome: "CI_UNREADABLE", summary: "qits-system answered 502, which counts as busy", ciQueued: iptr(7)},
+			outcome: "CI_UNREADABLE", summary: "qits-release answered 502, which counts as busy", ciQueued: iptr(7)},
 		{name: "no target takes a request", owe: true,
 			mutate: func(_ *estate, d *bump.Dispatcher) {
 				d.CIRoom = fixedRoom{Readable: true, CIQueued: 1, Targets: []bump.TargetInfo{
-					{Connected: false, RequestsAtOnce: 3, RequestsFree: 3},
-					{Connected: true, Quarantined: true, RequestsAtOnce: 3, RequestsFree: 3},
-					{Connected: true, RequestsAtOnce: 0},
+					{Name: "laptop", Reason: "AWAY"},
+					{Name: "ws-proof", Reason: "UNKNOWN", Running: 2},
 				}}
 			},
-			outcome: "NO_SLOTS", summary: "(1 of 3 target(s) connected and unquarantined)", capacity: iptr(0), free: iptr(0), ciQueued: iptr(1)},
+			outcome: "NO_SLOTS", summary: "no node takes a release request (laptop: AWAY, ws-proof: UNKNOWN); nothing may be dispatched", capacity: iptr(0), free: iptr(0), ciQueued: iptr(1)},
+		// Every node is full or overloaded, whichever home it has (qits-5764).
+		{name: "no node has room for one more", owe: true,
+			mutate: func(_ *estate, d *bump.Dispatcher) {
+				d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
+					{Name: "laptop", Reason: "FULL", AtMost: 3, Running: 3}, {Name: "ws-proof", Reason: "BUSY", AtMost: 5, Running: 1}}}
+			},
+			outcome: "CI_BUSY", summary: "the nodes take 0 more of 8 release request(s) at once (4 running)", capacity: iptr(8), free: iptr(0), ciQueued: iptr(0)},
 		{name: "the reserve takes the free slots", owe: true,
 			mutate:  func(_ *estate, d *bump.Dispatcher) { d.Cfg.BumpReservePerNode = 2; d.CIRoom = slots(2, 1) },
-			outcome: "CI_BUSY", summary: "the nodes take 3 more of 8 release request(s) at once (2 provisioned), 2 per node", capacity: iptr(8), free: iptr(0), ciQueued: iptr(2)},
+			outcome: "CI_BUSY", summary: "the nodes take 3 more of 8 release request(s) at once (2 running), 2 per node", capacity: iptr(8), free: iptr(0), ciQueued: iptr(2)},
 		{name: "dispatch", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.CIRoom = slots(2) },
 			outcome: "DISPATCH", summary: "the next bump is app (2 of 4 release request(s) free for bumps, 0 per node kept",
 			capacity: iptr(4), free: iptr(2), ciQueued: iptr(2), picks: []string{"app"}},

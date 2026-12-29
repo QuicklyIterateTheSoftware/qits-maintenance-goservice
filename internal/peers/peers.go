@@ -803,46 +803,42 @@ func (c *Client) Drop(ctx context.Context, ticketID string) error {
 
 // --- bump.CIRoomReader & bump.ReleaseClient ----------------------------------
 
-// ReadCIRoom reads GET /system/api/targets from qits-system.
+// ReadCIRoom reads GET /release/api/nodes from qits-release: which nodes take
+// release requests, and about how many more fit (qits-5764). Whatever is no
+// readable answer, a missing list too, is Readable false, which counts as busy.
 func (c *Client) ReadCIRoom(ctx context.Context) bump.CIRoomReading {
-	if c.Cfg.SystemURL == "" {
-		return bump.CIRoomReading{Readable: false, Error: "qits-system URL is not configured"}
+	if c.Cfg.ReleaseURL == "" {
+		return bump.CIRoomReading{Readable: false, Error: "qits-release URL is not configured"}
 	}
-	status, body, err := c.get(ctx, c.Cfg.SystemURL+"/system/api/targets")
+	status, body, err := c.get(ctx, c.Cfg.ReleaseURL+"/release/api/nodes")
 	if err != nil {
-		return bump.CIRoomReading{Readable: false, Error: "qits-system unreachable: " + err.Error()}
+		return bump.CIRoomReading{Readable: false, Error: "qits-release unreachable: " + err.Error()}
 	}
 	if status < 200 || status >= 300 {
-		return bump.CIRoomReading{Readable: false, Error: fmt.Sprintf("qits-system answered %d", status)}
+		return bump.CIRoomReading{Readable: false, Error: fmt.Sprintf("qits-release answered %d", status)}
 	}
-	type targetRow struct {
-		Connected     bool `json:"connected"`
-		Quarantined   bool `json:"quarantined"`
-		ReleaseMemory *struct {
-			RequestsAtOnce int `json:"requestsAtOnce"`
-			RequestsFree   int `json:"requestsFree"`
-			Provisioned    int `json:"provisioned"`
-		} `json:"releaseMemory"`
+	var doc struct {
+		Nodes []struct {
+			Node    string  `json:"node"`
+			Reason  *string `json:"reason"`
+			AtMost  int     `json:"atMost"`
+			Fits    int     `json:"fits"`
+			Running int     `json:"running"`
+		} `json:"nodes"`
 	}
-	var rawTargets []targetRow
-	if err := json.Unmarshal(body, &rawTargets); err != nil {
-		var doc struct {
-			Targets []targetRow `json:"targets"`
-		}
-		if err2 := json.Unmarshal(body, &doc); err2 != nil {
-			return bump.CIRoomReading{Readable: false, Error: "qits-system targets did not parse: " + err.Error()}
-		}
-		rawTargets = doc.Targets
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return bump.CIRoomReading{Readable: false, Error: "qits-release's nodes did not parse: " + err.Error()}
 	}
-	targets := make([]bump.TargetInfo, 0, len(rawTargets))
-	for _, t := range rawTargets {
-		ti := bump.TargetInfo{Connected: t.Connected, Quarantined: t.Quarantined}
-		if t.ReleaseMemory != nil {
-			ti.RequestsAtOnce = t.ReleaseMemory.RequestsAtOnce
-			ti.RequestsFree = t.ReleaseMemory.RequestsFree
-			ti.Provisioned = t.ReleaseMemory.Provisioned
+	if doc.Nodes == nil {
+		return bump.CIRoomReading{Readable: false, Error: "qits-release's nodes did not parse: no list"}
+	}
+	targets := make([]bump.TargetInfo, 0, len(doc.Nodes))
+	for _, n := range doc.Nodes {
+		t := bump.TargetInfo{Name: n.Node, AtMost: n.AtMost, Fits: n.Fits, Running: n.Running}
+		if n.Reason != nil {
+			t.Reason = *n.Reason
 		}
-		targets = append(targets, ti)
+		targets = append(targets, t)
 	}
 	return bump.CIRoomReading{Readable: true, Targets: targets}
 }
