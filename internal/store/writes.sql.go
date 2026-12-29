@@ -573,6 +573,50 @@ func (q *Queries) ListAllProducers(ctx context.Context) ([]ListAllProducersRow, 
 	return items, nil
 }
 
+const listBumpProgress = `-- name: ListBumpProgress :many
+SELECT r.name AS repository,
+    COALESCE((SELECT MAX(f.finalized_at) FROM mt_finalized_release f WHERE f.repository = r.name), 'epoch')::timestamptz AS finalized_at,
+    COALESCE((SELECT MAX(q.withdrawn_at) FROM mt_release_request q WHERE q.repository = r.name), 'epoch')::timestamptz AS withdrawn_at,
+    COALESCE((SELECT MAX(q.updated_at) FROM mt_release_request q WHERE q.repository = r.name AND q.withdrawn_at IS NULL), 'epoch')::timestamptz AS asked_at
+FROM mt_repository r
+WHERE r.name = ANY($1::text[])
+`
+
+type ListBumpProgressRow struct {
+	Repository  string
+	FinalizedAt time.Time
+	WithdrawnAt time.Time
+	AskedAt     time.Time
+}
+
+// What last happened to the releases of the repositories (qits-5844): when one was finalized, when a
+// request that carried a bump was withdrawn, and when a bump was last asked for whose request was not
+// withdrawn. The year 1970 stands for never.
+func (q *Queries) ListBumpProgress(ctx context.Context, repositories []string) ([]ListBumpProgressRow, error) {
+	rows, err := q.db.Query(ctx, listBumpProgress, repositories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBumpProgressRow
+	for rows.Next() {
+		var i ListBumpProgressRow
+		if err := rows.Scan(
+			&i.Repository,
+			&i.FinalizedAt,
+			&i.WithdrawnAt,
+			&i.AskedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDistinctPinsForLatestRefresh = `-- name: ListDistinctPinsForLatestRefresh :many
 SELECT ecosystem, name, kind, array_agg(version ORDER BY version)::text[] AS pinned_versions
 FROM mt_pin
@@ -1121,6 +1165,18 @@ type SetRepositoryStatusParams struct {
 func (q *Queries) SetRepositoryStatus(ctx context.Context, arg SetRepositoryStatusParams) error {
 	_, err := q.db.Exec(ctx, setRepositoryStatus, arg.Name, arg.Status, arg.Message)
 	return err
+}
+
+const tryLockBumpIssue = `-- name: TryLockBumpIssue :one
+SELECT pg_try_advisory_xact_lock(5844)::boolean AS locked
+`
+
+// Taken until the transaction ends, so that of two processes one looks for the issue and files it (qits-5844).
+func (q *Queries) TryLockBumpIssue(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, tryLockBumpIssue)
+	var locked bool
+	err := row.Scan(&locked)
+	return locked, err
 }
 
 const upsertArtifact = `-- name: UpsertArtifact :one

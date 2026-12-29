@@ -511,6 +511,20 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 		t.Fatal(err)
 	}
 	commentBody, _ := json.Marshal(map[string]string{"body": "Still missing SBOM for 2026.1001.1."})
+	const (
+		issueTitle = "Automatic dependency updates have waited since 2026-12-29 08:00 UTC and do not start"
+		issueText  = "qits-release does not say which nodes have room for a release."
+	)
+	issueBody, err := json.Marshal(map[string]any{
+		"archetype":   "ISSUE",
+		"project":     matchers.FromProviderState(op.Expression("{projectId}"), op.Params["projectId"]),
+		"title":       issueTitle,
+		"description": issueText,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch := contracts.OnSchedule("bump.Dispatcher.Tick")
 	return gm.Pact(t, "qits-maintenance-goservice", nil,
 		contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("getBumpStanding"),
@@ -584,6 +598,51 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			Call: func(ctx context.Context, base string, op contracts.Operation) error {
 				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
 				return c.Comment(ctx, op.Params["qualifiedId"], "Still missing SBOM for 2026.1001.1.")
+			},
+		},
+		// The issue of bumps that stand still (qits-5844).
+		contracts.GoldenRow{
+			Trigger:     dispatch,
+			State:       createState,
+			OperationID: "createWork",
+			Variant:     "(an issue)",
+			Client:      peersPostJSONClient,
+			Consumes:    []string{"qualifiedId"},
+			Body:        issueBody,
+			BodyType:    "application/json",
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				_, err := c.OpenIssue(ctx, op.Params["projectId"], issueTitle, issueText)
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     dispatch,
+			State:       "two projects with open issues",
+			OperationID: "listWork",
+			Client:      peersGetClient,
+			Consumes:    []string{"entities[].title", "entities[].qualifiedId"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				id, err := c.FindOpenIssue(ctx, "Decide the retention")
+				if err == nil && id == "" {
+					err = errors.New("the issue is not found by the start of its title")
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
+			Trigger:     dispatch,
+			State:       "a project with an open issue",
+			OperationID: "setWorkStatus",
+			Client:      peersPostJSONClient,
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				var ask struct{ Reason string }
+				if err := json.Unmarshal(op.Body, &ask); err != nil {
+					return err
+				}
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				return c.ResolveIssue(ctx, op.Params["qualifiedId"], ask.Reason)
 			},
 		},
 	)

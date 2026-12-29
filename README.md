@@ -30,3 +30,11 @@ go run qits.wohlben.eu/qits-integrations-golib/openapigen generate   # after a c
 
 The release refuses stale code, and any route registered by hand that `openapigen.yaml` does not
 name with a reason.
+
+## When dependency bumps stand still
+
+A changed reason why no bump opens is in the log once. When the oldest bump that could open has waited for
+2 hours, the service files an issue in the project `qits`, and resolves it when bumps open again or none
+waits. A cause that somebody asked for, a maintenance of all nodes or the quiet hours, counts only after
+12 hours. Bumps that wait for the next release (`NEXT_RELEASE`), and those that a release carries, do not
+count. The rules are in `internal/bump/standstill.go`.

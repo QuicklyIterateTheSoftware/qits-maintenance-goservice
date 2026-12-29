@@ -260,6 +260,7 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		// registry listings (qits-4318).
 		Published: peerClient,
 		Projects:  peerClient,
+		Issues:    peerClient,
 		Log:       log,
 	}
 
