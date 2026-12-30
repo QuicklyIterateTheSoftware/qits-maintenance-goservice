@@ -109,7 +109,7 @@ type ScriptedResponse struct {
 }
 
 // FakePeers is a thread-safe scriptable HTTP peer server (deployments, maven registry,
-// release, system, projects, githost, artifacts).
+// release, projects, githost, artifacts).
 type FakePeers struct {
 	URL string
 	srv *httptest.Server
@@ -197,11 +197,6 @@ func (f *FakePeers) Reset() {
 			ContentType: "application/json",
 			Body:        []byte(`{"pins":[]}`),
 		},
-		"/system/api/pins": {
-			Status:      http.StatusOK,
-			ContentType: "application/json",
-			Body:        []byte(`{"pins":[]}`),
-		},
 		"/nodes/api/pins": {
 			Status:      http.StatusOK,
 			ContentType: "application/json",
@@ -275,7 +270,6 @@ func Start(t *testing.T) *Env {
 		ReleaseURL:            fp.URL,
 		GithostURL:            fp.URL,
 		DeploymentsURL:        fp.URL,
-		SystemURL:             fp.URL,
 		NodesURL:              fp.URL,
 		ArtifactsURL:          fp.URL,
 		ObservabilityURL:      fp.URL,
@@ -355,7 +349,6 @@ func Start(t *testing.T) *Env {
 	deployedPactsSvc := &deployedpacts.Service{
 		Q:        queries,
 		Deployed: peerClient,
-		Runners:  peerClient,
 		Agents:   peerClient,
 		Jars:     peerClient,
 		GitHost:  peerClient,

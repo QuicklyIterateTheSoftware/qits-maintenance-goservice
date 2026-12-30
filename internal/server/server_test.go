@@ -277,15 +277,24 @@ func TestRoutesAnswerWithSeededData(t *testing.T) {
 	})
 
 	// qits-orchestrator retries a 503 of the keep-set, not a 500 (qits-4737).
-	t.Run("qits-system answering garbage", func(t *testing.T) {
+	t.Run("qits-deployments answering garbage", func(t *testing.T) {
+		env.Peers.Answer("/deployments/api/pins", "not json")
+		defer env.Peers.Reset()
+		status, body := reader.get("/maintenance/api/pins")
+		if status != http.StatusServiceUnavailable || !strings.Contains(message(t, body), "qits-deployments") {
+			t.Fatalf("%d %s", status, body)
+		}
+	})
+
+	// The keep-set names the pacts of what is deployed, without qits-system (qits-6007).
+	t.Run("qits-system gone", func(t *testing.T) {
 		env.Peers.Answer("/system/api/pins", "not json")
 		defer env.Peers.Reset()
 		exec(t, env, `
 			INSERT INTO mt_artifact (id, ecosystem, name, version, repository, occurred_at, sbom_status)
 			VALUES ($1, 'maven', 'eu.wohlben.qits:qits-c-service-pacts-qits-p-service', '2026.1101.1', 'qits-c-service', now(), 'INGESTED')`,
 			uuid.NewString())
-		status, body := reader.get("/maintenance/api/pins")
-		if status != http.StatusServiceUnavailable || !strings.Contains(message(t, body), "qits-system") {
+		if status, body := reader.get("/maintenance/api/pins"); status != http.StatusOK {
 			t.Fatalf("%d %s", status, body)
 		}
 	})

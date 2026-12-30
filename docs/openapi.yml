@@ -1494,8 +1494,8 @@ paths:
       summary: The consumer pact versions a provider's deployed consumers were built
         against
       description: >-
-        Deployed are the versions qits-deployments runs, the runners qits-system lists, and the agents
-        the nodes control service lists. While that last one does not answer, the versions of its last
+        Deployed are the versions qits-deployments runs and the agents the nodes control
+        service lists. While that last one does not answer, the versions of its last
         answer keep counting.
       operationId: listDeployedPacts
       parameters:
@@ -1517,7 +1517,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Message"
         "503":
-          description: The deployed versions could not be read from qits-deployments or qits-system
+          description: The deployed versions could not be read from qits-deployments
           content:
             application/json:
               schema:
@@ -1567,7 +1567,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Message"
         "503":
-          description: The deployed versions could not be read from qits-deployments or qits-system
+          description: The deployed versions could not be read from qits-deployments
           content:
             application/json:
               schema:
@@ -2105,7 +2105,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/Message"
         "503":
-          description: The deployed versions could not be read from qits-deployments or qits-system
+          description: The deployed versions could not be read from qits-deployments
           content:
             application/json:
               schema:

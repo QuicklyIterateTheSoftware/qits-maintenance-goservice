@@ -181,7 +181,7 @@ func pactsStatus(err error) int {
 		return http.StatusBadRequest
 	case errors.Is(err, deployedpacts.ErrPactJarUnreadable):
 		return http.StatusBadGateway
-	case errors.Is(err, deployedpacts.ErrDeploymentsDown), errors.Is(err, deployedpacts.ErrSystemDown):
+	case errors.Is(err, deployedpacts.ErrDeploymentsDown):
 		return http.StatusServiceUnavailable
 	}
 	return 0
@@ -195,7 +195,6 @@ func inventoryStatus(err error) int {
 	case errors.Is(err, inventory.ErrEmptyInventory),
 		errors.Is(err, inventory.ErrEmptyImageKeepSet),
 		errors.Is(err, inventory.ErrDeploymentsUnanswered),
-		errors.Is(err, deployedpacts.ErrSystemDown), // the keep-set names the deployed pacts
 		errors.Is(err, inventory.ErrUnrecordedDeployment),
 		errors.Is(err, inventory.ErrReleaseUnanswered),
 		errors.Is(err, inventory.ErrFoldUnread):

@@ -88,7 +88,7 @@ func (p *peer) last(t *testing.T) seen {
 func allAt(base string) config.Config {
 	return config.Config{
 		ProjectsURL: base, ReleaseURL: base, GithostURL: base, DeploymentsURL: base,
-		SystemURL: base, NodesURL: base, ArtifactsURL: base, ObservabilityURL: base,
+		NodesURL: base, ArtifactsURL: base, ObservabilityURL: base,
 		MavenRegistryURL: base + "/maven", NPMRegistryURL: base + "/npm", OCIRegistryURL: base + "/v2",
 		GoRegistryURL: base + "/go", MavenMirrorURL: base + "/central", NPMMirrorURL: base + "/npmjs",
 		GoMirrorURL: base + "/golang",
@@ -754,46 +754,8 @@ func TestTicketCommentAndDrop(t *testing.T) {
 	}
 }
 
-// --- qits-system -----------------------------------------------------------------
+// --- the nodes control service ---------------------------------------------------
 
-func TestRunnerVersions(t *testing.T) {
-	cases := []struct {
-		name    string
-		rep     reply
-		want    map[string][]string
-		wantErr string
-	}{
-		{"running, pinned and the service pin", reply{body: `{"generatedAt":"2026-12-23T00:00:00Z","pins":[
-			{"image":"qits/qits-system-runner","version":"2026.1222.1","targets":[{"name":"a","reason":"RUNNING"}]},
-			{"image":"qits/qits-system-runner","version":"2026.1223.1","targets":[],"service":true},
-			{"image":"qits/qits-system-runner-go","version":"2026.1223.2","targets":[{"name":"b","reason":"PINNED"},{"name":"b","reason":"RUNNING"}]}]}`},
-			map[string][]string{"qits/qits-system-runner": {"2026.1222.1", "2026.1223.1"}, "qits/qits-system-runner-go": {"2026.1223.2"}}, ""},
-		{"no targets", reply{body: `{"pins":[]}`}, map[string][]string{}, ""},
-		{"non-2xx", reply{status: 403}, nil, "qits-system answered 403"},
-		{"malformed", reply{body: `nope`}, nil, "no 'pins' array"},
-		{"no pins", reply{body: `{}`}, nil, "no 'pins' array"},
-		{"pin without version", reply{body: `{"pins":[{"image":"qits/qits-system-runner"}]}`}, nil, "no image or no version"},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := newPeer(t, map[string]reply{"GET /system/api/pins": tc.rep}).client().RunnerVersions(ctx)
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("err = %v, want %q", err, tc.wantErr)
-				}
-				return
-			}
-			if err != nil || !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("got %v (%v), want %v", got, err, tc.want)
-			}
-		})
-	}
-	if _, err := (&Client{}).RunnerVersions(ctx); err == nil {
-		t.Error("no qits-system URL: no error")
-	}
-}
-
-// The nodes control service answers in the form of qits-system.
 func TestNodeAgentVersions(t *testing.T) {
 	const route = "GET /nodes/api/pins"
 	got, err := newPeer(t, map[string]reply{route: {body: `{"generatedAt":"2026-12-24T00:00:00Z","pins":[
@@ -804,6 +766,17 @@ func TestNodeAgentVersions(t *testing.T) {
 	if _, err := newPeer(t, map[string]reply{route: {status: 502}}).client().NodeAgentVersions(ctx); err == nil ||
 		!strings.Contains(err.Error(), "the nodes control service answered 502") {
 		t.Errorf("err = %v", err)
+	}
+	// An answer that names no versions is no "no agent runs": their pacts would go.
+	for body, want := range map[string]string{
+		`nope`: "no 'pins' array", `{}`: "no 'pins' array", `{"pins":[{"image":"qits/nodes-control"}]}`: "no image or no version",
+	} {
+		if _, err := newPeer(t, map[string]reply{route: {body: body}}).client().NodeAgentVersions(ctx); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", body, err, want)
+		}
+	}
+	if got, err := newPeer(t, map[string]reply{route: {body: `{"pins":[]}`}}).client().NodeAgentVersions(ctx); err != nil || len(got) != 0 {
+		t.Errorf("no agent: %v (%v)", got, err)
 	}
 	if _, err := (&Client{}).NodeAgentVersions(ctx); err == nil {
 		t.Error("no URL: no error")

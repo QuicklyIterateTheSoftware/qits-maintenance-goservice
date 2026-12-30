@@ -233,7 +233,6 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 	deployedPactsSvc := &deployedpacts.Service{
 		Q:        queries,
 		Deployed: peerClient,
-		Runners:  peerClient,
 		Agents:   peerClient,
 		Jars:     peerClient,
 		GitHost:  peerClient,

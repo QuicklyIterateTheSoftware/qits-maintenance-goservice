@@ -1032,7 +1032,7 @@ func ListDeployedPacts400(body Message) ListDeployedPactsAnswer {
 }
 
 // ListDeployedPacts503 answers 503. The deployed versions could not be read from
-// qits-deployments or qits-system
+// qits-deployments
 func ListDeployedPacts503(body Message) ListDeployedPactsAnswer {
 	return ListDeployedPactsAnswer{apicall.JSON(503, body)}
 }
@@ -1088,7 +1088,7 @@ func ListDeployedPactInteractions502(body Message) ListDeployedPactInteractionsA
 }
 
 // ListDeployedPactInteractions503 answers 503. The deployed versions could not be read from
-// qits-deployments or qits-system
+// qits-deployments
 func ListDeployedPactInteractions503(body Message) ListDeployedPactInteractionsAnswer {
 	return ListDeployedPactInteractionsAnswer{apicall.JSON(503, body)}
 }
@@ -1568,7 +1568,7 @@ func ListUserflowTraces400(body Message) ListUserflowTracesAnswer {
 }
 
 // ListUserflowTraces503 answers 503. The deployed versions could not be read from
-// qits-deployments or qits-system
+// qits-deployments
 func ListUserflowTraces503(body Message) ListUserflowTracesAnswer {
 	return ListUserflowTracesAnswer{apicall.JSON(503, body)}
 }
