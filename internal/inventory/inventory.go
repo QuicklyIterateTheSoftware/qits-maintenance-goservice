@@ -576,7 +576,7 @@ func (s Service) Pins(ctx context.Context) (PinSourceDTO, error) {
 		return PinSourceDTO{}, err
 	}
 	deployedVersions := unionVersions(byApp)
-	kept, err := s.requireComplete(ctx, repos, mainPins, byApp, deployedVersions)
+	kept, producers, err := s.requireComplete(ctx, repos, mainPins, byApp, deployedVersions)
 	if err != nil {
 		return PinSourceDTO{}, err
 	}
@@ -596,8 +596,13 @@ func (s Service) Pins(ctx context.Context) (PinSourceDTO, error) {
 	if err != nil {
 		return PinSourceDTO{}, err
 	}
+	deployedDaemons, err := s.resolveDeployedDaemons(ctx, byApp, producers)
+	if err != nil {
+		return PinSourceDTO{}, err
+	}
 	pins = append(pins, carriedImgs...)
 	pins = append(pins, carriedDaemons...)
+	pins = append(pins, deployedDaemons...)
 
 	if s.DeployedPacts != nil {
 		dpPins, err := s.DeployedPacts.DeployedPactPins(ctx, byApp)
@@ -658,7 +663,7 @@ func (s Service) Images(ctx context.Context) ([]ImagePinDTO, error) {
 	if err != nil {
 		return nil, err
 	}
-	if _, err := s.requireComplete(ctx, repos, mainInternal, byApp, unionVersions(byApp)); err != nil {
+	if _, _, err := s.requireComplete(ctx, repos, mainInternal, byApp, unionVersions(byApp)); err != nil {
 		return nil, err
 	}
 	if len(imgRows) == 0 {
@@ -704,7 +709,7 @@ func (s Service) requireComplete(
 	mainPins []store.ListMainPinsByKindRow,
 	byApp map[string][]string,
 	deployedVersions map[string]bool,
-) ([]store.MtRelease, error) {
+) ([]store.MtRelease, map[string][]string, error) {
 	retired := make(map[string]bool)
 	inventoryByName := make(map[string]store.MtRepository, len(repos))
 	for _, r := range repos {
@@ -720,7 +725,7 @@ func (s Service) requireComplete(
 	}
 	allKept, err := s.Q.ListKeptReleases(ctx, versionList)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	kept := make([]store.MtRelease, 0, len(allKept))
 	recorded := make(map[string]bool, len(allKept))
@@ -732,7 +737,7 @@ func (s Service) requireComplete(
 	}
 
 	if len(byApp) == 0 {
-		return kept, nil
+		return kept, nil, nil
 	}
 
 	mainShas := make(map[string]map[string]bool)
@@ -745,7 +750,7 @@ func (s Service) requireComplete(
 
 	appProdRows, err := s.Q.ListApplicationProducers(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	producers := make(map[string][]string)
 	for _, ap := range appProdRows {
@@ -821,12 +826,12 @@ func (s Service) requireComplete(
 	}
 
 	if len(unrecorded) > 0 {
-		return nil, &DomainError{
+		return nil, nil, &DomainError{
 			Kind:    ErrUnrecordedDeployment,
 			Message: "deployed release(s) not yet recorded in the ledger: " + strings.Join(unrecorded, ", "),
 		}
 	}
-	return kept, nil
+	return kept, producers, nil
 }
 
 func (s Service) releasePins(ctx context.Context, releases []store.MtRelease, deployedVersions map[string]bool) ([]ArtifactPinDTO, error) {
@@ -1002,6 +1007,110 @@ func (s Service) resolveCarried(ctx context.Context, stored []ArtifactPinDTO, ta
 	return out, nil
 }
 
+func (s Service) resolveDeployedDaemons(
+	ctx context.Context,
+	byApp map[string][]string,
+	producers map[string][]string,
+) ([]ArtifactPinDTO, error) {
+	if len(byApp) == 0 || len(producers) == 0 {
+		return nil, nil
+	}
+
+	apps := make([]string, 0, len(byApp))
+	for app := range byApp {
+		apps = append(apps, app)
+	}
+	sort.Strings(apps)
+
+	versionsByRepo := make(map[string]map[string]bool)
+	for _, app := range apps {
+		repos := producers[app]
+		if len(repos) == 0 {
+			continue
+		}
+		for _, ver := range byApp[app] {
+			if ver == "" {
+				continue
+			}
+			for _, repo := range repos {
+				if versionsByRepo[repo] == nil {
+					versionsByRepo[repo] = make(map[string]bool)
+				}
+				versionsByRepo[repo][ver] = true
+			}
+		}
+	}
+	if len(versionsByRepo) == 0 {
+		return nil, nil
+	}
+
+	repoNames := make([]string, 0, len(versionsByRepo))
+	for repo := range versionsByRepo {
+		repoNames = append(repoNames, repo)
+	}
+	sort.Strings(repoNames)
+
+	daemonsByRepo := make(map[string]map[string][]string)
+	for _, repo := range repoNames {
+		spellings, err := s.Q.ListRepositorySpellings(ctx, repo)
+		if err != nil {
+			return nil, err
+		}
+		if len(spellings) == 0 {
+			spellings = []string{repo}
+		}
+		verSet := versionsByRepo[repo]
+		vers := make([]string, 0, len(verSet))
+		for v := range verSet {
+			vers = append(vers, v)
+		}
+		sort.Strings(vers)
+
+		rows, err := s.Q.ListArtifactsOfReleasesByEcosystem(ctx, store.ListArtifactsOfReleasesByEcosystemParams{
+			Spellings: spellings,
+			Versions:  vers,
+			Ecosystem: daemonWireName,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			if daemonsByRepo[repo] == nil {
+				daemonsByRepo[repo] = make(map[string][]string)
+			}
+			daemonsByRepo[repo][r.Version] = appendUnique(daemonsByRepo[repo][r.Version], r.Name)
+		}
+	}
+	if len(daemonsByRepo) == 0 {
+		return nil, nil
+	}
+
+	var out []ArtifactPinDTO
+	for _, app := range apps {
+		via := deployedApplicationVia(app)
+		for _, repo := range producers[app] {
+			byVersion := daemonsByRepo[repo]
+			if len(byVersion) == 0 {
+				continue
+			}
+			for _, ver := range byApp[app] {
+				for _, name := range byVersion[ver] {
+					vCopy := via
+					out = append(out, ArtifactPinDTO{
+						Ecosystem:    daemonWireName,
+						Name:         name,
+						Version:      ver,
+						Repository:   repo,
+						ManifestPath: "refs/tags/" + ver,
+						Via:          &vCopy,
+					})
+				}
+			}
+		}
+	}
+	return out, nil
+}
+
 // ApplicationOf extracts the deployed application name from a docker package name
 // (last path segment, matching qits-deployments PackageNames.applicationOf).
 func ApplicationOf(pkgName string) string {
@@ -1079,6 +1188,10 @@ func releaseVia(ver string, deployedOrRollback bool) string {
 		return "release " + ver + " (deployed or rollback)"
 	}
 	return "release " + ver + " (not on main yet)"
+}
+
+func deployedApplicationVia(app string) string {
+	return "deployed application " + app
 }
 
 func deployedPactVia(consumer string, deployedVersions []string, provider string) string {
