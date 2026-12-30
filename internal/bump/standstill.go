@@ -15,12 +15,17 @@ import (
 
 // Bumps that do not open cost nothing and break nothing, so nobody notices (qits-5844). Tick therefore says a
 // changed reason in the log once, and when the oldest bump has waited for standstillAlarm it files an issue.
-// The issue is about the bumps that stood still then, and stays until each of them opened or no longer waits,
-// or until nothing has stood still for standstillOver. So it does not come and go with the room on the nodes.
+// The issue is about the bumps that stood still then, and stays until no bump is due and each of them opened or
+// no longer waits, or until nothing has stood still for standstillOver. So it does not come and go with the room
+// on the nodes.
 //
-// Nothing is stored for it. Since when a bump waits follows from what is stored anyway (waitingSince), so a
-// restart does not begin anew. That an issue is there, qits-projects knows: it is found by the start of its
-// title, and a lock in the database keeps two processes from filing at the same time.
+// Bumps held by an open or in-flight release request (including failed or stalled ones) are intentionally out of
+// scope here: release-request monitoring already surfaces them (qits-5886).
+//
+// Since when a bump waits follows from what is stored anyway (waitingSince), and mt_repository.bump_stuck_since
+// remembers when a single repository first failed or went unread, so restarts do not begin anew (qits-5886).
+// That an issue is there, qits-projects knows: it is found by the start of its title, and a lock in the database
+// keeps two processes from filing at the same time.
 
 const (
 	// standstillAlarm is how long a bump waits before somebody is told.
@@ -180,12 +185,19 @@ func (d *Dispatcher) watchStandstill(ctx context.Context, now time.Time, w watch
 	} else if d.still.quietSince.IsZero() {
 		d.still.quietSince = now
 	}
-	if len(due) == 0 || d.still.about != nil && !still {
+	if len(due) == 0 {
 		d.still.seenSince = time.Time{}
 		if !still || now.Sub(d.still.quietSince) >= standstillOver {
 			d.settle(ctx, now, waits, overBecause(w, waits))
 		}
 		return
+	}
+	if d.still.about != nil {
+		about := make(map[string]bool, len(due))
+		for _, one := range due {
+			about[one.repository] = true
+		}
+		d.still.about = about
 	}
 	switch {
 	case oldest == nil:
@@ -211,8 +223,10 @@ func overBecause(w watched, waits []wait) string {
 }
 
 // waits are the bumps that nothing but the dispatch keeps from opening, the longest first: those that are READY
-// or in a CYCLE, those that wait only for such ones, those that qits-release refused, and those that are held
-// only because qits-release does not answer. One that a release carries, or that waits for its next release on
+// or in a breakable CYCLE, those that wait only for such ones (including non-breakable rings whose external
+// blockers wait here), those that qits-release refused, and those that are held only because qits-release does
+// not answer. One that an open or in-flight release carries (open/failed release requests are surfaced by
+// release-request monitoring and are out of scope for standstill alerts), or that waits for its next release on
 // purpose (NEXT_RELEASE), is none, and neither is one that this tick opened.
 //
 // A bump waits for too long when it and every other has not opened for standstillAlarm, or when it has a cause of
@@ -235,6 +249,16 @@ func (d *Dispatcher) waits(ctx context.Context, now time.Time, w watched) ([]wai
 	d.mu.Unlock()
 
 	ordered := Standing(w.candidates, w.producers)
+	owed := make(map[string]bool, len(w.candidates))
+	held := make(map[string]bool)
+	for _, c := range owedOf(w.candidates) {
+		owed[c.Repository] = true
+		if c.Held {
+			held[c.Repository] = true
+		}
+	}
+	blockers := computeBlockers(w.candidates, owed, w.producers)
+	_, breakable, rings := knotRings(w.candidates, blockers, held)
 	asked := make([]string, 0, len(ordered)+len(refused))
 	for name := range refused {
 		asked = append(asked, name)
@@ -282,15 +306,25 @@ func (d *Dispatcher) waits(ctx context.Context, now time.Time, w watched) ([]wai
 			return // not owed for a whole tick yet
 		}
 		on, has := d.still.stuck[name]
+		persisted := progress[name].BumpStuckSince
 		switch {
 		case own.text != "":
 			if !has {
-				on.first = now
+				if persisted != nil {
+					on.first = persisted.UTC()
+				} else {
+					on.first = now
+					t := now
+					_ = d.Q.SetRepositoryBumpStuckSince(ctx, store.SetRepositoryBumpStuckSinceParams{Name: name, BumpStuckSince: &t})
+				}
 			}
 			on.cause, on.unread, on.last = own, c.Unread, now
 			has = true
 		case on.unread:
 			has = false // they can be read again
+			if persisted != nil {
+				_ = d.Q.SetRepositoryBumpStuckSince(ctx, store.SetRepositoryBumpStuckSinceParams{Name: name, BumpStuckSince: nil})
+			}
 		}
 		if has {
 			stuck[name] = on
@@ -321,7 +355,7 @@ func (d *Dispatcher) waits(ctx context.Context, now time.Time, w watched) ([]wai
 		c := o.Candidate
 		switch {
 		case justOpened[c.Repository]:
-		case o.Reason == "READY" || o.Reason == "CYCLE":
+		case o.Reason == "READY" || (o.Reason == "CYCLE" && breakable[c.Repository]):
 			add(c, w.failed[c.Repository], false)
 		case c.Unread && len(o.BlockedBy) == 0:
 			p := progress[c.Repository]
@@ -339,6 +373,26 @@ func (d *Dispatcher) waits(ctx context.Context, now time.Time, w watched) ([]wai
 			for _, b := range o.BlockedBy {
 				blocker, is := unsure[b]
 				all, mayBeOpen = all && is, mayBeOpen || blocker
+			}
+			if !all && o.Reason == "CYCLE" {
+				// A non-breakable ring waits on its external blockers: include it only
+				// when every external blocker of the ring is itself in unsure (and no
+				// member of the ring just opened).
+				ring := rings[c.Repository]
+				mayBeOpen, all = false, len(ring) > 0
+				for y := range ring {
+					if justOpened[y] {
+						all = false
+						break
+					}
+					for _, b := range blockers[y] {
+						if ring[b] {
+							continue
+						}
+						blocker, is := unsure[b]
+						all, mayBeOpen = all && is, mayBeOpen || blocker
+					}
+				}
 			}
 			if all {
 				add(c, cause{}, mayBeOpen)
@@ -410,9 +464,7 @@ func (d *Dispatcher) tell(ctx context.Context, now time.Time, oldest wait, due [
 		d.Log.Warn("dependency bumps stand still", "since", oldest.since, "repository", lead, "waiting", len(due),
 			"repositories", strings.Join(names, ", "), "outcome", w.dec.outcome, "reason", why.whole(), "summary", w.dec.summary)
 	}
-	if d.still.issue == "" {
-		d.still.about = about
-	}
+	d.still.about = about
 	// An issue that somebody closed meanwhile stays closed.
 	if d.Issues == nil || d.still.issue != "" || now.Before(d.still.nextFile) {
 		return

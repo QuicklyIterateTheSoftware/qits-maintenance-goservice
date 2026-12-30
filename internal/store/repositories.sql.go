@@ -167,7 +167,7 @@ func (q *Queries) GetLatestSbomCheckRun(ctx context.Context) (MtSbomCheckRun, er
 }
 
 const getRepository = `-- name: GetRepository :one
-SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since, holds FROM mt_repository
+SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since, holds, bump_stuck_since FROM mt_repository
 WHERE name = $1
 `
 
@@ -189,6 +189,7 @@ func (q *Queries) GetRepository(ctx context.Context, name string) (MtRepository,
 		&i.DependencyBumpsReason,
 		&i.OwedSince,
 		&i.Holds,
+		&i.BumpStuckSince,
 	)
 	return i, err
 }
@@ -585,7 +586,7 @@ func (q *Queries) ListProjects(ctx context.Context) ([]MtProject, error) {
 
 const listRepositories = `-- name: ListRepositories :many
 
-SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since, holds FROM mt_repository
+SELECT name, project, catalog_id, archetype, main_branch, last_scan_at, head_sha, status, message, reoffer_owed_at, dependency_bumps, dependency_bumps_reason, owed_since, holds, bump_stuck_since FROM mt_repository
 ORDER BY name ASC
 `
 
@@ -614,6 +615,7 @@ func (q *Queries) ListRepositories(ctx context.Context) ([]MtRepository, error) 
 			&i.DependencyBumpsReason,
 			&i.OwedSince,
 			&i.Holds,
+			&i.BumpStuckSince,
 		); err != nil {
 			return nil, err
 		}

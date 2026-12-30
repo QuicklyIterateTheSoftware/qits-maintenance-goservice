@@ -268,6 +268,7 @@ type MtRepository struct {
 	DependencyBumpsReason *string
 	OwedSince             *time.Time
 	Holds                 string
+	BumpStuckSince        *time.Time
 }
 
 type MtSbomCheckRun struct {

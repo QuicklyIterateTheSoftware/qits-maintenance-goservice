@@ -258,6 +258,11 @@ func computeBlockers(candidates []Candidate, owed map[string]bool, producers map
 // no ring, and a member that also waits on another release leaves the break
 // to a partner that does not.
 func knots(candidates []Candidate, blockers map[string][]string, held map[string]bool) (members, breakable map[string]bool) {
+	members, breakable, _ = knotRings(candidates, blockers, held)
+	return members, breakable
+}
+
+func knotRings(candidates []Candidate, blockers map[string][]string, held map[string]bool) (members, breakable map[string]bool, rings map[string]map[string]bool) {
 	reach := make(map[string]map[string]bool, len(candidates))
 	for _, c := range candidates {
 		seen := make(map[string]bool)
@@ -275,6 +280,7 @@ func knots(candidates []Candidate, blockers map[string][]string, held map[string
 	}
 	members = make(map[string]bool)
 	breakable = make(map[string]bool)
+	rings = make(map[string]map[string]bool)
 	for _, c := range candidates {
 		x := c.Repository
 		if c.Held || !reach[x][x] {
@@ -292,13 +298,14 @@ func knots(candidates []Candidate, blockers map[string][]string, held map[string
 			continue
 		}
 		members[x] = true
+		rings[x] = ring
 		inside := true
 		for _, b := range blockers[x] {
 			inside = inside && ring[b]
 		}
 		breakable[x] = inside
 	}
-	return members, breakable
+	return members, breakable, rings
 }
 
 func findCycleBreak(candidates, freeBlocked []Candidate, blockers map[string][]string, held map[string]bool) (Pick, bool) {
@@ -451,6 +458,11 @@ const RescanAgain = 10 * time.Minute
 // Opening is how long after its opening a release request still takes new
 // pact states alone. Later they would only start its build over (qits-5536).
 const Opening = 2 * time.Minute
+
+// mainOnlyMemoHold is how long a finalized or closed MAIN_ONLY memo with no
+// open or in-flight request still holds the same owed bump while waiting for
+// main to be rescanned. Past this, a missed scan stops hiding the bump (qits-5886).
+const mainOnlyMemoHold = 24 * time.Hour
 
 func (d *Dispatcher) now() time.Time {
 	if d.Clock != nil {
@@ -605,6 +617,7 @@ func (d *Dispatcher) open(ctx context.Context, now time.Time, picks []Pick) (ope
 			})
 			_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: p.Candidate.Repository, OwedSince: nil})
 			_ = d.Q.SetRepositoryReofferOwedAt(ctx, store.SetRepositoryReofferOwedAtParams{Name: p.Candidate.Repository, ReofferOwedAt: nil})
+			_ = d.Q.SetRepositoryBumpStuckSince(ctx, store.SetRepositoryBumpStuckSinceParams{Name: p.Candidate.Repository, BumpStuckSince: nil})
 			d.invalidateListing(*row.CatalogID)
 			opened = append(opened, res.RequestID)
 			if d.Log != nil {
@@ -1070,8 +1083,13 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 		}
 		pins := behindByRepo[repo.Name]
 		if len(pins) == 0 {
-			if recordStamps && repo.OwedSince != nil {
-				_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: nil})
+			if recordStamps {
+				if repo.OwedSince != nil {
+					_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: nil})
+				}
+				if repo.BumpStuckSince != nil {
+					_ = d.Q.SetRepositoryBumpStuckSince(ctx, store.SetRepositoryBumpStuckSinceParams{Name: repo.Name, BumpStuckSince: nil})
+				}
 			}
 			continue
 		}
@@ -1087,6 +1105,9 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 			groupName = p.Group
 		}
 		if len(changes) == 0 {
+			if recordStamps && repo.BumpStuckSince != nil {
+				_ = d.Q.SetRepositoryBumpStuckSince(ctx, store.SetRepositoryBumpStuckSinceParams{Name: repo.Name, BumpStuckSince: nil})
+			}
 			continue
 		}
 		if d.isRefused(repo.Name, now) {
@@ -1106,10 +1127,18 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 		}
 		osPtr := repo.OwedSince
 		if nextRelease {
-			if recordStamps && osPtr != nil {
-				_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: nil})
+			if recordStamps {
+				if osPtr != nil {
+					_ = d.Q.SetRepositoryOwedSince(ctx, store.SetRepositoryOwedSinceParams{Name: repo.Name, OwedSince: nil})
+				}
+				if repo.BumpStuckSince != nil {
+					_ = d.Q.SetRepositoryBumpStuckSince(ctx, store.SetRepositoryBumpStuckSinceParams{Name: repo.Name, BumpStuckSince: nil})
+				}
 			}
 			osPtr = nil
+		}
+		if recordStamps && isHeld && !unread && repo.BumpStuckSince != nil {
+			_ = d.Q.SetRepositoryBumpStuckSince(ctx, store.SetRepositoryBumpStuckSinceParams{Name: repo.Name, BumpStuckSince: nil})
 		}
 		if recordStamps && (!isHeld || unread) && !nextRelease && osPtr == nil {
 			t := now
@@ -1214,7 +1243,14 @@ func (d *Dispatcher) isHeld(ctx context.Context, repo store.MtRepository, change
 		}
 		return now.Sub(*newest.WithdrawnAt) < hold, false
 	}
-	return true, false
+	// A finalized MAIN_ONLY request normally triggers a main scan that clears
+	// or changes the owed pins. Stop holding after mainOnlyMemoHold so a missed
+	// scan does not hide a bump forever (qits-5886).
+	since := newest.UpdatedAt
+	if newest.OpenedAt != nil {
+		since = *newest.OpenedAt
+	}
+	return now.Sub(since) < mainOnlyMemoHold, false
 }
 
 // AddsNothing is what qits-release's empty-fold withdrawal says

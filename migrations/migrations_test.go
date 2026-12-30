@@ -105,8 +105,13 @@ func TestApplyAllMigrations(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Apply: %v", err)
 	}
-	if applied != 15 {
-		t.Fatalf("Apply applied %d migrations, want 15", applied)
+	if applied != 16 {
+		t.Fatalf("Apply applied %d migrations, want 16", applied)
+	}
+	// V0016 (qits-5886) adds nullable mt_repository.bump_stuck_since.
+	var stuckNullable string
+	if err := pool.QueryRow(ctx, "SELECT is_nullable FROM information_schema.columns WHERE table_name = 'mt_repository' AND column_name = 'bump_stuck_since'").Scan(&stuckNullable); err != nil || stuckNullable != "YES" {
+		t.Fatalf("mt_repository.bump_stuck_since is_nullable = %q, %v", stuckNullable, err)
 	}
 	// V0013 (qits-4888) adds mt_project, empty until the first scan.
 	var projects int

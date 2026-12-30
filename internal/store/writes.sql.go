@@ -577,21 +577,23 @@ const listBumpProgress = `-- name: ListBumpProgress :many
 SELECT r.name AS repository,
     COALESCE((SELECT MAX(f.finalized_at) FROM mt_finalized_release f WHERE f.repository = r.name), 'epoch')::timestamptz AS finalized_at,
     COALESCE((SELECT MAX(q.withdrawn_at) FROM mt_release_request q WHERE q.repository = r.name), 'epoch')::timestamptz AS withdrawn_at,
-    COALESCE((SELECT MAX(q.updated_at) FROM mt_release_request q WHERE q.repository = r.name AND q.withdrawn_at IS NULL), 'epoch')::timestamptz AS asked_at
+    COALESCE((SELECT MAX(q.updated_at) FROM mt_release_request q WHERE q.repository = r.name AND q.withdrawn_at IS NULL), 'epoch')::timestamptz AS asked_at,
+    r.bump_stuck_since
 FROM mt_repository r
 WHERE r.name = ANY($1::text[])
 `
 
 type ListBumpProgressRow struct {
-	Repository  string
-	FinalizedAt time.Time
-	WithdrawnAt time.Time
-	AskedAt     time.Time
+	Repository     string
+	FinalizedAt    time.Time
+	WithdrawnAt    time.Time
+	AskedAt        time.Time
+	BumpStuckSince *time.Time
 }
 
 // What last happened to the releases of the repositories (qits-5844): when one was finalized, when a
-// request that carried a bump was withdrawn, and when a bump was last asked for whose request was not
-// withdrawn. The year 1970 stands for never.
+// request that carried a bump was withdrawn, when a bump was last asked for whose request was not
+// withdrawn, and since when the repository has been stuck on its own (qits-5886). The year 1970 stands for never.
 func (q *Queries) ListBumpProgress(ctx context.Context, repositories []string) ([]ListBumpProgressRow, error) {
 	rows, err := q.db.Query(ctx, listBumpProgress, repositories)
 	if err != nil {
@@ -606,6 +608,7 @@ func (q *Queries) ListBumpProgress(ctx context.Context, repositories []string) (
 			&i.FinalizedAt,
 			&i.WithdrawnAt,
 			&i.AskedAt,
+			&i.BumpStuckSince,
 		); err != nil {
 			return nil, err
 		}
@@ -1115,6 +1118,22 @@ type SetArtifactProjectParams struct {
 
 func (q *Queries) SetArtifactProject(ctx context.Context, arg SetArtifactProjectParams) error {
 	_, err := q.db.Exec(ctx, setArtifactProject, arg.ID, arg.ProjectID)
+	return err
+}
+
+const setRepositoryBumpStuckSince = `-- name: SetRepositoryBumpStuckSince :exec
+UPDATE mt_repository
+SET bump_stuck_since = $2
+WHERE name = $1
+`
+
+type SetRepositoryBumpStuckSinceParams struct {
+	Name           string
+	BumpStuckSince *time.Time
+}
+
+func (q *Queries) SetRepositoryBumpStuckSince(ctx context.Context, arg SetRepositoryBumpStuckSinceParams) error {
+	_, err := q.db.Exec(ctx, setRepositoryBumpStuckSince, arg.Name, arg.BumpStuckSince)
 	return err
 }
 

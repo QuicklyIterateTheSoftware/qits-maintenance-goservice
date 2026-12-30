@@ -537,6 +537,11 @@ func TestHeld(t *testing.T) {
 				e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "app", Opened: true,
 					Purpose: ptr("MAIN_ONLY"), Changes: ptr(changesJSON(e.t, "app")), OpenedAt: ptrTime(noon.Add(-time.Hour))})
 			}},
+		{name: "same changes requested more than 24h ago", held: false,
+			setup: func(e *estate, _ *scripted) {
+				e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "app", Opened: true,
+					Purpose: ptr("MAIN_ONLY"), Changes: ptr(changesJSON(e.t, "app")), OpenedAt: ptrTime(noon.Add(-25 * time.Hour))})
+			}},
 		{name: "re-offered", held: false,
 			setup: func(e *estate, _ *scripted) {
 				if err := e.q.SetRepositoryReofferOwedAt(context.Background(), store.SetRepositoryReofferOwedAtParams{Name: "app", ReofferOwedAt: ptrTime(noon)}); err != nil {

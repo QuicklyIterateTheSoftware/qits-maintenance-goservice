@@ -661,3 +661,231 @@ func TestTheLongestIssueIsTaken(t *testing.T) {
 		})
 	}
 }
+
+// A finalized MAIN_ONLY memo whose main branch is never rescanned stops holding
+// the bump after 24 hours so a missed scan does not hide it forever (qits-5886).
+func TestStaleMainOnlyMemoStopsHidingBump(t *testing.T) {
+	e := newEstate(t)
+	e.owes("app", catalog("cat-app"), owedSince(noon.Add(-2*time.Hour)))
+	e.memo(store.UpsertReleaseRequestMemoParams{
+		RequestID: "m1", Repository: "app", Opened: true, Purpose: ptr("MAIN_ONLY"),
+		Changes: ptr(changesJSON(t, "app")), OpenedAt: ptrTime(noon), UpdatedAt: noon,
+	})
+	e.finalized("app", noon.Add(10*time.Minute))
+	now, i, rel := noon, &issues{}, takes()
+	rel.mainOnly = bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 503"}
+	d := watching(e, rel, slots(4), &now, i)
+
+	// While under 24h, the memo holds the bump and nothing is tried or filed.
+	pass(t, d, &now, 23*time.Hour+50*time.Minute)
+	i.want(t, "before 24h", 0, 0)
+	if len(rel.opens) != 0 {
+		t.Fatalf("opened %d times before 24h, want 0", len(rel.opens))
+	}
+
+	// Past 24h, the stale memo stops holding: the dispatcher tries to open (and
+	// surfaces as stuck when it still cannot open).
+	pass(t, d, &now, 2*time.Hour+20*time.Minute)
+	i.want(t, "after 24h and stuck", 1, 0)
+	if len(rel.opens) == 0 {
+		t.Fatal("expected dispatcher to retry after 24h")
+	}
+}
+
+// When the repositories that first stood still leave the queue (e.g. carried by
+// someone else's release) while other repositories are still due in the same
+// standstill, the existing issue stays open instead of settling and filing a
+// second issue (qits-5886).
+func TestStandstillKeepsOneIssueWhenFirstBumpsLeave(t *testing.T) {
+	e := newEstate(t)
+	e.owes("r1", catalog("cat-r1"))
+	e.owes("r2", catalog("cat-r2"))
+	now, i, rel := noon, &issues{}, takes()
+	d := watching(e, rel, silent, &now, i)
+
+	// r1 and r2 trigger the standstill issue.
+	pass(t, d, &now, 2*time.Hour+10*time.Minute)
+	i.want(t, "initial standstill", 1, 0)
+
+	// r3 and r4 become owed and also wait past the alarm.
+	e.owes("r3", catalog("cat-r3"))
+	e.owes("r4", catalog("cat-r4"))
+	pass(t, d, &now, 2*time.Hour+10*time.Minute)
+	i.want(t, "more repos join", 1, 0)
+
+	// Someone opens release requests for r1 and r2, so every repo in the original
+	// d.still.about leaves waits while r3 and r4 remain due.
+	open := bump.RequestListing{Readable: true, Requests: []bump.ListedRequest{{ID: "other", Open: true, Placed: true}}}
+	rel.listings["cat-r1"] = open
+	rel.listings["cat-r2"] = open
+	pass(t, d, &now, 30*time.Minute)
+	i.want(t, "first repos carried away while r3 and r4 still due", 1, 0)
+
+	// Once room returns and r3, r4 open, the single issue settles.
+	d.CIRoom = slots(4)
+	pass(t, d, &now, 5*time.Minute)
+	i.want(t, "after r3 and r4 open", 1, 1)
+}
+
+// A dependency ring whose members all wait on an external HELD release files no
+// standstill issue, whereas one whose external blockers are in waits (READY or
+// UNREAD) still does (qits-5886).
+func TestCycleWaitingOnHeldReleaseFilesNoIssue(t *testing.T) {
+	long := owedSince(noon.Add(-3 * time.Hour))
+	open := bump.RequestListing{Readable: true, Requests: []bump.ListedRequest{{ID: "h-open", Open: true, Placed: true}}}
+
+	t.Run("ring waiting on held release", func(t *testing.T) {
+		e := newEstate(t)
+		e.owes("h", catalog("cat-h"), long)
+		e.produces("h", "h-out")
+		e.owes("a", catalog("cat-a"), long)
+		e.produces("a", "a-out")
+		e.owes("b", catalog("cat-b"), long)
+		e.produces("b", "b-out")
+		e.behind("a", "b-out")
+		e.behind("a", "h-out")
+		e.behind("b", "a-out")
+		e.behind("b", "h-out")
+
+		now, i, rel := noon, &issues{}, takes()
+		rel.listings["cat-h"] = open
+		d := watching(e, rel, slots(4), &now, i)
+		pass(t, d, &now, 5*time.Hour)
+		i.want(t, "ring waiting on held h", 0, 0)
+	})
+
+	t.Run("ring waiting on unread release", func(t *testing.T) {
+		e := newEstate(t)
+		e.owes("u", catalog("cat-u"), long)
+		e.produces("u", "u-out")
+		e.owes("a", catalog("cat-a"), long)
+		e.produces("a", "a-out")
+		e.owes("b", catalog("cat-b"), long)
+		e.produces("b", "b-out")
+		e.behind("a", "b-out")
+		e.behind("a", "u-out")
+		e.behind("b", "a-out")
+		e.behind("b", "u-out")
+
+		now, i, rel := noon, &issues{}, takes()
+		rel.listings["cat-u"] = bump.RequestListing{}
+		d := watching(e, rel, slots(4), &now, i)
+		pass(t, d, &now, 3*time.Hour)
+		i.want(t, "ring waiting on unread u", 1, 0)
+		if !strings.Contains(i.texts[0], "and 2 more repositories") {
+			t.Errorf("expected ring members included in issue count, got: %s", i.texts[0])
+		}
+	})
+
+	t.Run("ring waiting on ready release when CI is busy", func(t *testing.T) {
+		e := newEstate(t)
+		e.owes("r", catalog("cat-r"), long)
+		e.produces("r", "r-out")
+		e.owes("a", catalog("cat-a"), long)
+		e.produces("a", "a-out")
+		e.owes("b", catalog("cat-b"), long)
+		e.produces("b", "b-out")
+		e.behind("a", "b-out")
+		e.behind("a", "r-out")
+		e.behind("b", "a-out")
+		e.behind("b", "r-out")
+
+		now, i, rel := noon, &issues{}, takes()
+		d := watching(e, rel, slots(0), &now, i)
+		pass(t, d, &now, 10*time.Minute)
+		i.want(t, "ring waiting on ready r", 1, 0)
+		if !strings.Contains(i.texts[0], "and 2 more repositories") {
+			t.Errorf("expected ring members included in issue count, got: %s", i.texts[0])
+		}
+	})
+
+	t.Run("ring with one breakable member and one waiting on held", func(t *testing.T) {
+		e := newEstate(t)
+		e.owes("h", catalog("cat-h"), long)
+		e.produces("h", "h-out")
+		e.owes("a", catalog("cat-a"), long)
+		e.produces("a", "a-out")
+		e.owes("b", catalog("cat-b"), long)
+		e.produces("b", "b-out")
+		e.behind("a", "b-out")
+		e.behind("b", "a-out")
+		e.behind("b", "h-out")
+
+		now, i := noon, &issues{}
+		rel := &mixed{scripted: takes(), stuck: "cat-a", out: &bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 502"}}
+		rel.listings["cat-h"] = open
+		d := watching(e, rel, slots(4), &now, i)
+		pass(t, d, &now, 3*time.Hour)
+		i.want(t, "breakable a fails", 1, 0)
+		if strings.Contains(i.texts[0], "more repositor") {
+			t.Errorf("b waits on held h and should not be counted, got: %s", i.texts[0])
+		}
+	})
+}
+
+// A single stuck or unread repository still files an issue across hourly
+// restarts while other repositories keep opening (qits-5886).
+func TestOneStuckOrUnreadAcrossHourlyRestarts(t *testing.T) {
+	for _, outcome := range []string{"RETRY", "UNREAD"} {
+		t.Run(outcome, func(t *testing.T) {
+			e := newEstate(t)
+			e.owes("stuck", catalog("cat-stuck"), owedSince(noon.Add(-3*time.Hour)))
+			now, i := noon, &issues{}
+			rel := &mixed{scripted: takes(), stuck: "cat-stuck"}
+			if outcome == "UNREAD" {
+				rel.listings["cat-stuck"] = bump.RequestListing{}
+			} else {
+				rel.out = &bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 500"}
+			}
+
+			// Restart every 50 minutes (shorter than standstillAlarm = 2h) while
+			// another repository opens each cycle so allDue stays false.
+			for round := range 4 {
+				d := watching(e, rel, slots(4), &now, i)
+				other := fmt.Sprintf("other-%d", round)
+				e.owes(other, catalog("cat-"+other))
+				pass(t, d, &now, 49*time.Minute)
+				now = now.Add(time.Minute)
+			}
+			i.want(t, "after 3h20m with hourly restarts", 1, 0)
+			if r := e.repository("stuck"); r.BumpStuckSince == nil {
+				t.Fatal("expected bump_stuck_since to be persisted")
+			}
+
+			// Recovering clears bump_stuck_since and settles the issue.
+			rel.out = nil
+			rel.listings["cat-stuck"] = bump.RequestListing{Readable: true}
+			d := watching(e, rel, slots(4), &now, i)
+			pass(t, d, &now, 5*time.Minute)
+			i.want(t, "after recovery", 1, 1)
+			if r := e.repository("stuck"); r.BumpStuckSince != nil {
+				t.Fatalf("expected bump_stuck_since cleared on open, got %v", *r.BumpStuckSince)
+			}
+		})
+	}
+}
+
+// When an unread repository becomes readable again (even while CI is busy), its
+// persisted bump_stuck_since is cleared so a later short blip does not fire.
+func TestUnreadClearedWhenReadableAgain(t *testing.T) {
+	e := newEstate(t)
+	e.owes("app", catalog("cat-app"), owedSince(noon.Add(-4*time.Hour)))
+	e.dispatched("another", noon)
+	now, i := noon, &issues{}
+	rel := &mixed{scripted: takes(), stuck: "cat-app"}
+	rel.listings["cat-app"] = bump.RequestListing{}
+	d := watching(e, rel, slots(4), &now, i)
+
+	pass(t, d, &now, 20*time.Minute)
+	if r := e.repository("app"); r.BumpStuckSince == nil {
+		t.Fatal("expected bump_stuck_since persisted while unread")
+	}
+
+	// Becomes readable while CI is busy (does not open yet).
+	rel.listings["cat-app"] = bump.RequestListing{Readable: true}
+	d.CIRoom = slots(0)
+	pass(t, d, &now, 5*time.Minute)
+	if r := e.repository("app"); r.BumpStuckSince != nil {
+		t.Fatalf("expected bump_stuck_since cleared when readable again, got %v", *r.BumpStuckSince)
+	}
+}
