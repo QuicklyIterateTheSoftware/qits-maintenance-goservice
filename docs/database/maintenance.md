@@ -254,6 +254,7 @@ erDiagram
   mt_repository {
     varchar name PK "not null, length 255"
     text archetype
+    timestamptz bump_stuck_since
     varchar catalog_id "length 64"
     boolean dependency_bumps "not null"
     varchar dependency_bumps_reason "length 16"
