@@ -40,21 +40,14 @@ var entityDocs = entitydocs.Options{
 		"mt_memory_limit_recheck": entitydocs.Technical(
 			"The memory-limit triggers' booked checks (qits-3831): one per repository, the second check 24 h after a deploy, when the new version's history gate opens.",
 		),
-		"mt_pact_edge": entitydocs.Technical(
-			"A scan-derived index of the contracts.pacts keys consumers' release.yml declare, " +
-				"replaced wholesale by each consumer scan and read by PactAdoptions and UserflowTraces.",
-		),
+		"mt_pact_edge": entitydocs.Domain("listPactEdges"),
 		"mt_pin": entitydocs.Domain(
 			"getAdoptionByRelease", "getBumpStanding", "getRepository",
 			"getRepositoryArchiveBlockers", "listDependencies",
 			"listDependencyPins", "listImagePins", "listRepositories",
 		),
-		"mt_project": entitydocs.Projection("qits-projects:Project"),
-		"mt_provider_claim": entitydocs.Technical(
-			"A scan-derived index of the provider names each repository's release.yml serves " +
-				"(contracts.provider, defaulting to itself, and contracts.former-providers), replaced " +
-				"wholesale by each scan and read by ArchiveBlockersForRepository.",
-		),
+		"mt_project":            entitydocs.Projection("qits-projects:Project"),
+		"mt_provider_claim":     entitydocs.Domain("listPactEdges"),
 		"mt_published_artifact": entitydocs.Projection("qits-ci:CiReleaseAnnouncement"),
 		"mt_release":            entitydocs.Domain("listDependencyPins", "listLatestAdoption"),
 		"mt_release_pact_providers": entitydocs.Technical(
@@ -76,7 +69,7 @@ var entityDocs = entitydocs.Options{
 			"getScan", "listArtifactVersions", "listArtifacts", "listDependencies",
 			"listDependencyDependents", "listDependencyPins",
 			"listDeployedPactInteractions", "listImagePins", "listLatestAdoption",
-			"listRepositories", "listRepositoryDependents",
+			"listPactEdges", "listRepositories", "listRepositoryDependents",
 			"listUserflowTraces", "runSbomCheck",
 		),
 		"mt_sbom_check_run":      entitydocs.Domain("getSbomCheckReport", "runSbomCheck"),

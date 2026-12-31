@@ -457,6 +457,7 @@ func (e *Env) Reset(t testing.TB) {
 			mt_pact_edge,
 			mt_pin,
 			mt_project,
+			mt_provider_claim,
 			mt_published_artifact,
 			mt_release_pact_providers,
 			mt_release_pin,

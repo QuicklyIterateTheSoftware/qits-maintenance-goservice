@@ -1046,6 +1046,113 @@ func (q *Queries) ListPactConsumersByProvider(ctx context.Context, providerRepos
 	return items, nil
 }
 
+const listPactEdges = `-- name: ListPactEdges :many
+WITH live_repos AS (
+    SELECT
+        r.name,
+        COALESCE(r.project, '')::text AS project_key,
+        btrim(COALESCE(p.slug, r.project, ''))::text AS project_slug
+    FROM mt_repository r
+    LEFT JOIN mt_project p ON p.id = r.project
+    WHERE UPPER(r.status) NOT IN ('ABSENT', 'UNDECLARED', 'ARCHIVED')
+),
+live_claims AS (
+    SELECT DISTINCT
+        pc.provider_name,
+        pr.name AS repository,
+        pr.project_key,
+        pr.project_slug
+    FROM mt_provider_claim pc
+    JOIN live_repos pr ON pr.name = pc.repository
+),
+filter_project AS (
+    SELECT
+        $1::text AS key,
+        COALESCE(
+            (SELECT p.slug FROM mt_project p WHERE p.id = $1::text),
+            $1::text
+        )::text AS slug
+),
+resolved_edges AS (
+    SELECT
+        cr.name AS consumer_repository,
+        cr.project_key AS consumer_project_key,
+        cr.project_slug AS consumer_project,
+        COALESCE(lc.repository, direct_pr.name) AS provider_repository,
+        CASE WHEN lc.repository IS NOT NULL THEN lc.project_key ELSE direct_pr.project_key END AS provider_project_key,
+        CASE WHEN lc.repository IS NOT NULL THEN lc.project_slug ELSE direct_pr.project_slug END AS provider_project,
+        pe.provider_repository AS provider_name
+    FROM mt_pact_edge pe
+    JOIN live_repos cr ON cr.name = pe.consumer_repository
+    LEFT JOIN live_claims lc ON lc.provider_name = pe.provider_repository
+    LEFT JOIN live_repos direct_pr
+      ON lc.repository IS NULL
+     AND direct_pr.name = pe.provider_repository
+    WHERE COALESCE(lc.repository, direct_pr.name) IS NOT NULL
+)
+SELECT
+    re.consumer_repository::text AS consumer_repository,
+    re.consumer_project::text AS consumer_project,
+    re.provider_repository::text AS provider_repository,
+    re.provider_project::text AS provider_project,
+    MIN(re.provider_name)::text AS provider_name
+FROM resolved_edges re
+CROSS JOIN filter_project fp
+WHERE re.consumer_repository <> re.provider_repository
+  AND (
+      fp.key = ''
+      OR re.consumer_project_key = fp.key
+      OR re.provider_project_key = fp.key
+      OR re.consumer_project = fp.slug
+      OR re.provider_project = fp.slug
+  )
+GROUP BY
+    re.consumer_repository,
+    re.consumer_project,
+    re.provider_repository,
+    re.provider_project
+ORDER BY
+    re.consumer_repository ASC,
+    re.provider_repository ASC
+`
+
+type ListPactEdgesRow struct {
+	ConsumerRepository string
+	ConsumerProject    string
+	ProviderRepository string
+	ProviderProject    string
+	ProviderName       string
+}
+
+// Strictly Pact-only consumer -> provider repository edges resolved through live
+// mt_provider_claim rows (falling back to a direct live mt_repository match),
+// excluding retired repositories and self-edges (qits-6077).
+func (q *Queries) ListPactEdges(ctx context.Context, project string) ([]ListPactEdgesRow, error) {
+	rows, err := q.db.Query(ctx, listPactEdges, project)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPactEdgesRow
+	for rows.Next() {
+		var i ListPactEdgesRow
+		if err := rows.Scan(
+			&i.ConsumerRepository,
+			&i.ConsumerProject,
+			&i.ProviderRepository,
+			&i.ProviderProject,
+			&i.ProviderName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listPactProvidersByConsumer = `-- name: ListPactProvidersByConsumer :many
 SELECT provider_repository
 FROM mt_pact_edge

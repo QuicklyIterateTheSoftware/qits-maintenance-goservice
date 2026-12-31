@@ -473,6 +473,7 @@ var failingDoors = []struct {
 	{"POST", "/maintenance/api/artifacts/ingest", `{"ecosystem":"maven","name":"g:a","version":"1"}`, 500},
 	{"GET", "/maintenance/api/deployed-pacts?provider=x", "", 500},
 	{"GET", "/maintenance/api/deployed-pacts/interactions?provider=x", "", 500},
+	{"GET", "/maintenance/api/pact-edges", "", 500},
 	{"GET", "/maintenance/api/userflows/traces?consumer=x", "", 500},
 	{"POST", "/maintenance/api/sbom-check/runs", "", 500},
 	{"POST", "/maintenance/api/scans", `{"scope":"ALL"}`, 500},

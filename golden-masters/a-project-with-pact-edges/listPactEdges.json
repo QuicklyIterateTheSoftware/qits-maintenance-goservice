@@ -1,0 +1,33 @@
+{
+  "project": "contract",
+  "edges": [
+    {
+      "consumerRepository": "contract-app",
+      "consumerProject": "contract",
+      "providerRepository": "contract-idp-goservice",
+      "providerProject": "contract",
+      "providerName": "contract-idp-service"
+    },
+    {
+      "consumerRepository": "contract-app",
+      "consumerProject": "contract",
+      "providerRepository": "other-control-goservice",
+      "providerProject": "other",
+      "providerName": "other-control-goservice"
+    },
+    {
+      "consumerRepository": "contract-helper-service",
+      "consumerProject": "contract",
+      "providerRepository": "contract-service",
+      "providerProject": "contract",
+      "providerName": "contract-service"
+    },
+    {
+      "consumerRepository": "contract-service",
+      "consumerProject": "contract",
+      "providerRepository": "contract-helper-service",
+      "providerProject": "contract",
+      "providerName": "contract-helper-service"
+    }
+  ]
+}

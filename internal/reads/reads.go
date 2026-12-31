@@ -20,7 +20,9 @@ var ErrNotFound = errors.New("not found")
 
 // The answers, as docs/openapi.yml has them.
 type (
-	ScanDTO = apigen.ScanDto
+	ScanDTO      = apigen.ScanDto
+	PactEdgeDTO  = apigen.PactEdgeDto
+	PactEdgesDTO = apigen.PactEdgesDto
 )
 
 // Service serves PostgreSQL operational reads.
@@ -77,4 +79,35 @@ func (s Service) LatestSbomCheckReport(ctx context.Context) (sbomcheck.ReportDTO
 		return sbomcheck.ReportDTO{}, err
 	}
 	return report.Answer(slugs), nil
+}
+
+// ListPactEdges returns Pact-only consumer -> provider repository edges resolved
+// through live mt_provider_claim rows (falling back to a direct live mt_repository
+// match), optionally filtered to edges touching projectKey.
+func (s Service) ListPactEdges(ctx context.Context, projectKey, projectSlug string) (PactEdgesDTO, error) {
+	rows, err := s.Q.ListPactEdges(ctx, projectKey)
+	if err != nil {
+		return PactEdgesDTO{}, err
+	}
+	edges := make([]PactEdgeDTO, 0, len(rows))
+	for _, r := range rows {
+		edges = append(edges, PactEdgeDTO{
+			ConsumerRepository: r.ConsumerRepository,
+			ConsumerProject:    nonEmptyPtr(r.ConsumerProject),
+			ProviderRepository: r.ProviderRepository,
+			ProviderProject:    nonEmptyPtr(r.ProviderProject),
+			ProviderName:       r.ProviderName,
+		})
+	}
+	return PactEdgesDTO{
+		Project: nonEmptyPtr(projectSlug),
+		Edges:   edges,
+	}, nil
+}
+
+func nonEmptyPtr(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

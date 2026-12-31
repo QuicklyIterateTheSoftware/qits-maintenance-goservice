@@ -151,4 +151,62 @@ func TestReadsPropagateDatabaseErrors(t *testing.T) {
 	if _, err := svc.LatestSbomCheckReport(ctx); err == nil || errors.Is(err, reads.ErrNotFound) {
 		t.Fatalf("LatestSbomCheckReport: want database error, got %v", err)
 	}
+	if _, err := svc.ListPactEdges(ctx, "", ""); err == nil {
+		t.Fatalf("ListPactEdges: want database error, got nil")
+	}
+}
+
+func TestListPactEdges(t *testing.T) {
+	pool := testkit.OpenDB(t)
+	ctx := context.Background()
+	svc := reads.Service{Q: store.New(pool)}
+
+	// Empty table -> non-nil empty edges slice and null project.
+	empty, err := svc.ListPactEdges(ctx, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"project":null,"edges":[]}` {
+		t.Fatalf("empty unfiltered = %s", raw)
+	}
+
+	// Filtered empty -> project slug set, edges still [].
+	emptyProj, err := svc.ListPactEdges(ctx, "qits", "qits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(emptyProj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `{"project":"qits","edges":[]}` {
+		t.Fatalf("empty filtered = %s", raw)
+	}
+
+	// Edge with NULL project serializes consumerProject/providerProject as null.
+	for _, sql := range []string{
+		`INSERT INTO mt_repository (name, project, archetype, status, dependency_bumps) VALUES ('repo-a', 'qits', 'SERVICE', 'OK', true)`,
+		`INSERT INTO mt_repository (name, project, archetype, status, dependency_bumps) VALUES ('repo-b', NULL, 'SERVICE', 'OK', true)`,
+		`INSERT INTO mt_pact_edge (id, consumer_repository, provider_repository) VALUES ('` + ids.New().String() + `', 'repo-a', 'repo-b')`,
+	} {
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := svc.ListPactEdges(ctx, "qits", "qits")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"project":"qits","edges":[{"consumerRepository":"repo-a","consumerProject":"qits","providerRepository":"repo-b","providerProject":null,"providerName":"repo-b"}]}`
+	if string(raw) != want {
+		t.Fatalf("got  %s\nwant %s", raw, want)
+	}
 }

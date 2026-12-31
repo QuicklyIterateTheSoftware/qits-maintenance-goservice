@@ -665,6 +665,31 @@ components:
           type: string
         name:
           type: string
+    PactEdgeDto:
+      type: object
+      required: [consumerRepository, consumerProject, providerRepository, providerProject,
+        providerName]
+      properties:
+        consumerRepository:
+          type: string
+        consumerProject:
+          type: [string, "null"]
+        providerRepository:
+          type: string
+        providerProject:
+          type: [string, "null"]
+        providerName:
+          type: string
+    PactEdgesDto:
+      type: object
+      required: [project, edges]
+      properties:
+        project:
+          type: [string, "null"]
+        edges:
+          type: array
+          items:
+            $ref: "#/components/schemas/PactEdgeDto"
     PinDto:
       type: object
       required: [manifestPath, ecosystem, name, version, range, kind, latest, latestError, pending,
@@ -1641,6 +1666,56 @@ paths:
           description: Not Allowed
       tags:
       - Memory Limit Controller
+      security:
+      - SecurityScheme:
+        - qits:admin
+        - qits:admin-agent
+        - qits:desk-admin
+        - qits:desk
+        - qits:system
+        - qits:agent
+  /maintenance/api/pact-edges:
+    get:
+      summary: Pact-only consumer-to-provider repository edges resolved through live provider
+        claims
+      operationId: listPactEdges
+      parameters:
+      - name: project
+        description: "Only Pact edges touching this project (consumer or provider): its slug or name."
+        in: query
+        schema:
+          type: string
+      responses:
+        "200":
+          description: The resolved Pact edges, sorted by consumerRepository then providerRepository
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PactEdgesDto"
+        "401":
+          description: Not Authorized
+        "403":
+          description: Not Allowed
+        "404":
+          description: No such project
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "409":
+          description: Several projects have the name
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+        "503":
+          description: The project could not be looked up in qits-projects
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Message"
+      tags:
+      - Deployed Pacts Controller
       security:
       - SecurityScheme:
         - qits:admin

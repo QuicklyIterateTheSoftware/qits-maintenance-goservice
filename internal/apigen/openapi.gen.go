@@ -407,6 +407,21 @@ type PackageDto struct {
 	Name      string `json:"name"`
 }
 
+// PactEdgeDto is the document's schema.
+type PactEdgeDto struct {
+	ConsumerRepository string  `json:"consumerRepository"`
+	ConsumerProject    *string `json:"consumerProject"`
+	ProviderRepository string  `json:"providerRepository"`
+	ProviderProject    *string `json:"providerProject"`
+	ProviderName       string  `json:"providerName"`
+}
+
+// PactEdgesDto is the document's schema.
+type PactEdgesDto struct {
+	Project *string       `json:"project"`
+	Edges   []PactEdgeDto `json:"edges"`
+}
+
 // PinDto is the document's schema.
 type PinDto struct {
 	ManifestPath string  `json:"manifestPath"`
@@ -1156,6 +1171,54 @@ func GetMemoryLimits401() GetMemoryLimitsAnswer { return GetMemoryLimitsAnswer{a
 // GetMemoryLimits403 answers 403. Not Allowed
 func GetMemoryLimits403() GetMemoryLimitsAnswer { return GetMemoryLimitsAnswer{apicall.Empty(403)} }
 
+// OpListPactEdges is the operation listPactEdges.
+var OpListPactEdges = apicall.Operation{ID: "listPactEdges", Pattern: "GET /maintenance/api/pact-edges"}
+
+// ListPactEdgesCall is a call of listPactEdges.
+type ListPactEdgesCall struct{ isListPactEdgesCall apicall.Call }
+
+// Project is the query parameter project. Only Pact edges touching this project (consumer or
+// provider): its slug or name.
+func (c ListPactEdgesCall) Project() string { return c.isListPactEdgesCall.Text("query", "project") }
+
+// HasProject reports whether the call has the parameter project, be it empty.
+func (c ListPactEdgesCall) HasProject() bool { return c.isListPactEdgesCall.Given("query", "project") }
+
+// ListPactEdgesAnswer is an answer of listPactEdges. Only the functions below make one.
+type ListPactEdgesAnswer struct{ isListPactEdgesAnswer apicall.Answer }
+
+// With is a with the header name set to value.
+func (a ListPactEdgesAnswer) With(name, value string) ListPactEdgesAnswer {
+	return ListPactEdgesAnswer{a.isListPactEdgesAnswer.With(name, value)}
+}
+
+// ListPactEdges200 answers 200. The resolved Pact edges, sorted by consumerRepository then
+// providerRepository
+func ListPactEdges200(body PactEdgesDto) ListPactEdgesAnswer {
+	return ListPactEdgesAnswer{apicall.JSON(200, body)}
+}
+
+// ListPactEdges401 answers 401. Not Authorized
+func ListPactEdges401() ListPactEdgesAnswer { return ListPactEdgesAnswer{apicall.Empty(401)} }
+
+// ListPactEdges403 answers 403. Not Allowed
+func ListPactEdges403() ListPactEdgesAnswer { return ListPactEdgesAnswer{apicall.Empty(403)} }
+
+// ListPactEdges404 answers 404. No such project
+func ListPactEdges404(body Message) ListPactEdgesAnswer {
+	return ListPactEdgesAnswer{apicall.JSON(404, body)}
+}
+
+// ListPactEdges409 answers 409. Several projects have the name
+func ListPactEdges409(body Message) ListPactEdgesAnswer {
+	return ListPactEdgesAnswer{apicall.JSON(409, body)}
+}
+
+// ListPactEdges503 answers 503. The project could not be looked up in qits-projects
+func ListPactEdges503(body Message) ListPactEdgesAnswer {
+	return ListPactEdgesAnswer{apicall.JSON(503, body)}
+}
+
 // OpListDependencyPins is the operation listDependencyPins.
 var OpListDependencyPins = apicall.Operation{ID: "listDependencyPins", Pattern: "GET /maintenance/api/pins"}
 
@@ -1684,6 +1747,9 @@ type DeployedPactsControllerEndpoints interface {
 	// The interactions each deployed consumer's pact holds against a provider, consumers that no
 	// longer declare the pact left out
 	ListDeployedPactInteractions(ctx context.Context, call ListDeployedPactInteractionsCall) (ListDeployedPactInteractionsAnswer, error)
+	// ListPactEdges answers GET /maintenance/api/pact-edges.
+	// Pact-only consumer-to-provider repository edges resolved through live provider claims
+	ListPactEdges(ctx context.Context, call ListPactEdgesCall) (ListPactEdgesAnswer, error)
 }
 
 // RegisterDeployedPactsController registers them on mux, each behind gate. fail is the body of a 500.
@@ -1696,6 +1762,10 @@ func RegisterDeployedPactsController(mux apicall.Mux, h DeployedPactsControllerE
 	mux.Handle(OpListDeployedPactInteractions.Pattern, gate(OpListDeployedPactInteractions, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
 		a, err := h.ListDeployedPactInteractions(ctx, ListDeployedPactInteractionsCall{c})
 		return a.isListDeployedPactInteractionsAnswer, err
+	}, options...)))
+	mux.Handle(OpListPactEdges.Pattern, gate(OpListPactEdges, apicall.Handler(fail, func(ctx context.Context, c apicall.Call) (apicall.Answer, error) {
+		a, err := h.ListPactEdges(ctx, ListPactEdgesCall{c})
+		return a.isListPactEdgesAnswer, err
 	}, options...)))
 }
 

@@ -518,14 +518,23 @@
     {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPactEdge",
       "table": "mt_pact_edge",
-      "marking": "technical",
-      "reason": "A scan-derived index of the contracts.pacts keys consumers' release.yml declare, replaced wholesale by each consumer scan and read by PactAdoptions and UserflowTraces.",
+      "marking": "domain",
+      "reason": null,
       "projectionOf": null,
       "knownGap": null,
       "backedUp": true,
       "backupExcludedReason": null,
       "dtos": [],
-      "operations": []
+      "operations": [
+        {
+          "operationId": "listPactEdges",
+          "method": "GET",
+          "path": "/maintenance/api/pact-edges",
+          "dto": "PactEdgesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
     },
     {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPin",
@@ -619,14 +628,23 @@
     {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtProviderClaim",
       "table": "mt_provider_claim",
-      "marking": "technical",
-      "reason": "A scan-derived index of the provider names each repository's release.yml serves (contracts.provider, defaulting to itself, and contracts.former-providers), replaced wholesale by each scan and read by ArchiveBlockersForRepository.",
+      "marking": "domain",
+      "reason": null,
       "projectionOf": null,
       "knownGap": null,
       "backedUp": true,
       "backupExcludedReason": null,
       "dtos": [],
-      "operations": []
+      "operations": [
+        {
+          "operationId": "listPactEdges",
+          "method": "GET",
+          "path": "/maintenance/api/pact-edges",
+          "dto": "PactEdgesDto",
+          "kind": "schema",
+          "cardinality": "single"
+        }
+      ]
     },
     {
       "entity": "qits.wohlben.eu/qits-maintenance-goservice/internal/store.MtPublishedArtifact",
@@ -854,6 +872,14 @@
           "method": "GET",
           "path": "/maintenance/api/adoption/latest",
           "dto": "LatestAdoptionDto",
+          "kind": "schema",
+          "cardinality": "single"
+        },
+        {
+          "operationId": "listPactEdges",
+          "method": "GET",
+          "path": "/maintenance/api/pact-edges",
+          "dto": "PactEdgesDto",
           "kind": "schema",
           "cardinality": "single"
         },

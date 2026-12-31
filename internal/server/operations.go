@@ -286,6 +286,26 @@ func (a *api) ListDeployedPactInteractions(ctx context.Context, call apigen.List
 	return none, &failure{"list deployed pact interactions failed", "list deployed pact interactions failed", err}
 }
 
+func (a *api) ListPactEdges(ctx context.Context, call apigen.ListPactEdgesCall) (none apigen.ListPactEdgesAnswer, _ error) {
+	projectKey, projectSlug, status, why, err := a.projectRef(ctx, call.Project())
+	if err != nil {
+		return none, &failure{"list pact edges failed", "failed to list pact edges", err}
+	}
+	switch status {
+	case http.StatusNotFound:
+		return apigen.ListPactEdges404(said(why)), nil
+	case http.StatusConflict:
+		return apigen.ListPactEdges409(said(why)), nil
+	case http.StatusServiceUnavailable:
+		return apigen.ListPactEdges503(said(why)), nil
+	}
+	resp, err := a.d.Reads.ListPactEdges(ctx, projectKey, projectSlug)
+	if err != nil {
+		return none, &failure{"list pact edges failed", "failed to list pact edges", err}
+	}
+	return apigen.ListPactEdges200(resp), nil
+}
+
 func (a *api) ListUserflowTraces(ctx context.Context, call apigen.ListUserflowTracesCall) (none apigen.ListUserflowTracesAnswer, _ error) {
 	resp, err := a.d.DeployedPacts.Traces(ctx, call.Consumer(), call.Interaction())
 	if err == nil {

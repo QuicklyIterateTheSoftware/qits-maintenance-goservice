@@ -134,6 +134,7 @@ var roles = map[apicall.Operation][]string{
 	apigen.OpListDependencyDependents:     ReadRoles,
 	apigen.OpListDeployedPacts:            ReadWithCIRoles,
 	apigen.OpListDeployedPactInteractions: ReadWithCIRoles,
+	apigen.OpListPactEdges:                ReadRoles,
 	apigen.OpListUserflowTraces:           ReadWithCIRoles,
 	apigen.OpGetMemoryLimits:              ReadRoles,
 	apigen.OpListDependencyPins:           ReadRoles,

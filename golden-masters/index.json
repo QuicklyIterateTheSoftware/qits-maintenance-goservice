@@ -125,6 +125,58 @@
       ]
     },
     {
+      "name": "a project with no pact edges",
+      "slug": "a-project-with-no-pact-edges",
+      "params": {
+        "projectSlug": "contract"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listPactEdges",
+          "method": "GET",
+          "path": "/maintenance/api/pact-edges",
+          "query": {
+            "project": "{projectSlug}"
+          },
+          "status": 200,
+          "file": "a-project-with-no-pact-edges/listPactEdges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "a project with pact edges",
+      "slug": "a-project-with-pact-edges",
+      "params": {
+        "projectSlug": "contract"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listPactEdges",
+          "method": "GET",
+          "path": "/maintenance/api/pact-edges",
+          "query": {
+            "project": "{projectSlug}"
+          },
+          "status": 200,
+          "file": "a-project-with-pact-edges/listPactEdges.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
       "name": "a provider whose deployed consumers call it",
       "slug": "a-provider-whose-deployed-consumers-call-it",
       "params": {
@@ -1156,6 +1208,32 @@
           "path": "/maintenance/api/repositories",
           "status": 200,
           "file": "no-released-artifacts/listRepositories.json",
+          "frozen": {
+            "ids": [],
+            "instants": [],
+            "strings": [],
+            "listFilteredTo": null
+          }
+        }
+      ]
+    },
+    {
+      "name": "no such project",
+      "slug": "no-such-project",
+      "params": {
+        "projectSlug": "unknown-project"
+      },
+      "dependsOn": [],
+      "operations": [
+        {
+          "operationId": "listPactEdges",
+          "method": "GET",
+          "path": "/maintenance/api/pact-edges",
+          "query": {
+            "project": "{projectSlug}"
+          },
+          "status": 404,
+          "file": "no-such-project/listPactEdges.json",
           "frozen": {
             "ids": [],
             "instants": [],

@@ -582,6 +582,21 @@ func projectsPact(t *testing.T) contracts.ConsumerPact {
 			},
 		},
 		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("listPactEdges"),
+			State:       createState,
+			OperationID: "listProjects",
+			Client:      peersGetClient,
+			Consumes:    []string{"entries[*].project.slug", "entries[*].project.name"},
+			Call: func(ctx context.Context, base string, op contracts.Operation) error {
+				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{ProjectsURL: base}}
+				slugs, err := c.ProjectSlugs(ctx, "Contract project")
+				if err == nil && (len(slugs) != 1 || slugs[0] == "") {
+					err = fmt.Errorf("the projects read %q, want one slug", slugs)
+				}
+				return err
+			},
+		},
+		contracts.GoldenRow{
 			Trigger:     trigger,
 			State:       createState,
 			OperationID: "createWork",

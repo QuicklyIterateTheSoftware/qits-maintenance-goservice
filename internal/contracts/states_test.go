@@ -23,6 +23,9 @@ const (
 	stateReleasedLibrariesSomeAdopted       = "released libraries, some adopted"
 	stateProviderDeployedConsumersPacts     = "a provider whose deployed consumers publish pacts"
 	stateProviderDeployedConsumersCallIt    = "a provider whose deployed consumers call it"
+	stateProjectWithPactEdges               = "a project with pact edges"
+	stateProjectWithNoPactEdges             = "a project with no pact edges"
+	stateNoSuchProject                      = "no such project"
 	stateConsumerUIInteractionReachesTwo    = "a consumer whose ui interaction reaches two providers and an event"
 	stateBumpsOwedToARepository             = "bumps owed to a repository"
 	stateNothingOwedABump                   = "nothing owed a bump"
@@ -151,6 +154,9 @@ func (s *providerStates) handlers() map[string]func() map[string]any {
 		},
 		stateProviderDeployedConsumersPacts:     s.deployedConsumersPublishingPacts,
 		stateProviderDeployedConsumersCallIt:    s.deployedConsumersCallingIt,
+		stateProjectWithPactEdges:               s.projectWithPactEdges,
+		stateProjectWithNoPactEdges:             s.projectWithNoPactEdges,
+		stateNoSuchProject:                      s.noSuchProject,
 		stateConsumerUIInteractionReachesTwo:    s.consumerWhoseUIInteractionReachesTwo,
 		stateBumpsOwedToARepository:             s.bumpsOwedToARepository,
 		stateNothingOwedABump:                   s.nothingOwedABump,
@@ -335,6 +341,13 @@ func (s *providerStates) replacePactEdges(consumer string, providers []string) {
 	s.exec(`DELETE FROM mt_pact_edge WHERE consumer_repository = $1`, consumer)
 	for _, p := range providers {
 		s.exec(`INSERT INTO mt_pact_edge (id, consumer_repository, provider_repository) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, uuid.NewString(), consumer, p)
+	}
+}
+
+func (s *providerStates) replaceProviderClaims(repo string, names []string) {
+	s.exec(`DELETE FROM mt_provider_claim WHERE repository = $1`, repo)
+	for _, n := range names {
+		s.exec(`INSERT INTO mt_provider_claim (id, repository, provider_name) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, uuid.NewString(), repo, n)
 	}
 }
 
@@ -947,4 +960,38 @@ func (s *providerStates) anArtifactReleasedInSeveralVersions() map[string]any {
 
 func (s *providerStates) noReleasedArtifacts() map[string]any {
 	return map[string]any{}
+}
+
+func (s *providerStates) projectWithPactEdges() map[string]any {
+	s.twoProjects()
+	s.scannedIn(constProjectID, "contract-app", "0c0a1d1e-0000-4000-8000-000000007001", "APP")
+	s.scannedIn(constProjectID, constRepository, constRepositoryID, "SERVICE")
+	s.scannedIn(constProjectID, "contract-idp-goservice", "0c0a1d1e-0000-4000-8000-000000007002", "SERVICE")
+	s.scannedIn(constProjectID, "contract-helper-service", "0c0a1d1e-0000-4000-8000-000000007003", "SERVICE")
+	s.scannedIn(constProjectID, "contract-retired-service", "0c0a1d1e-0000-4000-8000-000000007004", "SERVICE")
+	s.exec(`UPDATE mt_repository SET status = 'ARCHIVED' WHERE name = 'contract-retired-service'`)
+	s.scannedIn(constOtherProjectID, "other-control-goservice", "0c0a1d1e-0000-4000-8000-000000007005", "SERVICE")
+
+	s.replaceProviderClaims("contract-idp-goservice", []string{"contract-idp-service", "contract-idp-goservice"})
+	s.replaceProviderClaims(constRepository, []string{constRepository})
+	s.replaceProviderClaims("contract-helper-service", []string{"contract-helper-service"})
+	s.replaceProviderClaims("other-control-goservice", []string{"other-control-goservice"})
+
+	// Aliased provider, cross-project edge, bidirectional pair, plus self-edge and retired edges that must be excluded.
+	s.replacePactEdges("contract-app", []string{"contract-idp-service", "other-control-goservice", "contract-retired-service"})
+	s.replacePactEdges(constRepository, []string{"contract-helper-service", constRepository})
+	s.replacePactEdges("contract-helper-service", []string{constRepository})
+	s.replacePactEdges("contract-retired-service", []string{constRepository})
+	return map[string]any{"projectSlug": "contract"}
+}
+
+func (s *providerStates) projectWithNoPactEdges() map[string]any {
+	s.twoProjects()
+	s.scannedIn(constProjectID, constRepository, constRepositoryID, "SERVICE")
+	return map[string]any{"projectSlug": "contract"}
+}
+
+func (s *providerStates) noSuchProject() map[string]any {
+	s.twoProjects()
+	return map[string]any{"projectSlug": "unknown-project"}
 }
