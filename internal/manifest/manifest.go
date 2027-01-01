@@ -733,10 +733,11 @@ var reDockerArgName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 //
 // An ARG whose default is an image reference (name:tag, with an optional
 // registry host, possibly templated) is a pin addressed "arg:<NAME>": that is
-// the location the dependency-bump script anchors its edit on. A FROM that
-// references an ARG (contains "$") produces no pin of its own, since the ARG
-// pin covers it. A FROM with a literal image:tag is a pin addressed
-// "FROM:<name>". Stage aliases, scratch and digests are skipped.
+// the location the dependency-bump script anchors its edit on. A FROM whose
+// image name and tag are literal (with an optional registry host, possibly
+// templated) is a pin addressed "FROM:<name>". A FROM whose image name, tag,
+// or expansion references an ARG produces no pin of its own, since the ARG
+// pin covers it. Stage aliases, scratch and digests are skipped.
 func ParseDockerfile(manifestPath, content string, rules OwnershipRules) []ParsedPin {
 	stages := make(map[string]bool)
 	var pins []ParsedPin
@@ -770,7 +771,7 @@ func ParseDockerfile(manifestPath, content string, rules OwnershipRules) []Parse
 					continue
 				}
 				name, tag, ok := splitDockerImage(value)
-				if !ok || strings.Contains(name, "$") || strings.Contains(tag, "$") {
+				if !ok || strings.ContainsAny(name, "${}") || strings.ContainsAny(tag, "${}") {
 					continue
 				}
 				pins = append(pins, newPin(name, tag, "arg:"+argName))
@@ -783,11 +784,11 @@ func ParseDockerfile(manifestPath, content string, rules OwnershipRules) []Parse
 			if alias := strings.TrimSpace(m[2]); alias != "" {
 				stages[strings.ToLower(alias)] = true
 			}
-			if strings.Contains(ref, "$") || strings.EqualFold(ref, "scratch") || isStage || strings.Contains(ref, "@") {
+			if strings.EqualFold(ref, "scratch") || isStage || strings.Contains(ref, "@") {
 				continue
 			}
 			name, tag, ok := splitDockerImage(ref)
-			if !ok {
+			if !ok || strings.ContainsAny(name, "${}") || strings.ContainsAny(tag, "${}") {
 				continue
 			}
 			pins = append(pins, newPin(name, tag, "FROM:"+name))
@@ -806,7 +807,7 @@ func splitDockerImage(ref string) (string, string, bool) {
 	tag := ref[colon+1:]
 	if firstSlash := strings.IndexByte(name, '/'); firstSlash > 0 {
 		host := name[:firstSlash]
-		if strings.ContainsAny(host, ".:") || strings.Contains(host, "$") {
+		if (strings.ContainsAny(host, ".:") || strings.Contains(host, "$")) && balancedBraces(host) {
 			name = name[firstSlash+1:]
 		}
 	}
@@ -814,6 +815,22 @@ func splitDockerImage(ref string) (string, string, bool) {
 		return "", "", false
 	}
 	return name, tag, true
+}
+
+func balancedBraces(s string) bool {
+	depth := 0
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth < 0 {
+				return false
+			}
+		}
+	}
+	return depth == 0
 }
 
 // --- go.mod parser -----------------------------------------------------------
