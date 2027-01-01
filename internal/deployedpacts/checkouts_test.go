@@ -15,10 +15,10 @@ import (
 // names the version in use.
 const (
 	bootstrap     = "qits-bootstrap-cli"
-	bootstrapPact = "eu.wohlben.qits:" + bootstrap + "-pacts-" + runnerProvider
+	bootstrapPact = "eu.wohlben.qits:" + bootstrap + "-pacts-" + otherProvider
 )
 
-// tool is a repository of archetype with a pact against runnerProvider at
+// tool is a repository of archetype with a pact against otherProvider at
 // 2026.1201.1 and 2026.1220.1, released at versions, oldest first.
 func (f *fixture) tool(name, archetype, status string, versions ...string) {
 	f.t.Helper()
@@ -27,9 +27,9 @@ func (f *fixture) tool(name, archetype, status string, versions ...string) {
 	}); err != nil {
 		f.t.Fatal(err)
 	}
-	f.edges(name, runnerProvider)
+	f.edges(name, otherProvider)
 	for _, ver := range []string{"2026.1201.1", "2026.1220.1"} {
-		f.seedPact(name, runnerProvider, ver, []row{
+		f.seedPact(name, otherProvider, ver, []row{
 			uiRow("tool", "ask", "", "GET", "/egress/api/credentials", "getCredential", "a credential")})
 	}
 	for i, ver := range versions {
@@ -38,7 +38,7 @@ func (f *fixture) tool(name, archetype, status string, versions ...string) {
 		}); err != nil {
 			f.t.Fatal(err)
 		}
-		f.releaseProviders(name, ver, runnerProvider)
+		f.releaseProviders(name, ver, otherProvider)
 	}
 }
 
@@ -105,7 +105,7 @@ func TestAToolsPactIsInTheKeepSet(t *testing.T) {
 	if err != nil || len(pins) != 1 || pins[0].GroupID+":"+pins[0].ArtifactID != bootstrapPact || pins[0].PactVersion != "2026.1220.1" {
 		t.Fatalf("pins = %+v (%v)", pins, err)
 	}
-	inter, err := f.svc.Interactions(f.ctx, runnerProvider)
+	inter, err := f.svc.Interactions(f.ctx, otherProvider)
 	if err != nil || len(inter.Pacts) != 1 || inter.Pacts[0].ConsumerRepository != bootstrap || len(inter.Pacts[0].Interactions) != 1 {
 		t.Fatalf("interactions = %+v (%v)", inter, err)
 	}

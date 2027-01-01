@@ -27,7 +27,6 @@ type Config struct {
 	ReleaseURL     string
 	GithostURL     string
 	DeploymentsURL string
-	SystemURL      string
 	NodesURL       string // the nodes control service, of the project nodes; it has a landing host of its own
 	ArtifactsURL   string
 	// DaemonRepository is the qits-artifacts repository of type daemon-binaries
@@ -142,7 +141,6 @@ func Load() (Config, error) {
 		ReleaseURL:     peer("QITS_MAINTENANCE_TARGETS_RELEASE_URL", "release", ""),
 		GithostURL:     peer("QITS_MAINTENANCE_TARGETS_GITHOST_URL", "githost", ""),
 		DeploymentsURL: peer("QITS_MAINTENANCE_TARGETS_DEPLOYMENTS_URL", "deployments", ""),
-		SystemURL:      peer("QITS_MAINTENANCE_TARGETS_SYSTEM_URL", "system", ""),
 		NodesURL:       strings.TrimRight(envOr("QITS_MAINTENANCE_TARGETS_NODES_URL", landing("nodes")), "/"),
 		ArtifactsURL:   peer("QITS_MAINTENANCE_TARGETS_ARTIFACTS_URL", "registry", ""),
 
@@ -179,10 +177,8 @@ func Load() (Config, error) {
 		BumpPollInterval:     envDuration("QITS_MAINTENANCE_BUMP_POLL_INTERVAL", 15*time.Second),
 		BumpQuietHours:       strings.TrimSpace(os.Getenv("QITS_MAINTENANCE_BUMP_DISPATCH_QUIET_HOURS")),
 
-		// The node default is ubuntu-16gb-fsn1-1's MemTotal as qits-system
-		// reported it on 2026-12-20. It is not read from qits-system live:
-		// qits-system's golden masters record memoryTotalBytes only as null,
-		// which the Go contract kit cannot bind in a pact.
+		// The node default is ubuntu-16gb-fsn1-1's MemTotal read on
+		// 2026-12-20. It is a setting, not read from the node.
 		MemoryLimitNodeBytes:     envSize("QITS_MAINTENANCE_MEMORY_LIMIT_NODE_MEMORY", 16379617280),
 		MemoryLimitBudgetPercent: envInt("QITS_MAINTENANCE_MEMORY_LIMIT_BUDGET_PERCENT", 60),
 		MemoryLimitMaxBytes:      envSize("QITS_MAINTENANCE_MEMORY_LIMIT_MAX", 2048<<20),

@@ -20,6 +20,41 @@ const (
 	newAgent     = "2026.1223.6"
 )
 
+// A provider and its deployed consumer that have nothing to do with the nodes.
+const (
+	otherProvider = "qits-egress-service"
+	otherConsumer = "qits-other-service"
+)
+
+// newOtherFixture has otherConsumer deployed at newAgent, with two versions of
+// its pact against otherProvider.
+func newOtherFixture(t *testing.T) *fixture {
+	f := newFixture(t)
+	f.repo(otherConsumer, sp("p"), nil, "OK")
+	f.edges(otherConsumer, otherProvider)
+	f.deploy(otherConsumer, "qits-other", newAgent)
+	for _, ver := range []string{"2026.1129.1", "2026.1223.5"} {
+		f.seedPact(otherConsumer, otherProvider, ver, []row{
+			uiRow("other", "lease", "", "GET", "/egress/api/credentials", "getCredential", "a credential")})
+	}
+	f.releaseProviders(otherConsumer, newAgent, otherProvider)
+	return f
+}
+
+// servedPacts are the pacts a release of otherProvider is held to.
+func servedPacts(t *testing.T, f *fixture) map[string][]string {
+	t.Helper()
+	got, err := f.svc.Of(f.ctx, otherProvider)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]string{}
+	for _, p := range got.Pacts {
+		out[p.ConsumerRepository+"@"+p.PactVersion] = p.DeployedVersions
+	}
+	return out
+}
+
 type fakeAgents struct {
 	versions []string
 	err      error
@@ -43,7 +78,7 @@ func (f *fakeAgents) NodeAgentVersions(ctx context.Context) (map[string][]string
 // newAgentFixture has the control service deployed at newAgent, two versions of
 // its agent's pact, and another provider that must never notice any of it.
 func newAgentFixture(t *testing.T, agents *fakeAgents) (*fixture, *bytes.Buffer) {
-	f := newRunnerFixture(t, map[string][]string{goRunnerImage: {newAgent}})
+	f := newOtherFixture(t)
 	f.repo(nodesControl, sp("nodes"), nil, "OK")
 	f.edges(nodesControl, nodesControl)
 	f.deploy(nodesControl, "nodes-control", newAgent)
@@ -63,7 +98,7 @@ func newAgentFixture(t *testing.T, agents *fakeAgents) (*fixture, *bytes.Buffer)
 // other provider's must be there each time.
 func agentPacts(t *testing.T, f *fixture) map[string][]string {
 	t.Helper()
-	if got := servedPacts(t, f); !reflect.DeepEqual(got, map[string][]string{goRunner + "@2026.1223.5": {newAgent}}) {
+	if got := servedPacts(t, f); !reflect.DeepEqual(got, map[string][]string{otherConsumer + "@2026.1223.5": {newAgent}}) {
 		t.Fatalf("the other provider's pacts = %v", got)
 	}
 	got, err := f.svc.Of(f.ctx, nodesControl)
@@ -150,7 +185,7 @@ func TestAControlServiceThatHangsIsNotWaitedFor(t *testing.T) {
 // A platform without the project nodes: nobody publishes the image, so nobody
 // is asked and nothing is logged.
 func TestAPlatformWithoutNodesIsNotAsked(t *testing.T) {
-	f := newRunnerFixture(t, map[string][]string{goRunnerImage: {newAgent}})
+	f := newOtherFixture(t)
 	agents := &fakeAgents{err: errBoom}
 	var logged bytes.Buffer
 	f.svc.Agents, f.svc.Log = agents, slog.New(slog.NewTextHandler(&logged, nil))

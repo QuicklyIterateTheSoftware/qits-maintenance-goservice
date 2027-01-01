@@ -1,5 +1,5 @@
 // Package peers implements authenticated HTTP clients to all platform peer
-// services (deployments, githost, projects, release, system, artifacts/sboms,
+// services (deployments, githost, projects, release, artifacts/sboms,
 // and hosted/mirrored registries) using qits-integrations-golib/httpx.
 package peers
 
@@ -146,17 +146,11 @@ func (c *Client) ByApplication(ctx context.Context) (map[string][]string, error)
 	return out, nil
 }
 
-// --- deployedpacts.RunnerReader ----------------------------------------------
-
-// RunnerVersions reads GET /system/api/pins from qits-system: the runner
-// versions that run on a target or are pinned, by image.
-func (c *Client) RunnerVersions(ctx context.Context) (map[string][]string, error) {
-	return c.versionPins(ctx, "qits-system", c.Cfg.SystemURL, "/system/api/pins")
-}
+// --- deployedpacts.NodeAgentReader -------------------------------------------
 
 // NodeAgentVersions reads GET /nodes/api/pins from the nodes control service:
-// the versions of the agent that nodes last reported, by image, in the form of
-// qits-system's (qits-5155).
+// the versions of the agent that nodes last reported, by image
+// (qits-5155).
 func (c *Client) NodeAgentVersions(ctx context.Context) (map[string][]string, error) {
 	return c.versionPins(ctx, "the nodes control service", c.Cfg.NodesURL, "/nodes/api/pins")
 }

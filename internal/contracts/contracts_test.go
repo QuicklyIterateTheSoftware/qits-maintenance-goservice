@@ -39,7 +39,6 @@ import (
 	observabilitygoldenmasters "qits.wohlben.eu/qits-observability-golden-masters"
 	projectsgoldenmasters "qits.wohlben.eu/qits-projects-goservice-golden-masters"
 	releasegoldenmasters "qits.wohlben.eu/qits-release-golden-masters"
-	systemgoldenmasters "qits.wohlben.eu/qits-system-golden-masters"
 )
 
 func TestMain(m *testing.M) {
@@ -126,26 +125,6 @@ func deploymentsPact(t *testing.T) contracts.ConsumerPact {
 			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
 				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{DeploymentsURL: base}}
 				_, err := c.ByApplication(ctx)
-				return err
-			},
-		},
-	)
-}
-
-func systemPact(t *testing.T) contracts.ConsumerPact {
-	gm := contracts.MustReadGoldenMasters(t, systemgoldenmasters.FS, "qits-system-goservice")
-	return gm.Pact(t, "qits-maintenance-goservice", nil,
-		// The runner versions whose pacts count as deployed (qits-4737).
-		contracts.GoldenRow{
-			Trigger:     contracts.OnOperation("listDeployedPacts"),
-			State:       "targets with runner image pins exist",
-			OperationID: "listRunnerImagePins",
-			Client:      peersGetClient,
-			Consumes:    []string{"pins[*].image", "pins[*].version"},
-			AnyLength:   []string{"pins"}, // one per image and tag the targets keep
-			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
-				c := &peers.Client{HTTP: http.DefaultClient, Cfg: config.Config{SystemURL: base}}
-				_, err := c.RunnerVersions(ctx)
 				return err
 			},
 		},
@@ -728,7 +707,6 @@ func ownPacts(t *testing.T) []contracts.ConsumerPact {
 		}),
 		deploymentsPact(t),
 		githostPact(t),
-		systemPact(t),
 		nodesControlPact(t),
 		projectsPact(t),
 		observabilityPact(t),

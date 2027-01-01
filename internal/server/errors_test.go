@@ -24,7 +24,6 @@ func TestInventoryStatus(t *testing.T) {
 		{"empty inventory", &inventory.DomainError{Kind: inventory.ErrEmptyInventory, Message: "empty"}, http.StatusServiceUnavailable},
 		{"empty image keep-set", &inventory.DomainError{Kind: inventory.ErrEmptyImageKeepSet, Message: "no images"}, http.StatusServiceUnavailable},
 		{"deployments unanswered", fmt.Errorf("wrapped: %w", inventory.ErrDeploymentsUnanswered), http.StatusServiceUnavailable},
-		{"system unanswered", &deployedpacts.DomainError{Kind: deployedpacts.ErrSystemDown, Message: "system 502"}, http.StatusServiceUnavailable},
 		{"unrecorded deployment", &inventory.DomainError{Kind: inventory.ErrUnrecordedDeployment, Message: "unrecorded"}, http.StatusServiceUnavailable},
 		{"release unanswered", &inventory.DomainError{Kind: inventory.ErrReleaseUnanswered, Message: "release 502"}, http.StatusServiceUnavailable},
 		{"open fold unread", &inventory.DomainError{Kind: inventory.ErrFoldUnread, Message: "fold 404"}, http.StatusServiceUnavailable},
@@ -45,7 +44,6 @@ func TestPactsStatus(t *testing.T) {
 		{"bad request", &deployedpacts.DomainError{Kind: deployedpacts.ErrBadRequest, Message: "provider is required"}, http.StatusBadRequest},
 		{"jar unreadable", &deployedpacts.DomainError{Kind: deployedpacts.ErrPactJarUnreadable, Message: "could not read jar"}, http.StatusBadGateway},
 		{"deployments down", &deployedpacts.DomainError{Kind: deployedpacts.ErrDeploymentsDown, Message: "deployments 502"}, http.StatusServiceUnavailable},
-		{"system down", &deployedpacts.DomainError{Kind: deployedpacts.ErrSystemDown, Message: "system 502"}, http.StatusServiceUnavailable},
 		{"anything else", errors.New("boom"), 0},
 	} {
 		if got := pactsStatus(c.err); got != c.status {
