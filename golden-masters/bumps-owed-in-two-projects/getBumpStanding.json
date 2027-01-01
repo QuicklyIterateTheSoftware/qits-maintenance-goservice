@@ -1,8 +1,9 @@
 {
   "outcome": "DISPATCH",
-  "summary": "the next 2 bumps are contract-javalib, contract-service (5 of 5 release request(s) free for bumps)",
+  "summary": "the next 2 bumps are contract-javalib (4000 MB), contract-service (4000 MB) (20000 MB free across 1 node(s))",
   "capacity": 5,
   "free": 5,
+  "freeMb": 20000,
   "ciQueued": 0,
   "owed": 1,
   "held": 0,
@@ -10,7 +11,8 @@
     {
       "repository": "contract-service",
       "cycleBroken": false,
-      "blockedBy": []
+      "blockedBy": [],
+      "memoryMb": 4000
     }
   ],
   "standing": [

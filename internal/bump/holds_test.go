@@ -73,7 +73,7 @@ func TestHeldDependenciesAreNotDispatched(t *testing.T) {
 
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	if _, err := newDispatcher(e, rel, slots(4), &now).Tick(context.Background()); err != nil {
+	if _, err := newDispatcher(e, rel, roomMB(16000), &now).Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"cat-app eu.wohlben.qits:free-lib 2026.1210.1"}
@@ -106,7 +106,7 @@ func TestSharedPropertiesAreDispatchedAtTheCommonVersion(t *testing.T) {
 		e := seed(t)
 		rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 		now := noon
-		d := newDispatcher(e, rel, slots(4), &now)
+		d := newDispatcher(e, rel, roomMB(16000), &now)
 		d.Published = fakePublished{
 			api:    {"2026.1201.1", "2026.1205.1", "2026.1210.1"},
 			client: {"2026.1201.1"},
@@ -123,7 +123,7 @@ func TestSharedPropertiesAreDispatchedAtTheCommonVersion(t *testing.T) {
 		e := seed(t)
 		rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 		now := noon
-		d := newDispatcher(e, rel, slots(4), &now)
+		d := newDispatcher(e, rel, roomMB(16000), &now)
 		d.Published = fakePublished{
 			api:    {"2026.1201.1", "2026.1205.1", "2026.1210.1"},
 			client: {"2026.1201.1", "2026.1205.1", "2026.1211.1-SNAPSHOT"},

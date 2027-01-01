@@ -171,10 +171,21 @@ func (s *scripted) AskBump(_ context.Context, repoID, br string, changes []pendi
 	return s.askAns
 }
 
-func slots(free ...int) fixedRoom {
-	r := fixedRoom{Readable: true, CIQueued: 2}
-	for _, f := range free {
-		r.Targets = append(r.Targets, bump.TargetInfo{Name: "node", AtMost: 4, Fits: f, Running: 1})
+func roomMB(freeMB ...int) fixedRoom {
+	r := fixedRoom{Readable: true, CIQueued: 2, TypicalMB: 4000, BeginMB: 2048}
+	for _, mb := range freeMB {
+		t := bump.TargetInfo{
+			Name:          "node",
+			TakesRequests: mb > 0,
+			AtMost:        max(4, (mb+3999)/4000),
+			Fits:          mb / 4000,
+			Running:       1,
+			FreeMB:        mb,
+		}
+		if mb <= 0 {
+			t.Reason = "FULL"
+		}
+		r.Targets = append(r.Targets, t)
 	}
 	return r
 }
@@ -245,25 +256,25 @@ func TestStandingOutcomes(t *testing.T) {
 					{Name: "ws-proof", Reason: "UNKNOWN", Running: 2},
 				}}
 			},
-			outcome: "NO_SLOTS", summary: "no node takes a release request (laptop: AWAY, ws-proof: UNKNOWN); nothing may be dispatched", capacity: iptr(0), free: iptr(0), ciQueued: iptr(1)},
+			outcome: "NO_NODES", summary: "no node takes a release request (laptop: AWAY, ws-proof: UNKNOWN); nothing may be dispatched", capacity: iptr(0), free: iptr(0), ciQueued: iptr(1)},
 		// Every node is full or overloaded, whichever home it has (qits-5764).
 		{name: "no node has room for one more", owe: true,
 			mutate: func(_ *estate, d *bump.Dispatcher) {
-				d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
+				d.CIRoom = fixedRoom{Readable: true, TypicalMB: 4000, BeginMB: 2048, Targets: []bump.TargetInfo{
 					{Name: "laptop", Reason: "FULL", AtMost: 3, Running: 3}, {Name: "ws-proof", Reason: "BUSY", AtMost: 5, Running: 1}}}
 			},
-			outcome: "CI_BUSY", summary: "no release room is free for a bump: the nodes take 0 more of 8 release request(s) at once (4 running), and 0 bump request(s) opened wait for a node", capacity: iptr(8), free: iptr(0), ciQueued: iptr(0)},
-		{name: "two idle nodes that each fit one", owe: true,
+			outcome: "CI_BUSY", summary: "no release memory is free for a bump: 0 MB free across nodes (4 running), and 0 unplaced bump request(s) wait for a node", capacity: iptr(8), free: iptr(0), ciQueued: iptr(0)},
+		{name: "two idle nodes that each have free memory", owe: true,
 			mutate: func(_ *estate, d *bump.Dispatcher) {
-				d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
-					{Name: "laptop", AtMost: 2, Fits: 1, Running: 0},
-					{Name: "ws-proof", AtMost: 2, Fits: 1, Running: 0},
+				d.CIRoom = fixedRoom{Readable: true, TypicalMB: 4000, BeginMB: 2048, Targets: []bump.TargetInfo{
+					{Name: "laptop", TakesRequests: true, AtMost: 2, Fits: 1, Running: 0, FreeMB: 4000},
+					{Name: "ws-proof", TakesRequests: true, AtMost: 2, Fits: 1, Running: 0, FreeMB: 4000},
 				}}
 			},
-			outcome: "DISPATCH", summary: "the next bump is app (2 of 4 release request(s) free for bumps)",
+			outcome: "DISPATCH", summary: "the next bump is app (4000 MB) (8000 MB free across 2 node(s))",
 			capacity: iptr(4), free: iptr(2), ciQueued: iptr(0), picks: []string{"app"}},
-		{name: "dispatch", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.CIRoom = slots(2) },
-			outcome: "DISPATCH", summary: "the next bump is app (2 of 4 release request(s) free for bumps)",
+		{name: "dispatch", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.CIRoom = roomMB(8000) },
+			outcome: "DISPATCH", summary: "the next bump is app (4000 MB) (8000 MB free across 1 node(s))",
 			capacity: iptr(4), free: iptr(2), ciQueued: iptr(2), picks: []string{"app"}},
 	}
 	for _, c := range cases {
@@ -273,7 +284,7 @@ func TestStandingOutcomes(t *testing.T) {
 				e.owes("app")
 			}
 			now := noon
-			d := newDispatcher(e, nil, slots(4), &now)
+			d := newDispatcher(e, nil, roomMB(16000), &now)
 			if c.mutate != nil {
 				c.mutate(e, d)
 			}
@@ -343,13 +354,13 @@ func TestStandingDispatchesSeveralAndBreaksACycle(t *testing.T) {
 	e.produces("y", "y-out")
 
 	now := noon
-	d := newDispatcher(e, nil, slots(9), &now)
+	d := newDispatcher(e, nil, roomMB(36000), &now)
 	s := standing(t, d)
 	want := map[string]string{"lib-a": "READY", "lib-b": "READY", "app": "BLOCKED", "x": "CYCLE", "y": "CYCLE"}
 	if got := reasons(s); !reflect.DeepEqual(got, want) {
 		t.Fatalf("standing = %v, want %v", got, want)
 	}
-	if s.Outcome != "DISPATCH" || len(s.Picks) != 3 || !strings.HasPrefix(s.Summary, "the next 3 bumps are lib-a, lib-b, x (breaking a cycle, it waits on y)") {
+	if s.Outcome != "DISPATCH" || len(s.Picks) != 3 || !strings.HasPrefix(s.Summary, "the next 3 bumps are lib-a (4000 MB), lib-b (4000 MB), x (4000 MB, breaking a cycle, it waits on y)") {
 		t.Fatalf("standing = %s %q %+v", s.Outcome, s.Summary, s.Picks)
 	}
 	if p := s.Picks[2]; !p.CycleBroken || !reflect.DeepEqual(p.BlockedBy, []string{"y"}) {
@@ -388,7 +399,7 @@ func TestStandingOrderAndExclusions(t *testing.T) {
 	}
 
 	now := noon
-	s := standing(t, newDispatcher(e, nil, slots(0), &now))
+	s := standing(t, newDispatcher(e, nil, roomMB(0), &now))
 	// Never dispatched counts as dispatched longest ago.
 	want := []string{"z-reoffered", "owed-long", "owed-short", "c-never-owed", "d-never-owed", "b-dispatched-earlier", "a-dispatched-later"}
 	if got := repoOrder(s); !reflect.DeepEqual(got, want) {
@@ -413,7 +424,7 @@ func TestTickOpensMainOnlyRequests(t *testing.T) {
 	e.repo("settled", owedSince(noon.Add(-time.Hour)))
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	d := newDispatcher(e, rel, slots(5), &now)
+	d := newDispatcher(e, rel, roomMB(20000), &now)
 
 	opened, err := d.Tick(ctx)
 	if err != nil {
@@ -468,7 +479,7 @@ func TestTickRetryAndRefusal(t *testing.T) {
 	e.owes("app", catalog("cat-app"))
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "RETRY"}}
 	now := noon
-	d := newDispatcher(e, rel, slots(3), &now)
+	d := newDispatcher(e, rel, roomMB(12000), &now)
 	d.Cfg.BumpRefusalTTL = time.Hour
 
 	if opened, err := d.Tick(ctx); err != nil || len(opened) != 0 || len(rel.opens) != 1 {
@@ -510,7 +521,7 @@ func TestTickWithoutReleases(t *testing.T) {
 	e := newEstate(t)
 	e.owes("app", catalog("cat-app"))
 	now := noon
-	opened, err := newDispatcher(e, nil, slots(3), &now).Tick(context.Background())
+	opened, err := newDispatcher(e, nil, roomMB(12000), &now).Tick(context.Background())
 	if err != nil || opened != nil {
 		t.Fatalf("opened %v err %v", opened, err)
 	}
@@ -600,7 +611,7 @@ func TestHeld(t *testing.T) {
 				c.setup(e, rel)
 			}
 			now := noon
-			d := newDispatcher(e, rel, slots(2), &now)
+			d := newDispatcher(e, rel, roomMB(8000), &now)
 			d.Cfg.BumpNothingFoundHold = c.hold
 			s := standing(t, d)
 			if got := s.Held == 1; got != c.held {
@@ -628,9 +639,9 @@ func TestUnplacedBumpsTakeTheRoom(t *testing.T) {
 		"cat-joined":  {Readable: true, Requests: []bump.ListedRequest{{ID: "someone-elses", Open: true}, {ID: "unknown", Open: true}}},
 	}}
 	now := noon
-	d := newDispatcher(e, rel, slots(1), &now)
+	d := newDispatcher(e, rel, roomMB(4000), &now)
 	s := standing(t, d)
-	if s.Outcome != "CI_BUSY" || !strings.Contains(s.Summary, "and 1 bump request(s) opened wait for a node") {
+	if s.Outcome != "CI_BUSY" || !strings.Contains(s.Summary, "and 1 unplaced bump request(s) wait for a node") {
 		t.Fatalf("standing = %s %q", s.Outcome, s.Summary)
 	}
 
@@ -659,7 +670,7 @@ func TestInlineAskOutcomes(t *testing.T) {
 			"cat-app": {Readable: true, Requests: []bump.ListedRequest{{ID: "closed"}, {ID: "open-1", Open: true, Placed: true}}},
 		}}
 		now := noon
-		d := newDispatcher(e, rel, slots(0), &now)
+		d := newDispatcher(e, rel, roomMB(0), &now)
 		return e, rel, d
 	}
 
@@ -734,7 +745,7 @@ func TestStoreFailures(t *testing.T) {
 				t.Fatal(err)
 			}
 			now := noon
-			d := newDispatcher(e, &scripted{}, slots(2), &now)
+			d := newDispatcher(e, &scripted{}, roomMB(8000), &now)
 			if _, err := d.Standing(context.Background()); err == nil {
 				t.Fatal("Standing: want an error")
 			}
@@ -748,7 +759,7 @@ func TestStoreFailures(t *testing.T) {
 // The dispatcher's clock defaults to the wall clock.
 func TestRoomOnTheWallClock(t *testing.T) {
 	e := newEstate(t)
-	d := &bump.Dispatcher{Q: e.q, CIRoom: slots(0)}
+	d := &bump.Dispatcher{Q: e.q, CIRoom: roomMB(0)}
 	if ok, why := d.Room(context.Background()); ok || !strings.Contains(why, "no release room is free") {
 		t.Fatalf("room = %v %q", ok, why)
 	}

@@ -144,7 +144,7 @@ components:
             type: string
     BumpStandingDto:
       type: object
-      required: [outcome, summary, capacity, free, ciQueued, owed, held, picks, standing, refused]
+      required: [outcome, summary, capacity, free, freeMb, ciQueued, owed, held, picks, standing, refused]
       properties:
         outcome:
           type: string
@@ -154,6 +154,9 @@ components:
           type: [integer, "null"]
           format: int32
         free:
+          type: [integer, "null"]
+          format: int32
+        freeMb:
           type: [integer, "null"]
           format: int32
         ciQueued:
@@ -928,7 +931,7 @@ components:
           format: date-time
     StandingPickDto:
       type: object
-      required: [repository, cycleBroken, blockedBy]
+      required: [repository, cycleBroken, blockedBy, memoryMb]
       properties:
         repository:
           type: string
@@ -938,6 +941,9 @@ components:
           type: array
           items:
             type: string
+        memoryMb:
+          type: integer
+          format: int32
     StartScanRequest:
       type: object
       properties:

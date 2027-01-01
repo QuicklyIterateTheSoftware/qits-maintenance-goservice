@@ -72,7 +72,7 @@ type OpenFolds struct {
 	// Wait is FoldWait when zero.
 	Wait time.Duration
 
-	slots chan struct{}
+	sem   chan struct{}
 	mu    sync.Mutex
 	reads map[foldKey]*foldRead
 }
@@ -96,7 +96,7 @@ type openFold struct {
 // NewOpenFolds makes an OpenFolds that has read nothing yet.
 func NewOpenFolds(requests ReleaseRequestSource, reader FoldReader) *OpenFolds {
 	return &OpenFolds{Requests: requests, Reader: reader,
-		slots: make(chan struct{}, foldReaders), reads: map[foldKey]*foldRead{}}
+		sem: make(chan struct{}, foldReaders), reads: map[foldKey]*foldRead{}}
 }
 
 // read is every open request of projects that has a fold, with its pins, or the
@@ -224,8 +224,8 @@ func (o *OpenFolds) start(ctx context.Context, folds []openFold) []*foldRead {
 
 // run reads one fold. A failed read is forgotten, so the next answer asks again.
 func (o *OpenFolds) run(ctx context.Context, key foldKey, read *foldRead) {
-	o.slots <- struct{}{}
-	defer func() { <-o.slots }()
+	o.sem <- struct{}{}
+	defer func() { <-o.sem }()
 	ctx, cancel := context.WithTimeout(ctx, foldReadLimit)
 	defer cancel()
 	read.pins, read.err = o.fold(ctx, key)

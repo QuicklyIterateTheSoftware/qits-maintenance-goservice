@@ -25,8 +25,8 @@ func bJProducers(cs []bump.Candidate) map[string]string {
 }
 
 // TestJavaBumpOrder ports the Java BumpOrderTest scenarios that TestNextUpTo
-// does not already state: which owed repositories go next for a number of
-// free slots, and which one, if any, breaks a knot.
+// does not already state: which owed repositories go next for a given
+// dispatch limit, and which one, if any, breaks a knot.
 func TestJavaBumpOrder(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -47,13 +47,13 @@ func TestJavaBumpOrder(t *testing.T) {
 		{name: "everything held dispatches nothing",
 			candidates: []bump.Candidate{cand("a", true), cand("b", true, "a-lib")},
 			limit:      3, want: []string{}},
-		{name: "a cycle breaks once even with many free slots",
+		{name: "a cycle breaks once even with a large limit",
 			candidates: []bump.Candidate{cand("a", false, "b-lib"), cand("b", false, "a-lib")},
 			limit:      5, want: []string{"a"}, cycleBreak: "a"},
-		{name: "a cycle through a held candidate is not broken whatever the slots",
+		{name: "a cycle through a held candidate is not broken whatever the limit",
 			candidates: []bump.Candidate{cand("a", false, "b-lib"), cand("b", false, "d-lib"), cand("d", true, "a-lib")},
 			limit:      10, want: []string{}},
-		{name: "one slot is exactly next",
+		{name: "limit of one is exactly next",
 			candidates: []bump.Candidate{cand("a", false), cand("b", false)},
 			limit:      1, want: []string{"a"}},
 		{name: "a knot is broken beside ready work when there is room left",
@@ -62,10 +62,10 @@ func TestJavaBumpOrder(t *testing.T) {
 		{name: "ready work that fills the room leaves no break",
 			candidates: []bump.Candidate{cand("r1", false), cand("r2", false), cand("a", false, "b-lib"), cand("b", false, "a-lib")},
 			limit:      2, want: []string{"r1", "r2"}},
-		{name: "one slot prefers ready work",
+		{name: "limit of one prefers ready work",
 			candidates: []bump.Candidate{cand("a", false, "b-lib"), cand("b", false, "a-lib"), cand("r", false)},
 			limit:      1, want: []string{"r"}},
-		{name: "one slot still breaks a knot alone",
+		{name: "limit of one still breaks a knot alone",
 			candidates: []bump.Candidate{cand("a", false, "b-lib"), cand("b", false, "a-lib")},
 			limit:      1, want: []string{"a"}, cycleBreak: "a"},
 		{name: "a candidate waiting only on a held one is never picked",
@@ -155,7 +155,7 @@ func TestJavaBumpQuietHours_AQuietHourOpensNothingAndSaysWhy(t *testing.T) {
 	e.owes("app", catalog("cat-app"))
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	d := newDispatcher(e, rel, slots(4), &now)
+	d := newDispatcher(e, rel, roomMB(16000), &now)
 	d.Cfg.BumpQuietHours = "11:00-13:00"
 	if opened, err := d.Tick(context.Background()); err != nil || len(opened) != 0 || len(rel.opens) != 0 {
 		t.Fatalf("quiet tick opened %v (%d asks), %v", opened, len(rel.opens), err)
@@ -171,7 +171,13 @@ func TestJavaBumpQuietHours_AQuietHourOpensNothingAndSaysWhy(t *testing.T) {
 // fits across all release nodes, with no per-node reserve.
 func TestJavaSystemTarget(t *testing.T) {
 	node := func(atOnce, free, running int) bump.TargetInfo {
-		return bump.TargetInfo{AtMost: atOnce, Fits: free, Running: running}
+		return bump.TargetInfo{
+			TakesRequests: free > 0 && atOnce > 0,
+			AtMost:        atOnce,
+			Fits:          free,
+			Running:       running,
+			FreeMB:        free * 4000,
+		}
 	}
 	cases := []struct {
 		name    string
@@ -179,8 +185,8 @@ func TestJavaSystemTarget(t *testing.T) {
 		outcome string
 		free    int
 	}{
-		{"a target without release memory offers no room", []bump.TargetInfo{{Reason: "NOT_OFFERED"}}, "NO_SLOTS", 0},
-		{"zero total offers no room even with a cap", []bump.TargetInfo{node(0, 3, 0)}, "NO_SLOTS", 0},
+		{"a target without release memory offers no room", []bump.TargetInfo{{Reason: "NOT_OFFERED"}}, "NO_NODES", 0},
+		{"zero total offers no room even with a cap", []bump.TargetInfo{node(0, 3, 0)}, "NO_NODES", 0},
 		{"a full node is busy", []bump.TargetInfo{node(6, 0, 6)}, "CI_BUSY", 0},
 		{"the room is what qits-release answers", []bump.TargetInfo{node(6, 2, 1)}, "DISPATCH", 2},
 		{"a node with three of six requests provisioned takes three bumps", []bump.TargetInfo{node(6, 3, 3)}, "DISPATCH", 3},
@@ -206,7 +212,7 @@ func TestJavaSystemTarget(t *testing.T) {
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			now := noon
-			d := newDispatcher(e, nil, fixedRoom{Readable: true, Targets: c.targets}, &now)
+			d := newDispatcher(e, nil, fixedRoom{Readable: true, TypicalMB: 4000, BeginMB: 2048, Targets: c.targets}, &now)
 			s := standing(t, d)
 			if s.Outcome != c.outcome || s.Free == nil || int(*s.Free) != c.free {
 				t.Fatalf("standing = %s free %v %q, want %s free %d", s.Outcome, deref(s.Free), s.Summary, c.outcome, c.free)
@@ -225,7 +231,7 @@ func TestJavaBumpDispatch_NothingIsOpenedWhenNothingIsOwed(t *testing.T) {
 	e.repo("current", catalog("cat-current"))
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	opened, err := newDispatcher(e, rel, slots(4), &now).Tick(context.Background())
+	opened, err := newDispatcher(e, rel, roomMB(16000), &now).Tick(context.Background())
 	if err != nil || len(opened) != 0 || len(rel.opens) != 0 || len(rel.asks) != 0 {
 		t.Fatalf("opened %v, opens %d asks %d, %v", opened, len(rel.opens), len(rel.asks), err)
 	}
@@ -243,7 +249,7 @@ func TestJavaBumpDispatch_AnEndedRequestLeavesTheBumpToAMainOnlyRequest(t *testi
 				"cat-app": {Readable: true, Requests: []bump.ListedRequest{{ID: "persons", State: state}}},
 			}}
 			now := noon
-			opened, err := newDispatcher(e, rel, slots(4), &now).Tick(context.Background())
+			opened, err := newDispatcher(e, rel, roomMB(16000), &now).Tick(context.Background())
 			if err != nil || len(opened) != 1 || len(rel.opens) != 1 || len(rel.asks) != 0 {
 				t.Fatalf("opened %v, opens %d asks %d, %v", opened, len(rel.opens), len(rel.asks), err)
 			}
@@ -264,7 +270,7 @@ func TestJavaBumpDispatch_RepositoryStatus(t *testing.T) {
 	e.owes("gone", status("UNREACHABLE"))
 	e.owes("broken", status("CONFIG_ERROR"))
 	now := noon
-	s := standing(t, newDispatcher(e, nil, slots(5), &now))
+	s := standing(t, newDispatcher(e, nil, roomMB(20000), &now))
 	if got, want := reasons(s), map[string]string{"app": "READY", "gone": "READY"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("standing = %v, want %v", got, want)
 	}
@@ -290,7 +296,7 @@ func TestJavaBumpDispatch_Ordering(t *testing.T) {
 		e.owes("long-ago", owedSince(noon.Add(-time.Hour)))
 		e.dispatched("long-ago", noon.Add(-100*time.Hour))
 		now := noon
-		if got := repoOrder(standing(t, newDispatcher(e, nil, slots(0), &now))); !reflect.DeepEqual(got, []string{"recent", "long-ago"}) {
+		if got := repoOrder(standing(t, newDispatcher(e, nil, roomMB(0), &now))); !reflect.DeepEqual(got, []string{"recent", "long-ago"}) {
 			t.Fatalf("order = %v", got)
 		}
 	})
@@ -305,7 +311,7 @@ func TestJavaBumpDispatch_Ordering(t *testing.T) {
 		e.owes("z-never")
 		now := noon
 		want := []string{"b-asked", "z-never", "a-reached"}
-		if got := repoOrder(standing(t, newDispatcher(e, nil, slots(0), &now))); !reflect.DeepEqual(got, want) {
+		if got := repoOrder(standing(t, newDispatcher(e, nil, roomMB(0), &now))); !reflect.DeepEqual(got, want) {
 			t.Fatalf("order = %v, want %v", got, want)
 		}
 	})
@@ -316,7 +322,7 @@ func TestJavaBumpDispatch_Ordering(t *testing.T) {
 		e.owes("lib")
 		e.produces("lib", "lib-out")
 		now := noon
-		s := standing(t, newDispatcher(e, nil, slots(5), &now))
+		s := standing(t, newDispatcher(e, nil, roomMB(20000), &now))
 		if got := repoOrder(s); got[0] != "app" {
 			t.Fatalf("order = %v", got)
 		}
@@ -340,7 +346,7 @@ func TestJavaBumpDispatch_HeldStamps(t *testing.T) {
 		"cat-held": open, "cat-stamped": open,
 	}}
 	now := noon
-	if _, err := newDispatcher(e, rel, slots(4), &now).Tick(context.Background()); err != nil {
+	if _, err := newDispatcher(e, rel, roomMB(16000), &now).Tick(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if r := e.repository("held"); r.OwedSince != nil {
@@ -366,7 +372,7 @@ func TestJavaBumpDispatch_AReofferIsStillHeldByAnOpenRequest(t *testing.T) {
 		"cat-app": {Readable: true, Requests: []bump.ListedRequest{{ID: "open", State: "FOLDED", Open: true}}},
 	}}
 	now := noon
-	if got := reasons(standing(t, newDispatcher(e, rel, slots(4), &now))); got["app"] != "HELD" {
+	if got := reasons(standing(t, newDispatcher(e, rel, roomMB(16000), &now))); got["app"] != "HELD" {
 		t.Fatalf("standing = %v", got)
 	}
 }
@@ -383,7 +389,7 @@ func TestJavaBumpDispatch_TheStandingDoorShowsTheDecisionAndSendsNothing(t *test
 			"cat-held": {Readable: true, Requests: []bump.ListedRequest{{ID: "open", State: "PENDING", Open: true}}},
 		}}
 	now := noon
-	s := standing(t, newDispatcher(e, rel, slots(4), &now))
+	s := standing(t, newDispatcher(e, rel, roomMB(16000), &now))
 	if s.Outcome != "DISPATCH" || s.Owed != 2 || s.Held != 1 || len(s.Picks) != 1 || s.Picks[0].Repository != "app" {
 		t.Fatalf("standing = %+v", s)
 	}
@@ -445,7 +451,7 @@ func TestJavaBumpDispatch_Withdrawals(t *testing.T) {
 			e.owes("app", catalog("cat-app"))
 			rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}, listings: map[string]bump.RequestListing{}}
 			now := noon.Add(-8 * time.Hour)
-			d := newDispatcher(e, rel, slots(4), &now)
+			d := newDispatcher(e, rel, roomMB(16000), &now)
 			id := onlyOpened(t, d)
 			now = noon
 			e.withdraw(id, c.reason, noon.Add(-c.ago))
@@ -487,7 +493,7 @@ func TestJavaBumpDispatch_MainHead(t *testing.T) {
 		e.owes("app", catalog("cat-app"), scannedAt("aa11"))
 		rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}, listings: map[string]bump.RequestListing{}}
 		now := noon
-		d := newDispatcher(e, rel, slots(4), &now)
+		d := newDispatcher(e, rel, roomMB(16000), &now)
 		d.Main, d.Rescan = m, m
 		return d, rel, &now
 	}

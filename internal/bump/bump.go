@@ -37,29 +37,48 @@ type (
 // --- External peer interfaces for BumpDispatcher -----------------------------
 
 // TargetInfo is what qits-release says of one node and its release requests, in
-// whichever home their containers are (qits-5764).
+// whichever home their containers are (qits-5764, qits-6127).
 type TargetInfo struct {
 	Name string
 	// Reason is why it takes no more now, "" while it does.
-	Reason string
+	Reason        string
+	TakesRequests bool
 	// AtMost is about how many it has room for at once, 0 while it takes none
-	// however few run; Fits how many more it takes now, and Running how many it has.
+	// however few run; Fits how many more it takes now, Running how many it has,
+	// and FreeMB how many MiB remain free for new release requests now.
 	AtMost  int
 	Fits    int
 	Running int
+	FreeMB  int
 }
 
 // CIRoomReading is qits-release's answer which nodes take release requests.
 type CIRoomReading struct {
-	Readable bool
-	Error    string
-	CIQueued int
-	Targets  []TargetInfo
+	Readable  bool
+	Error     string
+	CIQueued  int
+	TypicalMB int
+	BeginMB   int
+	Targets   []TargetInfo
 }
 
 // CIRoomReader asks qits-release for the room.
 type CIRoomReader interface {
 	ReadCIRoom(ctx context.Context) CIRoomReading
+}
+
+// BuildMemoryReading is qits-release's answer of learned historical build-stage
+// memory (MiB) per repository, plus the estate-wide typical fallback.
+type BuildMemoryReading struct {
+	Readable  bool
+	Error     string
+	TypicalMB int
+	ByRepoID  map[string]int
+}
+
+// BuildMemoryReader asks qits-release for learned per-repository build memory.
+type BuildMemoryReader interface {
+	ReadBuildMemory(ctx context.Context) BuildMemoryReading
 }
 
 // ListedRequest is one release request returned by qits-release for a repository.
@@ -102,6 +121,7 @@ type ReleaseClient interface {
 // Candidate is one repository with a bump to make.
 type Candidate struct {
 	Repository string
+	CatalogID  string
 	Group      string
 	Changes    []pending.Change
 	Held       bool
@@ -143,6 +163,162 @@ type Pick struct {
 	Candidate   Candidate
 	BlockedBy   []string
 	CycleBroken bool
+	MemoryMB    int
+}
+
+// PackResult is what PackBumps selected across available node memory.
+type PackResult struct {
+	Picks           []Pick
+	Remaining       []int
+	ReadyCount      int
+	HasBreakable    bool
+	SmallestFitNeed int
+}
+
+// PackBumps packs owed candidates largest-memory first across nodes using
+// Best-Fit Decreasing (BFD), respecting upstream-first dependency ordering and
+// breaking at most one cycle when room remains (qits-6127). A node fits a
+// candidate when rem >= max(needMB, beginMB), deducting needMB from rem.
+func PackBumps(candidates []Candidate, producers map[string]string, nodeFreeMB []int, beginMB int, estimateMB func(Candidate) int) PackResult {
+	candidates = owedOf(candidates)
+	rem := slices.Clone(nodeFreeMB)
+	if len(candidates) == 0 {
+		return PackResult{Remaining: rem}
+	}
+	owed := make(map[string]bool, len(candidates))
+	held := make(map[string]bool)
+	for _, c := range candidates {
+		owed[c.Repository] = true
+		if c.Held {
+			held[c.Repository] = true
+		}
+	}
+	blockers := computeBlockers(candidates, owed, producers)
+
+	var ready, freeBlocked []Candidate
+	for _, c := range candidates {
+		if c.Held {
+			continue
+		}
+		if len(blockers[c.Repository]) == 0 {
+			ready = append(ready, c)
+		} else {
+			freeBlocked = append(freeBlocked, c)
+		}
+	}
+
+	est := func(c Candidate) int {
+		mb := defaultTypicalMB
+		if estimateMB != nil {
+			mb = estimateMB(c)
+		}
+		if mb < 1 {
+			return 1
+		}
+		return mb
+	}
+
+	// Largest-memory first; stable sort preserves assess tie-breaking.
+	slices.SortStableFunc(ready, func(a, b Candidate) int {
+		return est(b) - est(a)
+	})
+
+	var picks []Pick
+	smallestNeed := 0
+	for _, c := range ready {
+		need := est(c)
+		if smallestNeed == 0 || need < smallestNeed {
+			smallestNeed = need
+		}
+		if idx := bestFitNode(rem, need, beginMB); idx >= 0 {
+			rem[idx] -= need
+			picks = append(picks, Pick{
+				Candidate:   c,
+				BlockedBy:   []string{},
+				CycleBroken: false,
+				MemoryMB:    need,
+			})
+		}
+	}
+
+	hasBreakable := false
+	if len(freeBlocked) > 0 {
+		if brk, ok := findCycleBreak(candidates, freeBlocked, blockers, held); ok {
+			hasBreakable = true
+			need := est(brk.Candidate)
+			if smallestNeed == 0 || need < smallestNeed {
+				smallestNeed = need
+			}
+			if idx := bestFitNode(rem, need, beginMB); idx >= 0 {
+				rem[idx] -= need
+				brk.MemoryMB = need
+				picks = append(picks, brk)
+			}
+		}
+	}
+
+	return PackResult{
+		Picks:           picks,
+		Remaining:       rem,
+		ReadyCount:      len(ready),
+		HasBreakable:    hasBreakable,
+		SmallestFitNeed: smallestNeed,
+	}
+}
+
+// bestFitNode returns the index of the node with the smallest remaining memory
+// that satisfies rem >= max(needMB, beginMB), or -1 if none fits.
+func bestFitNode(rem []int, needMB, beginMB int) int {
+	floor := max(needMB, beginMB)
+	best := -1
+	for i, r := range rem {
+		if r >= floor && (best < 0 || r < rem[best]) {
+			best = i
+		}
+	}
+	return best
+}
+
+// deductUnplaced virtually places open, unplaced bump requests onto nodeFreeMB
+// largest-first using Best-Fit Decreasing. When no single node fits an unplaced
+// bump, its memory is deducted from the node with the largest remaining memory,
+// clamped to 0.
+func deductUnplaced(nodeFreeMB, unplacedMB []int, beginMB int) []int {
+	rem := slices.Clone(nodeFreeMB)
+	if len(rem) == 0 || len(unplacedMB) == 0 {
+		return rem
+	}
+	sorted := slices.Clone(unplacedMB)
+	slices.SortFunc(sorted, func(a, b int) int { return b - a })
+	for _, mb := range sorted {
+		if mb <= 0 {
+			continue
+		}
+		if idx := bestFitNode(rem, mb, beginMB); idx >= 0 {
+			rem[idx] -= mb
+			continue
+		}
+		largest := 0
+		for i := 1; i < len(rem); i++ {
+			if rem[i] > rem[largest] {
+				largest = i
+			}
+		}
+		rem[largest] = max(0, rem[largest]-mb)
+	}
+	return rem
+}
+
+// targetFreeMB returns a node's free MiB for new release requests, supporting
+// fallback to Fits * typicalMB only when an older provider omits freeMb.
+func targetFreeMB(t TargetInfo, typicalMB int) int {
+	if t.TakesRequests && t.FreeMB > 0 {
+		return t.FreeMB
+	}
+	if t.FreeMB == 0 && t.AtMost > 0 && t.Fits > 0 {
+		return t.Fits * typicalMB
+	}
+	return 0
 }
 
 // OrderedStanding is one candidate's standing classification (READY, HELD, BLOCKED, CYCLE, NEXT_RELEASE).
@@ -390,15 +566,28 @@ type seenListing struct {
 	at      time.Time
 }
 
+type seenBuildMemory struct {
+	reading BuildMemoryReading
+	at      time.Time
+	set     bool
+}
+
+const (
+	buildMemoryTTL   = 2 * time.Minute
+	defaultTypicalMB = 4000
+	defaultBeginMB   = 2048
+)
+
 // Dispatcher implements GET /maintenance/api/bumps/standing and the periodic bump tick.
 // All in-memory maps (listings, refused) are strictly TTL-evicted so memory stays tiny.
 type Dispatcher struct {
-	Q        *store.Queries
-	Cfg      config.Config
-	CIRoom   CIRoomReader
-	Releases ReleaseClient
-	Clock    func() time.Time
-	Log      *slog.Logger
+	Q           *store.Queries
+	Cfg         config.Config
+	CIRoom      CIRoomReader
+	BuildMemory BuildMemoryReader
+	Releases    ReleaseClient
+	Clock       func() time.Time
+	Log         *slog.Logger
 	// Main reads a repository's main head before a request opens (qits-3995).
 	// Nil skips the check.
 	Main MainReader
@@ -414,10 +603,12 @@ type Dispatcher struct {
 	// Issues is told when bumps stand still (qits-5844). Nil files none.
 	Issues Issues
 
-	mu        sync.Mutex
-	listings  map[string]seenListing
-	refused   map[string]refusal
-	rescanned map[string]rescan
+	mu           sync.Mutex
+	listings     map[string]seenListing
+	refused      map[string]refusal
+	rescanned    map[string]rescan
+	buildMem     seenBuildMemory
+	buildMemWarn time.Time
 
 	still standstill // only Tick touches it
 }
@@ -471,12 +662,14 @@ func (d *Dispatcher) now() time.Time {
 	return time.Now().UTC()
 }
 
-// ClearCaches forgets in-memory refusal and release-listing caches (for tests).
+// ClearCaches forgets in-memory refusal, build-memory, and release-listing caches (for tests).
 func (d *Dispatcher) ClearCaches() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.listings = nil
 	d.refused = nil
+	d.buildMem = seenBuildMemory{}
+	d.buildMemWarn = time.Time{}
 }
 
 // Standing computes GET /maintenance/api/bumps/standing without mutating DB state.
@@ -519,6 +712,7 @@ func (d *Dispatcher) Standing(ctx context.Context) (StandingDTO, error) {
 			Repository:  p.Candidate.Repository,
 			CycleBroken: p.CycleBroken,
 			BlockedBy:   p.BlockedBy,
+			MemoryMb:    int32(p.MemoryMB),
 		})
 	}
 	heldCount := 0
@@ -535,6 +729,7 @@ func (d *Dispatcher) Standing(ctx context.Context) (StandingDTO, error) {
 		Summary:  dec.summary,
 		Capacity: int32Of(dec.capacity),
 		Free:     int32Of(dec.free),
+		FreeMb:   int32Of(dec.freeMB),
 		CiQueued: int32Of(dec.ciQueued),
 		Owed:     int32(len(owedOf(candidates))),
 		Held:     int32(heldCount),
@@ -803,6 +998,7 @@ type decision struct {
 	summary  string
 	capacity *int
 	free     *int
+	freeMB   *int
 	ciQueued *int
 	picks    []Pick
 	// why is the summary in plain words, for the issue; onPurpose, that somebody asked for it.
@@ -844,9 +1040,22 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			key: strings.SplitN(room.Error, ": ", 2)[0]}
 	}
 
-	capacity, poolFree, running := 0, 0, 0
+	bm := d.cachedBuildMemory(ctx, now)
+	typicalMB := defaultTypicalMB
+	if bm.Readable && bm.TypicalMB > 0 {
+		typicalMB = bm.TypicalMB
+	} else if room.TypicalMB > 0 {
+		typicalMB = room.TypicalMB
+	}
+	beginMB := room.BeginMB
+	if beginMB <= 0 {
+		beginMB = defaultBeginMB
+	}
+
+	capacity, running := 0, 0
 	var closed, closedWords []string
 	maintained, others := 0, 0 // of the closed nodes that offer room for releases
+	var nodeFree []int
 	for _, t := range room.Targets {
 		if t.AtMost <= 0 {
 			closed = append(closed, t.Name+": "+t.Reason)
@@ -862,61 +1071,97 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 		}
 		capacity += t.AtMost
 		running += t.Running
-		if t.Fits > 0 {
-			poolFree += t.Fits
+		if f := targetFreeMB(t, typicalMB); f > 0 {
+			nodeFree = append(nodeFree, f)
 		}
 	}
 	ciQ := room.CIQueued
 	if capacity == 0 {
 		z := 0
 		return decision{
-			outcome:  "NO_SLOTS",
+			outcome:  "NO_NODES",
 			summary:  noNodeTakes(closed) + "; nothing may be dispatched",
-			capacity: &z, free: &z, ciQueued: &ciQ,
+			capacity: &z, free: &z, freeMB: &z, ciQueued: &ciQ,
 			why:       noNodeInWords(closedWords),
 			onPurpose: maintained > 0 && others == 0,
 			key:       strings.Join(slices.Sorted(slices.Values(closed)), ", "),
 		}
 	}
 
-	opening := d.unplacedBumps(ctx, candidates)
-	free := max(0, poolFree-opening)
+	estimate := func(c Candidate) int {
+		if bm.Readable && c.CatalogID != "" {
+			if mb := bm.ByRepoID[c.CatalogID]; mb > 0 {
+				return mb
+			}
+		}
+		return typicalMB
+	}
+
+	unplacedMB := d.unplacedBumpMemories(ctx, now, candidates, estimate)
+	nodeRem := deductUnplaced(nodeFree, unplacedMB, beginMB)
+	totalFreeMB, freeNodes, freeEquiv := 0, 0, 0
+	for _, rem := range nodeRem {
+		if rem > 0 {
+			totalFreeMB += rem
+			freeNodes++
+			freeEquiv += rem / typicalMB
+		}
+	}
 	capCopy := capacity
-	freeCopy := free
-	if free == 0 {
+	freeMBCopy := totalFreeMB
+	if totalFreeMB == 0 {
+		z := 0
 		return decision{
 			outcome: "CI_BUSY",
-			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d running), and %d bump request(s) opened wait for a node",
-				poolFree, capacity, running, opening),
-			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
+			summary: fmt.Sprintf("no release memory is free for a bump: 0 MB free across nodes (%d running), and %d unplaced bump request(s) wait for a node",
+				running, len(unplacedMB)),
+			capacity: &capCopy, free: &z, freeMB: &freeMBCopy, ciQueued: &ciQ,
 			why: cause{text: "no node has a place free for them", detail: fmt.Sprintf("releases running: %d", running)},
 		}
 	}
 
-	picks := NextUpTo(candidates, producers, free)
-	if len(picks) == 0 {
+	pack := PackBumps(candidates, producers, nodeRem, beginMB, estimate)
+	freeCount := max(freeEquiv, len(pack.Picks))
+	if len(pack.Picks) == 0 {
+		if pack.ReadyCount == 0 && !pack.HasBreakable {
+			return decision{
+				outcome:  "WAITING_ON_RELEASES",
+				summary:  fmt.Sprintf("all %d owed bump(s) wait, directly or through another owed bump, on a release already on its way", len(candidates)),
+				capacity: &capCopy, free: &freeCount, freeMB: &freeMBCopy, ciQueued: &ciQ,
+			}
+		}
+		z := 0
+		needDesc := fmt.Sprintf("smallest ready bump needs %d MB", pack.SmallestFitNeed)
+		if minStart := max(pack.SmallestFitNeed, beginMB); minStart > pack.SmallestFitNeed {
+			needDesc = fmt.Sprintf("smallest ready bump needs %d MB (%d MB required to start)", pack.SmallestFitNeed, minStart)
+		}
 		return decision{
-			outcome:  "WAITING_ON_RELEASES",
-			summary:  fmt.Sprintf("all %d owed bump(s) wait, directly or through another owed bump, on a release already on its way", len(candidates)),
-			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
+			outcome: "CI_BUSY",
+			summary: fmt.Sprintf("no node has enough free memory for a bump: %d MB free across %d node(s) (%d running), %d unplaced bump request(s) wait for a node, %s",
+				totalFreeMB, freeNodes, running, len(unplacedMB), needDesc),
+			capacity: &capCopy, free: &z, freeMB: &freeMBCopy, ciQueued: &ciQ,
+			why: cause{
+				text:   "no node has enough memory free for them",
+				detail: fmt.Sprintf("%d MB free, smallest ready needs %d MB, releases running: %d", totalFreeMB, pack.SmallestFitNeed, running),
+			},
 		}
 	}
 	var names []string
-	for _, p := range picks {
+	for _, p := range pack.Picks {
 		if p.CycleBroken {
-			names = append(names, fmt.Sprintf("%s (breaking a cycle, it waits on %s)", p.Candidate.Repository, strings.Join(p.BlockedBy, ", ")))
+			names = append(names, fmt.Sprintf("%s (%d MB, breaking a cycle, it waits on %s)", p.Candidate.Repository, p.MemoryMB, strings.Join(p.BlockedBy, ", ")))
 		} else {
-			names = append(names, p.Candidate.Repository)
+			names = append(names, fmt.Sprintf("%s (%d MB)", p.Candidate.Repository, p.MemoryMB))
 		}
 	}
 	verb := "the next bump is "
-	if len(picks) > 1 {
-		verb = fmt.Sprintf("the next %d bumps are ", len(picks))
+	if len(pack.Picks) > 1 {
+		verb = fmt.Sprintf("the next %d bumps are ", len(pack.Picks))
 	}
 	return decision{
 		outcome:  "DISPATCH",
-		summary:  fmt.Sprintf("%s%s (%d of %d release request(s) free for bumps)", verb, strings.Join(names, ", "), free, capacity),
-		capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ, picks: picks,
+		summary:  fmt.Sprintf("%s%s (%d MB free across %d node(s))", verb, strings.Join(names, ", "), totalFreeMB, freeNodes),
+		capacity: &capCopy, free: &freeCount, freeMB: &freeMBCopy, ciQueued: &ciQ, picks: pack.Picks,
 	}
 }
 
@@ -930,8 +1175,8 @@ func noNodeTakes(closed []string) string {
 
 // Room answers whether another automation may open a release request now
 // under the rules the bump dispatch applies to its own (qits-3831): not in
-// the quiet hours, qits-release readable, and at least one release slot free.
-// When there is no room it says why.
+// the quiet hours, qits-release readable, and at least one release node with
+// free memory. When there is no room it says why.
 func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 	now := d.now()
 	if CoversQuietHours(d.Cfg.BumpQuietHours, d.Cfg.TimeZone, now) {
@@ -944,16 +1189,16 @@ func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 	if !room.Readable {
 		return false, room.Error + ", which counts as busy"
 	}
-	free := 0
+	typicalMB := room.TypicalMB
+	if typicalMB <= 0 {
+		typicalMB = defaultTypicalMB
+	}
 	for _, t := range room.Targets {
-		if t.AtMost > 0 && t.Fits > 0 {
-			free += t.Fits
+		if targetFreeMB(t, typicalMB) > 0 {
+			return true, ""
 		}
 	}
-	if free <= 0 {
-		return false, "no release room is free"
-	}
-	return true, ""
+	return false, "no release room is free"
 }
 
 func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps bool) ([]Candidate, []string, map[string]*time.Time, error) {
@@ -1140,9 +1385,13 @@ func (d *Dispatcher) assess(ctx context.Context, now time.Time, recordStamps boo
 			u := osPtr.UTC()
 			owedSinceMap[repo.Name] = &u
 		}
+		catID := ""
+		if repo.CatalogID != nil {
+			catID = strings.TrimSpace(*repo.CatalogID)
+		}
 		rows = append(rows, assessedRow{
 			repo:      repo,
-			candidate: Candidate{Repository: repo.Name, Group: groupName, Changes: changes, Held: isHeld, NextRelease: nextRelease, Unread: unread},
+			candidate: Candidate{Repository: repo.Name, CatalogID: catID, Group: groupName, Changes: changes, Held: isHeld, NextRelease: nextRelease, Unread: unread},
 			owedSince: owedSinceMap[repo.Name],
 		})
 	}
@@ -1254,27 +1503,63 @@ func FoundNothing(detail string) bool {
 	return strings.Contains(detail, AddsNothing)
 }
 
-func (d *Dispatcher) unplacedBumps(ctx context.Context, candidates []Candidate) int {
-	unplaced := 0
-	now := d.now()
+func (d *Dispatcher) cachedBuildMemory(ctx context.Context, now time.Time) BuildMemoryReading {
+	if d.BuildMemory == nil {
+		return BuildMemoryReading{}
+	}
+	d.mu.Lock()
+	if d.buildMem.set && now.Sub(d.buildMem.at) < buildMemoryTTL {
+		r := d.buildMem.reading
+		d.mu.Unlock()
+		return r
+	}
+	d.mu.Unlock()
+
+	reading := d.BuildMemory.ReadBuildMemory(ctx)
+	if !reading.Readable {
+		d.mu.Lock()
+		warn := d.buildMemWarn.IsZero() || now.Sub(d.buildMemWarn) >= buildMemoryTTL
+		if warn {
+			d.buildMemWarn = now
+		}
+		d.mu.Unlock()
+		if warn && d.Log != nil {
+			d.Log.Warn("could not read per-repository build memory from qits-release; falling back to typical memory",
+				"error", reading.Error)
+		}
+		return reading
+	}
+	d.mu.Lock()
+	d.buildMem = seenBuildMemory{reading: reading, at: now, set: true}
+	d.buildMemWarn = time.Time{}
+	d.mu.Unlock()
+	return reading
+}
+
+func (d *Dispatcher) unplacedBumpMemories(ctx context.Context, now time.Time, candidates []Candidate, estimate func(Candidate) int) []int {
+	var memories []int
 	for _, c := range candidates {
 		if !c.Held {
 			continue
 		}
-		row, err := d.Q.GetRepository(ctx, c.Repository)
-		if err != nil || row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
-			continue
+		catalogID := c.CatalogID
+		if catalogID == "" {
+			row, err := d.Q.GetRepository(ctx, c.Repository)
+			if err != nil || row.CatalogID == nil || strings.TrimSpace(*row.CatalogID) == "" {
+				continue
+			}
+			catalogID = strings.TrimSpace(*row.CatalogID)
 		}
-		listing := d.cachedListing(ctx, *row.CatalogID, now)
+		listing := d.cachedListing(ctx, catalogID, now)
 		for _, r := range listing.Requests {
 			if r.Open && !r.Placed {
 				if memo, err := d.Q.GetReleaseRequestMemo(ctx, r.ID); err == nil && memo.Opened {
-					unplaced++
+					memories = append(memories, estimate(c))
 				}
 			}
 		}
 	}
-	return unplaced
+	return memories
 }
 
 func (d *Dispatcher) cachedListing(ctx context.Context, repoID string, now time.Time) RequestListing {

@@ -889,8 +889,9 @@ func refusedCall(what string, status int, body []byte) error {
 // --- bump.CIRoomReader & bump.ReleaseClient ----------------------------------
 
 // ReadCIRoom reads GET /release/api/nodes from qits-release: which nodes take
-// release requests, and about how many more fit (qits-5764). Whatever is no
-// readable answer, a missing list too, is Readable false, which counts as busy.
+// release requests, how much free memory each has, and the typical/begin memory
+// thresholds (qits-5764, qits-6127). Whatever is no readable answer, a missing
+// list too, is Readable false, which counts as busy.
 func (c *Client) ReadCIRoom(ctx context.Context) bump.CIRoomReading {
 	if c.Cfg.ReleaseURL == "" {
 		return bump.CIRoomReading{Readable: false, Error: "qits-release URL is not configured"}
@@ -903,12 +904,16 @@ func (c *Client) ReadCIRoom(ctx context.Context) bump.CIRoomReading {
 		return bump.CIRoomReading{Readable: false, Error: fmt.Sprintf("qits-release answered %d", status)}
 	}
 	var doc struct {
-		Nodes []struct {
-			Node    string  `json:"node"`
-			Reason  *string `json:"reason"`
-			AtMost  int     `json:"atMost"`
-			Fits    int     `json:"fits"`
-			Running int     `json:"running"`
+		TypicalMB int `json:"typicalMb"`
+		BeginMB   int `json:"beginMb"`
+		Nodes     []struct {
+			Node          string  `json:"node"`
+			TakesRequests bool    `json:"takesRequests"`
+			Reason        *string `json:"reason"`
+			AtMost        int     `json:"atMost"`
+			Fits          int     `json:"fits"`
+			Running       int     `json:"running"`
+			FreeMB        int     `json:"freeMb"`
 		} `json:"nodes"`
 	}
 	if err := json.Unmarshal(body, &doc); err != nil {
@@ -919,13 +924,66 @@ func (c *Client) ReadCIRoom(ctx context.Context) bump.CIRoomReading {
 	}
 	targets := make([]bump.TargetInfo, 0, len(doc.Nodes))
 	for _, n := range doc.Nodes {
-		t := bump.TargetInfo{Name: n.Node, AtMost: n.AtMost, Fits: n.Fits, Running: n.Running}
+		t := bump.TargetInfo{
+			Name:          n.Node,
+			TakesRequests: n.TakesRequests,
+			AtMost:        n.AtMost,
+			Fits:          n.Fits,
+			Running:       n.Running,
+			FreeMB:        n.FreeMB,
+		}
 		if n.Reason != nil {
 			t.Reason = *n.Reason
 		}
 		targets = append(targets, t)
 	}
-	return bump.CIRoomReading{Readable: true, Targets: targets}
+	return bump.CIRoomReading{
+		Readable:  true,
+		TypicalMB: doc.TypicalMB,
+		BeginMB:   doc.BeginMB,
+		Targets:   targets,
+	}
+}
+
+// ReadBuildMemory reads GET /release/api/build-memory from qits-release: each
+// repository's learned historical build-stage memory (MiB) plus the estate-wide
+// typical fallback (qits-6127). Any error returns Readable false so bump
+// packing falls back to typicalMb.
+func (c *Client) ReadBuildMemory(ctx context.Context) bump.BuildMemoryReading {
+	if c.Cfg.ReleaseURL == "" {
+		return bump.BuildMemoryReading{Readable: false, Error: "qits-release URL is not configured"}
+	}
+	status, body, err := c.get(ctx, c.Cfg.ReleaseURL+"/release/api/build-memory")
+	if err != nil {
+		return bump.BuildMemoryReading{Readable: false, Error: "qits-release unreachable: " + err.Error()}
+	}
+	if status < 200 || status >= 300 {
+		return bump.BuildMemoryReading{Readable: false, Error: fmt.Sprintf("qits-release answered %d", status)}
+	}
+	var doc struct {
+		TypicalMB    int `json:"typicalMb"`
+		Repositories []struct {
+			RepoID   string `json:"repoId"`
+			MemoryMB int    `json:"memoryMb"`
+		} `json:"repositories"`
+	}
+	if err := json.Unmarshal(body, &doc); err != nil {
+		return bump.BuildMemoryReading{Readable: false, Error: "qits-release's build memory did not parse: " + err.Error()}
+	}
+	if doc.Repositories == nil {
+		return bump.BuildMemoryReading{Readable: false, Error: "qits-release's build memory did not parse: no list"}
+	}
+	byRepo := make(map[string]int, len(doc.Repositories))
+	for _, r := range doc.Repositories {
+		if id := strings.TrimSpace(r.RepoID); id != "" && r.MemoryMB > 0 {
+			byRepo[id] = r.MemoryMB
+		}
+	}
+	return bump.BuildMemoryReading{
+		Readable:  true,
+		TypicalMB: doc.TypicalMB,
+		ByRepoID:  byRepo,
+	}
 }
 
 // openRequestStates are qits-release's open states (requests.OpenStates): a

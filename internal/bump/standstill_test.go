@@ -154,7 +154,7 @@ func TestAStandstillIsToldOfAndSettled(t *testing.T) {
 	pass(t, d, &now, time.Hour)
 	i.want(t, "after two more hours and a restart", 1, 0)
 
-	d.CIRoom = slots(4)
+	d.CIRoom = roomMB(16000)
 	pass(t, d, &now, 0)
 	if len(rel.opens) != 3 {
 		t.Fatalf("opened %d, want 3", len(rel.opens))
@@ -170,7 +170,7 @@ func TestTheIssueOfAProcessBeforeIsResolved(t *testing.T) {
 	e := newEstate(t)
 	now := noon
 	i := &issues{titles: []string{"Something else", "Automatic dependency updates have waited since 2026-12-20 08:00 UTC and do not start"}}
-	pass(t, watching(e, takes(), slots(4), &now, i), &now, time.Minute)
+	pass(t, watching(e, takes(), roomMB(16000), &now, i), &now, time.Minute)
 	if len(i.resolved) != 1 || i.resolved["issue-2"] != "No automatic dependency update waits any more." {
 		t.Fatalf("resolved %v", i.resolved)
 	}
@@ -198,8 +198,8 @@ func TestTwoProcessesFileOneIssue(t *testing.T) {
 	}
 	pass(t, two, &other, 10*time.Minute)
 	i.want(t, "after both", 1, 0)
-	one.CIRoom = slots(4)
-	two.CIRoom = slots(4)
+	one.CIRoom = roomMB(16000)
+	two.CIRoom = roomMB(16000)
 	pass(t, one, &now, time.Minute)
 	pass(t, two, &other, time.Minute)
 	i.want(t, "after both opened", 1, 1)
@@ -218,7 +218,7 @@ func TestTheIssueIsTriedAgain(t *testing.T) {
 	i.want(t, "once it is back", 1, 0)
 
 	i.fail = errors.New("qits-projects answered 503")
-	d.CIRoom = slots(4)
+	d.CIRoom = roomMB(16000)
 	pass(t, d, &now, 5*time.Minute)
 	i.want(t, "while it is away again", 1, 0)
 	i.fail = nil
@@ -242,7 +242,7 @@ func TestAMaintenanceOfAllNodesIsNoStandstillAtOnce(t *testing.T) {
 	now, i := noon, &issues{}
 	d := watching(e, takes(), maintenance, &now, i)
 	pass(t, d, &now, 5*time.Hour)
-	d.CIRoom = slots(0)
+	d.CIRoom = roomMB(0)
 	pass(t, d, &now, time.Hour+50*time.Minute)
 	i.want(t, "within 2 hours after it", 0, 0)
 	pass(t, d, &now, 20*time.Minute)
@@ -286,16 +286,16 @@ func TestWhatIsNoStandstill(t *testing.T) {
 			e.behind("app", "lib-out")
 			r.listings["cat-lib"] = open
 		}},
-		{"its last release ended an hour ago", slots(0), func(e *estate, _ *scripted, _ *bump.Dispatcher) {
+		{"its last release ended an hour ago", roomMB(0), func(e *estate, _ *scripted, _ *bump.Dispatcher) {
 			e.owes("app", catalog("cat-app"), long)
 			e.finalized("app", noon.Add(-time.Hour))
 		}},
-		{"its last request was withdrawn an hour ago", slots(0), func(e *estate, _ *scripted, _ *bump.Dispatcher) {
+		{"its last request was withdrawn an hour ago", roomMB(0), func(e *estate, _ *scripted, _ *bump.Dispatcher) {
 			e.owes("app", catalog("cat-app"), long)
 			e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "app", Purpose: ptr("INLINE"),
 				UpdatedAt: noon.Add(-9 * time.Hour), WithdrawnAt: ptrTime(noon.Add(-time.Hour)), WithdrawnReason: ptr("Withdrawn by alice")})
 		}},
-		{"it waited for an upstream that was released an hour ago", fixedRoom{Readable: true, Targets: slots(1).Targets}, func(e *estate, r *scripted, _ *bump.Dispatcher) {
+		{"it waited for an upstream that was released an hour ago", fixedRoom{Readable: true, Targets: roomMB(4000).Targets}, func(e *estate, r *scripted, _ *bump.Dispatcher) {
 			e.repo("lib", catalog("cat-lib"))
 			e.produces("lib", "lib-out")
 			e.memo(store.UpsertReleaseRequestMemoParams{RequestID: "m1", Repository: "lib", Purpose: ptr("INLINE"), UpdatedAt: noon.Add(-9 * time.Hour)})
@@ -304,15 +304,15 @@ func TestWhatIsNoStandstill(t *testing.T) {
 			e.behind("app", "lib-out")
 			r.mainOnly = bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 503"}
 		}},
-		{"the queue is long, but it moves", slots(0), func(e *estate, _ *scripted, _ *bump.Dispatcher) {
+		{"the queue is long, but it moves", roomMB(0), func(e *estate, _ *scripted, _ *bump.Dispatcher) {
 			e.owes("app", catalog("cat-app"), long)
 			e.dispatched("another", noon.Add(-time.Hour))
 		}},
-		{"quiet hours", slots(4), func(e *estate, _ *scripted, d *bump.Dispatcher) {
+		{"quiet hours", roomMB(16000), func(e *estate, _ *scripted, d *bump.Dispatcher) {
 			e.owes("app", catalog("cat-app"), owedSince(noon.Add(-3*time.Hour)))
 			d.Cfg.BumpQuietHours = "11:00-13:00"
 		}},
-		{"switched off", slots(4), func(e *estate, _ *scripted, d *bump.Dispatcher) {
+		{"switched off", roomMB(16000), func(e *estate, _ *scripted, d *bump.Dispatcher) {
 			e.owes("app", catalog("cat-app"), long)
 			d.Cfg.BumpInternalAuto = false
 		}},
@@ -321,7 +321,7 @@ func TestWhatIsNoStandstill(t *testing.T) {
 			n := 0
 			d.CIRoom = roomFunc(func() bump.CIRoomReading {
 				if n++; n%4 == 0 {
-					return bump.CIRoomReading(slots(4))
+					return bump.CIRoomReading(roomMB(16000))
 				}
 				return bump.CIRoomReading(silent)
 			})
@@ -351,7 +351,7 @@ func TestWhyBumpsStandStill(t *testing.T) {
 		seed func(*estate, *scripted)
 		want []string
 	}{
-		{"the nodes are full", slots(0), func(e *estate, _ *scripted) { e.owes("app", catalog("cat-app"), long) },
+		{"the nodes are full", roomMB(0), func(e *estate, _ *scripted) { e.owes("app", catalog("cat-app"), long) },
 			[]string{"updates of app have not started since 2026-12-20 09:00 UTC. Why: no node has a place free for them (releases running: 1)."}},
 		{"no node is known", fixedRoom{Readable: true}, func(e *estate, _ *scripted) { e.owes("app", catalog("cat-app"), long) },
 			[]string{"Why: qits-release knows no node."}},
@@ -362,25 +362,25 @@ func TestWhyBumpsStandStill(t *testing.T) {
 			e.owes("app", catalog("cat-app"), long)
 			r.listings["cat-app"] = bump.RequestListing{}
 		}, []string{"qits-release answered 503"}},
-		{"only the requests cannot be read", slots(4), func(e *estate, r *scripted) {
+		{"only the requests cannot be read", roomMB(16000), func(e *estate, r *scripted) {
 			e.owes("app", catalog("cat-app"), long)
 			r.listings["cat-app"] = bump.RequestListing{}
 		}, []string{"Why: qits-release does not say if it has a release open."}},
-		{"one is refused while others open", slots(4), func(e *estate, r *scripted) {
+		{"one is refused while others open", roomMB(16000), func(e *estate, r *scripted) {
 			e.owes("app", catalog("cat-app"), long)
 			r.mainOnly = bump.RequestOutcome{Outcome: "REFUSED", Message: "HTTP 400: no\nsuch branch"}
 			e.dispatched("another", noon)
 		}, []string{"updates of app have", "Why: qits-release refused its request (HTTP 400: no such branch)."}},
-		{"one is not taken, and the next waits for it", slots(4), func(e *estate, r *scripted) {
+		{"one is not taken, and the next waits for it", roomMB(16000), func(e *estate, r *scripted) {
 			e.owes("lib", catalog("cat-lib"), long)
 			e.produces("lib", "lib-out")
 			e.owes("app", catalog("cat-app"), owedSince(noon.Add(-4*time.Hour)))
 			e.behind("app", "lib-out")
 			r.mainOnly = bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 502"}
 		}, []string{"updates of lib and 1 more repository have", "Why: for the first, qits-release did not take its request (HTTP 502)."}},
-		{"it is in no catalogue", slots(4), func(e *estate, _ *scripted) { e.owes("app", long) },
+		{"it is in no catalogue", roomMB(16000), func(e *estate, _ *scripted) { e.owes("app", long) },
 			[]string{"Why: its id in qits-githost is not known."}},
-		{"many", slots(0), func(e *estate, _ *scripted) {
+		{"many", roomMB(0), func(e *estate, _ *scripted) {
 			for n := range 7 {
 				e.owes(fmt.Sprintf("r%d", n), catalog(fmt.Sprintf("cat-%d", n)), long)
 			}
@@ -448,9 +448,9 @@ func TestAReasonIsLoggedOnce(t *testing.T) {
 	lines("503", "qits-release answered 503")
 	d.CIRoom = maintenance
 	lines("maintenance", "laptop: MAINTENANCE")
-	d.CIRoom = slots(0)
+	d.CIRoom = roomMB(0)
 	lines("full", "outcome=CI_BUSY")
-	d.CIRoom = slots(4)
+	d.CIRoom = roomMB(16000)
 	lines("not taken", "nothing holds up the dependency bumps any more", "did not take its request (HTTP 503)")
 	rel.mainOnly.Outcome = "REQUESTED"
 	lines("opened", "opened main-only bump release request", "outcome=WAITING_ON_RELEASES")
@@ -475,9 +475,9 @@ func busy(every int) roomFunc {
 	n := 0
 	return func() bump.CIRoomReading {
 		if n++; every > 0 && (n/every)%2 == 1 {
-			return bump.CIRoomReading(slots(0))
+			return bump.CIRoomReading(roomMB(0))
 		}
-		return bump.CIRoomReading(slots(4))
+		return bump.CIRoomReading(roomMB(16000))
 	}
 }
 
@@ -543,13 +543,13 @@ func TestAShortFailureAfterALongQueue(t *testing.T) {
 			now, i := noon, &issues{}
 			rel := &mixed{scripted: takes(), stuck: "cat-app"}
 			c.fail(rel)
-			d := watching(e, rel, slots(4), &now, i)
+			d := watching(e, rel, roomMB(16000), &now, i)
 			pass(t, d, &now, 20*time.Minute)
 			// A maintenance that begins then was asked for.
 			d.CIRoom = maintenance
 			pass(t, d, &now, 10*time.Hour)
 			rel.listings["cat-app"] = bump.RequestListing{Readable: true}
-			d.CIRoom = slots(4)
+			d.CIRoom = roomMB(16000)
 			pass(t, d, &now, 30*time.Minute)
 			i.want(t, "at the end", 0, 0)
 		})
@@ -567,16 +567,16 @@ func TestASlowQueueHasOneIssue(t *testing.T) {
 			now, i, n := noon, &issues{}, 0
 			d := watching(e, takes(), roomFunc(func() bump.CIRoomReading {
 				if n++; n%gap == 0 {
-					return bump.CIRoomReading(slots(1))
+					return bump.CIRoomReading(roomMB(4000))
 				}
-				return bump.CIRoomReading(slots(0))
+				return bump.CIRoomReading(roomMB(0))
 			}), &now, i)
 			pass(t, d, &now, 14*time.Hour)
 			i.want(t, "while it is slow", filed, 0)
-			d = watching(e, takes(), slots(0), &now, i) // restarted
+			d = watching(e, takes(), roomMB(0), &now, i) // restarted
 			pass(t, d, &now, 10*time.Minute)
 			i.want(t, "after a restart", filed, 0)
-			d.CIRoom = slots(4)
+			d.CIRoom = roomMB(16000)
 			pass(t, d, &now, 5*time.Minute)
 			i.want(t, "once all opened", filed, filed)
 		})
@@ -595,9 +595,9 @@ func TestAQueueThatMovesAgainIsSettled(t *testing.T) {
 	i.want(t, "after 3 hours", 1, 0)
 	d.CIRoom = roomFunc(func() bump.CIRoomReading {
 		if n++; n%60 == 1 {
-			return bump.CIRoomReading(slots(1))
+			return bump.CIRoomReading(roomMB(4000))
 		}
-		return bump.CIRoomReading(slots(0))
+		return bump.CIRoomReading(roomMB(0))
 	})
 	pass(t, d, &now, 3*time.Hour)
 	i.want(t, "3 hours after it", 1, 0)
@@ -641,9 +641,9 @@ func TestTheLongestIssueIsTaken(t *testing.T) {
 	}{
 		{"silent", fixedRoom{Error: "qits-release unreachable: " + words}, bump.RequestOutcome{}},
 		{"closed", fixedRoom{Readable: true, Targets: closed}, bump.RequestOutcome{}},
-		{"full", slots(0), bump.RequestOutcome{}},
-		{"not taken", slots(200), bump.RequestOutcome{Outcome: "RETRY", Message: words}},
-		{"refused", slots(200), bump.RequestOutcome{Outcome: "REFUSED", Message: words}},
+		{"full", roomMB(0), bump.RequestOutcome{}},
+		{"not taken", roomMB(800000), bump.RequestOutcome{Outcome: "RETRY", Message: words}},
+		{"refused", roomMB(800000), bump.RequestOutcome{Outcome: "REFUSED", Message: words}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newEstate(t)
@@ -674,7 +674,7 @@ func TestStaleMainOnlyMemoStopsHidingBump(t *testing.T) {
 	e.finalized("app", noon.Add(10*time.Minute))
 	now, i, rel := noon, &issues{}, takes()
 	rel.mainOnly = bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 503"}
-	d := watching(e, rel, slots(4), &now, i)
+	d := watching(e, rel, roomMB(16000), &now, i)
 
 	// While under 24h, the memo holds the bump and nothing is tried or filed.
 	pass(t, d, &now, 23*time.Hour+50*time.Minute)
@@ -722,7 +722,7 @@ func TestStandstillKeepsOneIssueWhenFirstBumpsLeave(t *testing.T) {
 	i.want(t, "first repos carried away while r3 and r4 still due", 1, 0)
 
 	// Once room returns and r3, r4 open, the single issue settles.
-	d.CIRoom = slots(4)
+	d.CIRoom = roomMB(16000)
 	pass(t, d, &now, 5*time.Minute)
 	i.want(t, "after r3 and r4 open", 1, 1)
 }
@@ -749,7 +749,7 @@ func TestCycleWaitingOnHeldReleaseFilesNoIssue(t *testing.T) {
 
 		now, i, rel := noon, &issues{}, takes()
 		rel.listings["cat-h"] = open
-		d := watching(e, rel, slots(4), &now, i)
+		d := watching(e, rel, roomMB(16000), &now, i)
 		pass(t, d, &now, 5*time.Hour)
 		i.want(t, "ring waiting on held h", 0, 0)
 	})
@@ -769,7 +769,7 @@ func TestCycleWaitingOnHeldReleaseFilesNoIssue(t *testing.T) {
 
 		now, i, rel := noon, &issues{}, takes()
 		rel.listings["cat-u"] = bump.RequestListing{}
-		d := watching(e, rel, slots(4), &now, i)
+		d := watching(e, rel, roomMB(16000), &now, i)
 		pass(t, d, &now, 3*time.Hour)
 		i.want(t, "ring waiting on unread u", 1, 0)
 		if !strings.Contains(i.texts[0], "and 2 more repositories") {
@@ -791,7 +791,7 @@ func TestCycleWaitingOnHeldReleaseFilesNoIssue(t *testing.T) {
 		e.behind("b", "r-out")
 
 		now, i, rel := noon, &issues{}, takes()
-		d := watching(e, rel, slots(0), &now, i)
+		d := watching(e, rel, roomMB(0), &now, i)
 		pass(t, d, &now, 10*time.Minute)
 		i.want(t, "ring waiting on ready r", 1, 0)
 		if !strings.Contains(i.texts[0], "and 2 more repositories") {
@@ -814,7 +814,7 @@ func TestCycleWaitingOnHeldReleaseFilesNoIssue(t *testing.T) {
 		now, i := noon, &issues{}
 		rel := &mixed{scripted: takes(), stuck: "cat-a", out: &bump.RequestOutcome{Outcome: "RETRY", Message: "HTTP 502"}}
 		rel.listings["cat-h"] = open
-		d := watching(e, rel, slots(4), &now, i)
+		d := watching(e, rel, roomMB(16000), &now, i)
 		pass(t, d, &now, 3*time.Hour)
 		i.want(t, "breakable a fails", 1, 0)
 		if strings.Contains(i.texts[0], "more repositor") {
@@ -841,7 +841,7 @@ func TestOneStuckOrUnreadAcrossHourlyRestarts(t *testing.T) {
 			// Restart every 50 minutes (shorter than standstillAlarm = 2h) while
 			// another repository opens each cycle so allDue stays false.
 			for round := range 4 {
-				d := watching(e, rel, slots(4), &now, i)
+				d := watching(e, rel, roomMB(16000), &now, i)
 				other := fmt.Sprintf("other-%d", round)
 				e.owes(other, catalog("cat-"+other))
 				pass(t, d, &now, 49*time.Minute)
@@ -855,7 +855,7 @@ func TestOneStuckOrUnreadAcrossHourlyRestarts(t *testing.T) {
 			// Recovering clears bump_stuck_since and settles the issue.
 			rel.out = nil
 			rel.listings["cat-stuck"] = bump.RequestListing{Readable: true}
-			d := watching(e, rel, slots(4), &now, i)
+			d := watching(e, rel, roomMB(16000), &now, i)
 			pass(t, d, &now, 5*time.Minute)
 			i.want(t, "after recovery", 1, 1)
 			if r := e.repository("stuck"); r.BumpStuckSince != nil {
@@ -874,7 +874,7 @@ func TestUnreadClearedWhenReadableAgain(t *testing.T) {
 	now, i := noon, &issues{}
 	rel := &mixed{scripted: takes(), stuck: "cat-app"}
 	rel.listings["cat-app"] = bump.RequestListing{}
-	d := watching(e, rel, slots(4), &now, i)
+	d := watching(e, rel, roomMB(16000), &now, i)
 
 	pass(t, d, &now, 20*time.Minute)
 	if r := e.repository("app"); r.BumpStuckSince == nil {
@@ -883,7 +883,7 @@ func TestUnreadClearedWhenReadableAgain(t *testing.T) {
 
 	// Becomes readable while CI is busy (does not open yet).
 	rel.listings["cat-app"] = bump.RequestListing{Readable: true}
-	d.CIRoom = slots(0)
+	d.CIRoom = roomMB(0)
 	pass(t, d, &now, 5*time.Minute)
 	if r := e.repository("app"); r.BumpStuckSince != nil {
 		t.Fatalf("expected bump_stuck_since cleared when readable again, got %v", *r.BumpStuckSince)

@@ -421,24 +421,45 @@ func releasePact(t *testing.T) contracts.ConsumerPact {
 				return asked(client(base).RequestMainOnly(ctx, op.Params["repoId"], bumps.Branch, bumps.Changes))
 			},
 		},
-		// The room for the bumps, on every node in whichever home (qits-5764).
+		// The room for the bumps, on every node in whichever home (qits-5764, qits-6127).
 		contracts.GoldenRow{
 			Trigger:     contracts.OnOperation("getBumpStanding"),
 			State:       "nodes that take release requests, one of them full and one away",
 			OperationID: "listReleaseNodes",
 			Client:      peersGetClient,
-			Consumes:    []string{"nodes[].node", "nodes[].reason", "nodes[].atMost", "nodes[].fits", "nodes[].running"},
+			Consumes: []string{
+				"typicalMb", "beginMb",
+				"nodes[].node", "nodes[].takesRequests", "nodes[].reason",
+				"nodes[].atMost", "nodes[].fits", "nodes[].running", "nodes[].freeMb",
+			},
 			// A node that takes requests has no reason: each element as it is.
 			KeepsElements: []string{"nodes"},
 			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
 				r := client(base).ReadCIRoom(ctx)
-				if !r.Readable || len(r.Targets) != 3 {
+				if !r.Readable || r.TypicalMB <= 0 || r.BeginMB <= 0 || len(r.Targets) != 3 {
 					return fmt.Errorf("the room reads %+v", r)
 				}
 				full, takes, away := r.Targets[0], r.Targets[1], r.Targets[2]
-				if full.Reason == "" || full.Fits != 0 || full.AtMost == 0 || full.Running == 0 ||
-					takes.Reason != "" || takes.Fits == 0 || away.Reason == "" || away.AtMost != 0 {
+				if full.TakesRequests || full.Reason == "" || full.Fits != 0 || full.AtMost == 0 || full.Running == 0 || full.FreeMB != 0 ||
+					!takes.TakesRequests || takes.Reason != "" || takes.Fits == 0 || takes.FreeMB <= 0 ||
+					away.TakesRequests || away.Reason == "" || away.AtMost != 0 || away.FreeMB != 0 {
 					return fmt.Errorf("the nodes read %+v", r.Targets)
+				}
+				return nil
+			},
+		},
+		// Per-repository learned historical build memory for bump packing (qits-6127).
+		contracts.GoldenRow{
+			Trigger:     contracts.OnOperation("getBumpStanding"),
+			State:       "repositories with measured build memory",
+			OperationID: "listRepositoryBuildMemory",
+			Client:      peersGetClient,
+			Consumes:    []string{"typicalMb", "repositories[*].repoId", "repositories[*].memoryMb"},
+			AnyLength:   []string{"repositories"},
+			Call: func(ctx context.Context, base string, _ contracts.Operation) error {
+				bm := client(base).ReadBuildMemory(ctx)
+				if !bm.Readable || bm.TypicalMB <= 0 || len(bm.ByRepoID) == 0 {
+					return fmt.Errorf("the build memory reads %+v", bm)
 				}
 				return nil
 			},

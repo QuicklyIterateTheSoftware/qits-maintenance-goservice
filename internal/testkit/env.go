@@ -369,12 +369,13 @@ func Start(t *testing.T) *Env {
 		Log:           log,
 	}
 	bumpDispatcher := &bump.Dispatcher{
-		Q:        queries,
-		Cfg:      cfg,
-		CIRoom:   peerClient,
-		Releases: peerClient,
-		Projects: peerClient,
-		Log:      log,
+		Q:           queries,
+		Cfg:         cfg,
+		CIRoom:      peerClient,
+		BuildMemory: peerClient,
+		Releases:    peerClient,
+		Projects:    peerClient,
+		Log:         log,
 	}
 
 	memoryLimits := memlimit.Service{

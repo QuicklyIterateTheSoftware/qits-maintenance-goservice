@@ -33,7 +33,7 @@ func TestGitlinkBumpChangeCarriesTheSubmodulePath(t *testing.T) {
 
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	if _, err := newDispatcher(e, rel, slots(4), &now).Tick(ctx); err != nil {
+	if _, err := newDispatcher(e, rel, roomMB(16000), &now).Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if len(rel.opens) != 1 {

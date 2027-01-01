@@ -18,15 +18,15 @@ func (r fixedRoom) ReadCIRoom(context.Context) bump.CIRoomReading { return bump.
 
 // Room applies the bump dispatch's rules to another automation's request
 // (qits-3831): the quiet hours, a readable qits-release, and at least one
-// free release slot.
+// release node with free memory.
 func TestRoomFollowsTheBumpRules(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testkit.OpenDB(t))
 	noon := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	d := &bump.Dispatcher{Q: q, Clock: func() time.Time { return noon },
 		Cfg: config.Config{TimeZone: "UTC"}}
-	node := func(free int) bump.TargetInfo {
-		return bump.TargetInfo{AtMost: 3, Fits: free}
+	node := func(freeMB int) bump.TargetInfo {
+		return bump.TargetInfo{TakesRequests: freeMB > 0, AtMost: 3, FreeMB: freeMB}
 	}
 
 	if ok, why := d.Room(ctx); ok || !strings.Contains(why, "not configured") {
@@ -38,18 +38,18 @@ func TestRoomFollowsTheBumpRules(t *testing.T) {
 	}
 	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{node(0)}}
 	if ok, why := d.Room(ctx); ok || why != "no release room is free" {
-		t.Fatalf("no slot free: %v %q", ok, why)
+		t.Fatalf("no memory free: %v %q", ok, why)
 	}
-	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{node(1)}}
+	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{node(4000)}}
 	if ok, why := d.Room(ctx); !ok {
-		t.Fatalf("one free slot: %q", why)
+		t.Fatalf("one node with free memory: %q", why)
 	}
 	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
-		{Name: "laptop", AtMost: 2, Fits: 1, Running: 0},
-		{Name: "ws-proof", AtMost: 2, Fits: 1, Running: 0},
+		{Name: "laptop", TakesRequests: true, AtMost: 2, Fits: 1, Running: 0, FreeMB: 6000},
+		{Name: "ws-proof", TakesRequests: true, AtMost: 2, Fits: 1, Running: 0, FreeMB: 6000},
 	}}
 	if ok, why := d.Room(ctx); !ok {
-		t.Fatalf("two idle nodes each fitting one: %q", why)
+		t.Fatalf("two idle nodes each with free memory: %q", why)
 	}
 	d.Cfg.BumpQuietHours = "11:00-13:00"
 	if ok, why := d.Room(ctx); ok || !strings.Contains(why, "quiet") {

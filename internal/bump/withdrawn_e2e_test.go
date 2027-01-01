@@ -24,7 +24,7 @@ func TestAWithdrawalTheBusRecordsIsWhatTheTickReads(t *testing.T) {
 			e.owes("app", catalog("cat-app"))
 			rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}, listings: map[string]bump.RequestListing{}}
 			now := noon
-			d := newDispatcher(e, rel, slots(4), &now)
+			d := newDispatcher(e, rel, roomMB(16000), &now)
 			id := onlyOpened(t, d)
 
 			payload, _ := json.Marshal(map[string]any{

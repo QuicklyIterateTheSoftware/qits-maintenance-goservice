@@ -3,6 +3,7 @@
   "summary": "all 2 owed bump(s) wait, directly or through another owed bump, on a release already on its way",
   "capacity": 5,
   "free": 5,
+  "freeMb": 20000,
   "ciQueued": 0,
   "owed": 2,
   "held": 1,

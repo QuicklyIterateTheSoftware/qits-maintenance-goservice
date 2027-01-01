@@ -63,7 +63,7 @@ func tick(t *testing.T, e *estate, published bump.PublishedSource) *scripted {
 	t.Helper()
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	d := newDispatcher(e, rel, slots(4), &now)
+	d := newDispatcher(e, rel, roomMB(16000), &now)
 	d.Published = published
 	if _, err := d.Tick(context.Background()); err != nil {
 		t.Fatal(err)
@@ -123,7 +123,7 @@ func TestProviderWithoutSiblingPactOwesNoAdoption(t *testing.T) {
 		t.Fatalf("opened %v, want nothing", openedNames(rel))
 	}
 	now := noon
-	if s := standing(t, newDispatcher(e, nil, slots(4), &now)); s.Owed != 0 {
+	if s := standing(t, newDispatcher(e, nil, roomMB(16000), &now)); s.Owed != 0 {
 		t.Fatalf("owed = %d, want 0: %+v", s.Owed, s.Standing)
 	}
 }

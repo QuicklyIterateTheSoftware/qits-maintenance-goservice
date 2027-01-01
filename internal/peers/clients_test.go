@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -813,7 +814,7 @@ func TestNodeAgentVersions(t *testing.T) {
 // --- qits-release ----------------------------------------------------------------
 
 // The room for bumps is qits-release's answer; what is no readable one counts as
-// busy, a 404 of a version before the read too (qits-5764).
+// busy, a 404 of a version before the read too (qits-5764, qits-6127).
 func TestReadCIRoom(t *testing.T) {
 	const route = "GET /release/api/nodes"
 	for _, tc := range []struct {
@@ -821,12 +822,13 @@ func TestReadCIRoom(t *testing.T) {
 		rep  reply
 		want bump.CIRoomReading
 	}{
-		{"nodes of both homes", reply{body: `{"waiting":1,"nodes":[
-			{"node":"laptop","home":"QITS_SYSTEM","takesRequests":true,"reason":null,"detail":null,"running":1,"waiting":0,"atMost":3,"fits":2},
-			{"node":"ws-proof","home":"NODES_CONTROL","takesRequests":false,"reason":"BUSY","detail":"x","running":2,"waiting":1,"atMost":4,"fits":0}]}`},
-			bump.CIRoomReading{Readable: true, Targets: []bump.TargetInfo{
-				{Name: "laptop", AtMost: 3, Fits: 2, Running: 1}, {Name: "ws-proof", Reason: "BUSY", AtMost: 4, Running: 2}}}},
-		{"no node", reply{body: `{"waiting":0,"nodes":[]}`}, bump.CIRoomReading{Readable: true}},
+		{"nodes of both homes", reply{body: `{"waiting":1,"typicalMb":4000,"beginMb":2048,"nodes":[
+			{"node":"laptop","home":"NODES_CONTROL","takesRequests":true,"reason":null,"detail":null,"running":1,"waiting":0,"atMost":3,"fits":2,"freeMb":8000},
+			{"node":"ws-proof","home":"NODES_CONTROL","takesRequests":false,"reason":"BUSY","detail":"x","running":2,"waiting":1,"atMost":4,"fits":0,"freeMb":0}]}`},
+			bump.CIRoomReading{Readable: true, TypicalMB: 4000, BeginMB: 2048, Targets: []bump.TargetInfo{
+				{Name: "laptop", TakesRequests: true, AtMost: 3, Fits: 2, Running: 1, FreeMB: 8000},
+				{Name: "ws-proof", TakesRequests: false, Reason: "BUSY", AtMost: 4, Running: 2, FreeMB: 0}}}},
+		{"no node", reply{body: `{"waiting":0,"typicalMb":4000,"beginMb":2048,"nodes":[]}`}, bump.CIRoomReading{Readable: true, TypicalMB: 4000, BeginMB: 2048}},
 		{"unreadable there", reply{status: 503}, bump.CIRoomReading{Error: "qits-release answered 503"}},
 		{"an older qits-release", reply{status: 404}, bump.CIRoomReading{Error: "qits-release answered 404"}},
 		{"malformed", reply{body: `nope`}, bump.CIRoomReading{Error: "qits-release's nodes did not parse"}},
@@ -834,7 +836,36 @@ func TestReadCIRoom(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := newPeer(t, map[string]reply{route: tc.rep}).client().ReadCIRoom(ctx)
-			if got.Readable != tc.want.Readable || !strings.HasPrefix(got.Error, tc.want.Error) || !slices.Equal(got.Targets, tc.want.Targets) {
+			if got.Readable != tc.want.Readable || got.TypicalMB != tc.want.TypicalMB || got.BeginMB != tc.want.BeginMB ||
+				!strings.HasPrefix(got.Error, tc.want.Error) || !slices.Equal(got.Targets, tc.want.Targets) {
+				t.Fatalf("reading = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestReadBuildMemory(t *testing.T) {
+	const route = "GET /release/api/build-memory"
+	if got := (&Client{}).ReadBuildMemory(ctx); got.Readable || !strings.Contains(got.Error, "not configured") {
+		t.Fatalf("not configured: %+v", got)
+	}
+	for _, tc := range []struct {
+		name string
+		rep  reply
+		want bump.BuildMemoryReading
+	}{
+		{"learned repositories", reply{body: `{"typicalMb":4000,"repositories":[{"repoId":"r1","memoryMb":2560},{"repoId":"r2","memoryMb":6144},{"repoId":"zero","memoryMb":0}]}`},
+			bump.BuildMemoryReading{Readable: true, TypicalMB: 4000, ByRepoID: map[string]int{"r1": 2560, "r2": 6144}}},
+		{"empty list", reply{body: `{"typicalMb":4000,"repositories":[]}`},
+			bump.BuildMemoryReading{Readable: true, TypicalMB: 4000, ByRepoID: map[string]int{}}},
+		{"unreadable there", reply{status: 503}, bump.BuildMemoryReading{Error: "qits-release answered 503"}},
+		{"malformed", reply{body: `nope`}, bump.BuildMemoryReading{Error: "qits-release's build memory did not parse"}},
+		{"no list", reply{body: `{}`}, bump.BuildMemoryReading{Error: "qits-release's build memory did not parse"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := newPeer(t, map[string]reply{route: tc.rep}).client().ReadBuildMemory(ctx)
+			if got.Readable != tc.want.Readable || got.TypicalMB != tc.want.TypicalMB ||
+				!strings.HasPrefix(got.Error, tc.want.Error) || !maps.Equal(got.ByRepoID, tc.want.ByRepoID) {
 				t.Fatalf("reading = %+v, want %+v", got, tc.want)
 			}
 		})

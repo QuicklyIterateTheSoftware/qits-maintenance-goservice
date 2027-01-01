@@ -250,12 +250,13 @@ func run(ctx context.Context, listening func(plain, secure net.Addr)) error {
 		Log:           log,
 	}
 	bumpDispatcher := &bump.Dispatcher{
-		Q:        queries,
-		Cfg:      cfg,
-		CIRoom:   peerClient,
-		Releases: peerClient,
-		Main:     peers.ScanRepoAdapter{C: peerClient},
-		Rescan:   scanSvc,
+		Q:           queries,
+		Cfg:         cfg,
+		CIRoom:      peerClient,
+		BuildMemory: peerClient,
+		Releases:    peerClient,
+		Main:        peers.ScanRepoAdapter{C: peerClient},
+		Rescan:      scanSvc,
 		// The same client, so bump and the inventory share one 60s cache of
 		// registry listings (qits-4318).
 		Published: peerClient,

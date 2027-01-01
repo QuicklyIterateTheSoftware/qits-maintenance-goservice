@@ -91,6 +91,7 @@ type BumpStandingDto struct {
 	Summary  string             `json:"summary"`
 	Capacity *int32             `json:"capacity"`
 	Free     *int32             `json:"free"`
+	FreeMb   *int32             `json:"freeMb"`
 	CiQueued *int32             `json:"ciQueued"`
 	Owed     int32              `json:"owed"`
 	Held     int32              `json:"held"`
@@ -554,6 +555,7 @@ type StandingPickDto struct {
 	Repository  string   `json:"repository"`
 	CycleBroken bool     `json:"cycleBroken"`
 	BlockedBy   []string `json:"blockedBy"`
+	MemoryMb    int32    `json:"memoryMb"`
 }
 
 // StartScanRequest is the document's schema.

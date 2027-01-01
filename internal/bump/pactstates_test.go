@@ -23,7 +23,7 @@ func TestPactStatesAloneOpenNoRequest(t *testing.T) {
 	e.behind("app", "states-out")
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	d := newDispatcher(e, rel, slots(5), &now)
+	d := newDispatcher(e, rel, roomMB(20000), &now)
 
 	s := standing(t, d)
 	if got, want := reasons(s), map[string]string{"states": "NEXT_RELEASE", "app": "READY"}; !reflect.DeepEqual(got, want) {
@@ -53,7 +53,7 @@ func TestOnlyPactStatesIsNothingOwed(t *testing.T) {
 	e.repo("states", catalog("cat-states"))
 	e.behind("states", masters)
 	now := noon
-	if s := standing(t, newDispatcher(e, &scripted{}, slots(5), &now)); s.Outcome != "NOTHING_OWED" || s.Owed != 0 || len(s.Standing) != 1 {
+	if s := standing(t, newDispatcher(e, &scripted{}, roomMB(20000), &now)); s.Outcome != "NOTHING_OWED" || s.Owed != 0 || len(s.Standing) != 1 {
 		t.Fatalf("standing = %+v", s)
 	}
 }
@@ -67,7 +67,7 @@ func TestPactStatesRideWithAnOwedBump(t *testing.T) {
 	e.produces("lib", masters)
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	now := noon
-	d := newDispatcher(e, rel, slots(5), &now)
+	d := newDispatcher(e, rel, roomMB(20000), &now)
 	if got := reasons(standing(t, d)); got["app"] != "READY" {
 		t.Fatalf("standing = %v", got)
 	}

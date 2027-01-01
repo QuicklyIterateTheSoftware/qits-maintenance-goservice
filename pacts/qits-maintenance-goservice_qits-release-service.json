@@ -971,29 +971,37 @@
       "response": {
         "body": {
           "content": {
+            "beginMb": 2048,
             "nodes": [
               {
                 "atMost": 2,
                 "fits": 0,
+                "freeMb": 0,
                 "node": "lab",
                 "reason": "FULL",
-                "running": 2
+                "running": 2,
+                "takesRequests": false
               },
               {
                 "atMost": 3,
                 "fits": 2,
+                "freeMb": 8000,
                 "node": "laptop",
                 "reason": null,
-                "running": 1
+                "running": 1,
+                "takesRequests": true
               },
               {
                 "atMost": 0,
                 "fits": 0,
+                "freeMb": 0,
                 "node": "spare",
                 "reason": "AWAY",
-                "running": 0
+                "running": 0,
+                "takesRequests": false
               }
-            ]
+            ],
+            "typicalMb": 4000
           },
           "contentType": "application/json",
           "encoded": false
@@ -1005,6 +1013,14 @@
         },
         "matchingRules": {
           "body": {
+            "$.beginMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
             "$.nodes[0].atMost": {
               "combine": "AND",
               "matchers": [
@@ -1014,6 +1030,14 @@
               ]
             },
             "$.nodes[0].fits": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.nodes[0].freeMb": {
               "combine": "AND",
               "matchers": [
                 {
@@ -1045,6 +1069,14 @@
                 }
               ]
             },
+            "$.nodes[0].takesRequests": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$.nodes[1].atMost": {
               "combine": "AND",
               "matchers": [
@@ -1054,6 +1086,14 @@
               ]
             },
             "$.nodes[1].fits": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.nodes[1].freeMb": {
               "combine": "AND",
               "matchers": [
                 {
@@ -1077,6 +1117,14 @@
                 }
               ]
             },
+            "$.nodes[1].takesRequests": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
             "$.nodes[2].atMost": {
               "combine": "AND",
               "matchers": [
@@ -1086,6 +1134,14 @@
               ]
             },
             "$.nodes[2].fits": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.nodes[2].freeMb": {
               "combine": "AND",
               "matchers": [
                 {
@@ -1110,6 +1166,123 @@
               ]
             },
             "$.nodes[2].running": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.nodes[2].takesRequests": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.typicalMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            }
+          },
+          "header": {
+            "Content-Type": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "regex",
+                  "regex": "application/json.*"
+                }
+              ]
+            }
+          }
+        },
+        "status": 200
+      },
+      "transport": "http",
+      "type": "Synchronous/HTTP"
+    },
+    {
+      "comments": {
+        "references": {
+          "qits-call": {
+            "app": "qits-release-service",
+            "operationId": "listRepositoryBuildMemory"
+          },
+          "qits-trigger": {
+            "app": "qits-maintenance-goservice",
+            "kind": "operation",
+            "operationId": "getBumpStanding"
+          }
+        }
+      },
+      "description": "getBumpStanding: listRepositoryBuildMemory",
+      "pending": false,
+      "providerStates": [
+        {
+          "name": "repositories with measured build memory",
+          "params": {
+            "repoId": "00000000-0000-4000-8000-000000000002",
+            "secondRepoId": "00000000-0000-4000-8000-000000000026"
+          }
+        }
+      ],
+      "request": {
+        "method": "GET",
+        "path": "/release/api/build-memory"
+      },
+      "response": {
+        "body": {
+          "content": {
+            "repositories": [
+              {
+                "memoryMb": 2560,
+                "repoId": "00000000-0000-4000-8000-000000000002"
+              }
+            ],
+            "typicalMb": 4000
+          },
+          "contentType": "application/json",
+          "encoded": false
+        },
+        "headers": {
+          "Content-Type": [
+            "application/json"
+          ]
+        },
+        "matchingRules": {
+          "body": {
+            "$.repositories": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type",
+                  "min": 0
+                }
+              ]
+            },
+            "$.repositories[*].memoryMb": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "number"
+                }
+              ]
+            },
+            "$.repositories[*].repoId": {
+              "combine": "AND",
+              "matchers": [
+                {
+                  "match": "type"
+                }
+              ]
+            },
+            "$.typicalMb": {
               "combine": "AND",
               "matchers": [
                 {

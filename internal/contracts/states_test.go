@@ -384,9 +384,10 @@ func quarkusBomPin(ver string) seedPin {
 }
 
 func scriptCIQueueEmpty(fp *testkit.FakePeers) {
-	// Fixture.scriptCiQueueEmpty: 1 node "workstation" that takes 5 release
-	// requests and has none running.
-	fp.Answer("/release/api/nodes", `{"waiting":0,"nodes":[{"node":"workstation","home":"QITS_SYSTEM","takesRequests":true,"reason":null,"detail":null,"running":0,"waiting":0,"atMost":5,"fits":5}]}`)
+	// 1 node "workstation" that takes 5 release requests (20000 MB free,
+	// 4000 MB typical) and has none running.
+	fp.Answer("/release/api/nodes", `{"waiting":0,"typicalMb":4000,"beginMb":2048,"nodes":[{"node":"workstation","home":"NODES_CONTROL","takesRequests":true,"reason":null,"detail":null,"running":0,"waiting":0,"atMost":5,"fits":5,"freeMb":20000}]}`)
+	fp.Answer("/release/api/build-memory", `{"typicalMb":4000,"repositories":[]}`)
 }
 
 func pactJarPath(artifactID, ver string) string {

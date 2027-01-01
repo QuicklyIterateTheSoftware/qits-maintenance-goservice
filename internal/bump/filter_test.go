@@ -40,15 +40,15 @@ func TestStandingOf(t *testing.T) {
 		"cat-a-refused": {Readable: true},
 	}}
 	now := noon
-	d := newDispatcher(e, rel, slots(1), &now)
-	// One slot and one refusal: the first candidate by name is refused.
+	d := newDispatcher(e, rel, roomMB(4000), &now)
+	// Room for one bump and one refusal: the first candidate by name is refused.
 	if _, err := e.pool.Exec(ctx, `UPDATE mt_repository SET owed_since = '2026-01-01T00:00:00Z' WHERE name = 'a-refused'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.Tick(ctx); err != nil {
 		t.Fatal(err)
 	}
-	d.CIRoom = slots(4)
+	d.CIRoom = roomMB(16000)
 	d.Projects = lookup{"Project A": {"alpha"}}
 	if err := e.q.UpsertProjects(ctx, store.UpsertProjectsParams{Ids: []string{"id-a", "beta"}, Slugs: []string{"alpha", "beta"}}); err != nil {
 		t.Fatal(err)
