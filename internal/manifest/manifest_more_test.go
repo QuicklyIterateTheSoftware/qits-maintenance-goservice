@@ -468,6 +468,9 @@ func TestSplitDockerImage(t *testing.T) {
 		{"localhost/i:1", "localhost/i", "1", true},
 		{"o/i:1", "o/i", "1", true},
 		{"$REG/i:1", "i", "1", true},
+		{"${REG}/i:1", "i", "1", true},
+		{"registry.qits.${QITS_DOMAIN}/qits/x:1", "qits/x", "1", true},
+		{"${IMAGE:-registry.qits.wohlben.eu/qits/x:1.0}", "${IMAGE:-registry.qits.wohlben.eu/qits/x", "1.0}", true},
 	} {
 		name, tag, ok := splitDockerImage(tc.in)
 		if name != tc.name || tag != tc.tag || ok != tc.ok {

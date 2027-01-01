@@ -73,6 +73,48 @@ func TestParseDockerfile(t *testing.T) {
 			name:    "digest FROM",
 			content: "FROM qits/d:1@sha256:abc\n",
 		},
+		{
+			name:    "templated registry host in FROM",
+			content: "ARG QITS_DOMAIN\nFROM registry.qits.${QITS_DOMAIN}/qits/build-images/backup-runner:2026.1231.103218\n",
+			want:    []wantPin{{"qits/build-images/backup-runner", "2026.1231.103218", "FROM:qits/build-images/backup-runner"}},
+		},
+		{
+			name: "unbraced templated registry host in FROM with stage alias",
+			content: "FROM registry.qits.$QITS_DOMAIN/hub/library/golang:1.27 AS build\n" +
+				"FROM build AS test\n",
+			want: []wantPin{{"hub/library/golang", "1.27", "FROM:hub/library/golang"}},
+		},
+		{
+			name:    "templated registry host in FROM with platform flag and alias",
+			content: "FROM --platform=linux/amd64 registry.qits.${QITS_DOMAIN}/qits/x:2026.1.1 AS b\n",
+			want:    []wantPin{{"qits/x", "2026.1.1", "FROM:qits/x"}},
+		},
+		{
+			name:    "templated registry host in FROM with variable platform flag",
+			content: "FROM --platform=$BUILDPLATFORM registry.qits.${QITS_DOMAIN}/qits/x:2026.1.1\n",
+			want:    []wantPin{{"qits/x", "2026.1.1", "FROM:qits/x"}},
+		},
+		{
+			name: "bare variable registry host in FROM",
+			content: "FROM ${REG}/qits/x:2026.1.1\n" +
+				"FROM $REG/qits/y:2026.1.2\n",
+			want: []wantPin{
+				{"qits/x", "2026.1.1", "FROM:qits/x"},
+				{"qits/y", "2026.1.2", "FROM:qits/y"},
+			},
+		},
+		{
+			name: "templated name, tag, expansion or digest in FROM still skipped",
+			content: "ARG BASE=qits/a\n" +
+				"ARG FALLBACK=${IMAGE:-registry.qits.wohlben.eu/qits/x:1.0}\n" +
+				"FROM ${BASE}\n" +
+				"FROM ${BASE}:1.0\n" +
+				"FROM registry.qits.${QITS_DOMAIN}/qits/${IMG}:1.0\n" +
+				"FROM registry.qits.${QITS_DOMAIN}/qits/x:${TAG}\n" +
+				"FROM ${IMAGE:-registry.qits.wohlben.eu/qits/x:1.0}\n" +
+				"FROM registry.qits.${QITS_DOMAIN}/qits/x:1.0@sha256:abc\n" +
+				"FROM scratch\n",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
