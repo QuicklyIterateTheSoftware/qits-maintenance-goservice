@@ -385,7 +385,7 @@ func quarkusBomPin(ver string) seedPin {
 
 func scriptCIQueueEmpty(fp *testkit.FakePeers) {
 	// Fixture.scriptCiQueueEmpty: 1 node "workstation" that takes 5 release
-	// requests (POOL_SLOTS 4 + RESERVE 1) and has none.
+	// requests and has none running.
 	fp.Answer("/release/api/nodes", `{"waiting":0,"nodes":[{"node":"workstation","home":"QITS_SYSTEM","takesRequests":true,"reason":null,"detail":null,"running":0,"waiting":0,"atMost":5,"fits":5}]}`)
 }
 

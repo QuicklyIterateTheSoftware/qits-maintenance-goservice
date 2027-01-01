@@ -167,37 +167,39 @@ func TestJavaBumpQuietHours_AQuietHourOpensNothingAndSaysWhy(t *testing.T) {
 }
 
 // TestJavaSystemTarget ports the Java SystemTargetTest and the room scenarios
-// of BumpDispatchTest: the room for bumps is what qits-release says fits per
-// node, less the reserve kept on that node, never lent across nodes.
+// of BumpDispatchTest: the room for bumps is the sum of what qits-release says
+// fits across all release nodes, with no per-node reserve.
 func TestJavaSystemTarget(t *testing.T) {
 	node := func(atOnce, free, running int) bump.TargetInfo {
 		return bump.TargetInfo{AtMost: atOnce, Fits: free, Running: running}
 	}
 	cases := []struct {
 		name    string
-		reserve int
 		targets []bump.TargetInfo
 		outcome string
 		free    int
 	}{
-		{"a target without release memory offers no room", 1, []bump.TargetInfo{{Reason: "NOT_OFFERED"}}, "NO_SLOTS", 0},
-		{"zero total offers no room even with a cap", 0, []bump.TargetInfo{node(0, 3, 0)}, "NO_SLOTS", 0},
-		{"the room is what qits-release answers", 1, []bump.TargetInfo{node(6, 2, 1)}, "DISPATCH", 1},
-		{"a node with three of six requests provisioned takes two bumps", 1, []bump.TargetInfo{node(6, 3, 3)}, "DISPATCH", 2},
-		{"a node whose only free request is its reserve is busy", 1, []bump.TargetInfo{node(6, 1, 5)}, "CI_BUSY", 0},
-		{"an ended request on that node opens one", 1, []bump.TargetInfo{node(6, 2, 4)}, "DISPATCH", 1},
-		{"bumps keep the reserve on every node", 1, []bump.TargetInfo{node(4, 2, 2), node(4, 2, 2)}, "DISPATCH", 2},
-		{"the reserve is not lent across nodes", 1, []bump.TargetInfo{node(4, 3, 1), node(4, 0, 4)}, "DISPATCH", 2},
-		{"the live estate takes six bumps and keeps one request per node", 1,
-			[]bump.TargetInfo{node(3, 3, 0), node(3, 3, 0), node(3, 3, 0)}, "DISPATCH", 6},
-		{"nodes of two, three and six open their free requests less the reserve", 1,
-			[]bump.TargetInfo{node(2, 2, 0), node(3, 3, 0), node(6, 6, 0)}, "DISPATCH", 8},
-		{"a quarantined or disconnected target is ignored", 1,
+		{"a target without release memory offers no room", []bump.TargetInfo{{Reason: "NOT_OFFERED"}}, "NO_SLOTS", 0},
+		{"zero total offers no room even with a cap", []bump.TargetInfo{node(0, 3, 0)}, "NO_SLOTS", 0},
+		{"a full node is busy", []bump.TargetInfo{node(6, 0, 6)}, "CI_BUSY", 0},
+		{"the room is what qits-release answers", []bump.TargetInfo{node(6, 2, 1)}, "DISPATCH", 2},
+		{"a node with three of six requests provisioned takes three bumps", []bump.TargetInfo{node(6, 3, 3)}, "DISPATCH", 3},
+		{"a single idle node that fits one opens one bump", []bump.TargetInfo{node(2, 1, 0)}, "DISPATCH", 1},
+		{"two idle sub-24-CPU nodes that each fit one open two bumps",
+			[]bump.TargetInfo{node(2, 1, 0), node(2, 1, 0)}, "DISPATCH", 2},
+		{"a node with one free request opens one bump", []bump.TargetInfo{node(6, 1, 5)}, "DISPATCH", 1},
+		{"room sums across nodes", []bump.TargetInfo{node(4, 2, 2), node(4, 2, 2)}, "DISPATCH", 4},
+		{"a full node does not take room from another", []bump.TargetInfo{node(4, 3, 1), node(4, 0, 4)}, "DISPATCH", 3},
+		{"three idle nodes of three take nine bumps",
+			[]bump.TargetInfo{node(3, 3, 0), node(3, 3, 0), node(3, 3, 0)}, "DISPATCH", 9},
+		{"nodes of two, three and six open all free requests",
+			[]bump.TargetInfo{node(2, 2, 0), node(3, 3, 0), node(6, 6, 0)}, "DISPATCH", 11},
+		{"a quarantined or disconnected target is ignored",
 			[]bump.TargetInfo{{Reason: "AWAY"}, {Reason: "QUARANTINED", Running: 1}, node(2, 2, 0)},
-			"DISPATCH", 1},
+			"DISPATCH", 2},
 	}
 	e := newEstate(t)
-	repos := []string{"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9"}
+	repos := []string{"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11"}
 	for _, r := range repos {
 		e.owes(r)
 	}
@@ -205,7 +207,6 @@ func TestJavaSystemTarget(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			now := noon
 			d := newDispatcher(e, nil, fixedRoom{Readable: true, Targets: c.targets}, &now)
-			d.Cfg.BumpReservePerNode = c.reserve
 			s := standing(t, d)
 			if s.Outcome != c.outcome || s.Free == nil || int(*s.Free) != c.free {
 				t.Fatalf("standing = %s free %v %q, want %s free %d", s.Outcome, deref(s.Free), s.Summary, c.outcome, c.free)

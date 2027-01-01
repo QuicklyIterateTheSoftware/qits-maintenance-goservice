@@ -252,12 +252,18 @@ func TestStandingOutcomes(t *testing.T) {
 				d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
 					{Name: "laptop", Reason: "FULL", AtMost: 3, Running: 3}, {Name: "ws-proof", Reason: "BUSY", AtMost: 5, Running: 1}}}
 			},
-			outcome: "CI_BUSY", summary: "the nodes take 0 more of 8 release request(s) at once (4 running)", capacity: iptr(8), free: iptr(0), ciQueued: iptr(0)},
-		{name: "the reserve takes the free slots", owe: true,
-			mutate:  func(_ *estate, d *bump.Dispatcher) { d.Cfg.BumpReservePerNode = 2; d.CIRoom = slots(2, 1) },
-			outcome: "CI_BUSY", summary: "the nodes take 3 more of 8 release request(s) at once (2 running), 2 per node", capacity: iptr(8), free: iptr(0), ciQueued: iptr(2)},
+			outcome: "CI_BUSY", summary: "no release room is free for a bump: the nodes take 0 more of 8 release request(s) at once (4 running), and 0 bump request(s) opened wait for a node", capacity: iptr(8), free: iptr(0), ciQueued: iptr(0)},
+		{name: "two idle nodes that each fit one", owe: true,
+			mutate: func(_ *estate, d *bump.Dispatcher) {
+				d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
+					{Name: "laptop", AtMost: 2, Fits: 1, Running: 0},
+					{Name: "ws-proof", AtMost: 2, Fits: 1, Running: 0},
+				}}
+			},
+			outcome: "DISPATCH", summary: "the next bump is app (2 of 4 release request(s) free for bumps)",
+			capacity: iptr(4), free: iptr(2), ciQueued: iptr(0), picks: []string{"app"}},
 		{name: "dispatch", owe: true, mutate: func(_ *estate, d *bump.Dispatcher) { d.CIRoom = slots(2) },
-			outcome: "DISPATCH", summary: "the next bump is app (2 of 4 release request(s) free for bumps, 0 per node kept",
+			outcome: "DISPATCH", summary: "the next bump is app (2 of 4 release request(s) free for bumps)",
 			capacity: iptr(4), free: iptr(2), ciQueued: iptr(2), picks: []string{"app"}},
 	}
 	for _, c := range cases {

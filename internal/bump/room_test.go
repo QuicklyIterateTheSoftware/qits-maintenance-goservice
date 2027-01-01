@@ -17,14 +17,14 @@ type fixedRoom bump.CIRoomReading
 func (r fixedRoom) ReadCIRoom(context.Context) bump.CIRoomReading { return bump.CIRoomReading(r) }
 
 // Room applies the bump dispatch's rules to another automation's request
-// (qits-3831): the quiet hours, a readable qits-release, and a free slot
-// beyond the per-node reserve.
+// (qits-3831): the quiet hours, a readable qits-release, and at least one
+// free release slot.
 func TestRoomFollowsTheBumpRules(t *testing.T) {
 	ctx := context.Background()
 	q := store.New(testkit.OpenDB(t))
 	noon := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
 	d := &bump.Dispatcher{Q: q, Clock: func() time.Time { return noon },
-		Cfg: config.Config{BumpReservePerNode: 1, TimeZone: "UTC"}}
+		Cfg: config.Config{TimeZone: "UTC"}}
 	node := func(free int) bump.TargetInfo {
 		return bump.TargetInfo{AtMost: 3, Fits: free}
 	}
@@ -36,13 +36,20 @@ func TestRoomFollowsTheBumpRules(t *testing.T) {
 	if ok, why := d.Room(ctx); ok || !strings.Contains(why, "503") {
 		t.Fatalf("unreadable: %v %q", ok, why)
 	}
-	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{node(1)}}
-	if ok, _ := d.Room(ctx); ok {
-		t.Fatal("the reserve is all that is free, and there was room")
+	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{node(0)}}
+	if ok, why := d.Room(ctx); ok || why != "no release room is free" {
+		t.Fatalf("no slot free: %v %q", ok, why)
 	}
-	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{node(2)}}
+	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{node(1)}}
 	if ok, why := d.Room(ctx); !ok {
-		t.Fatalf("one slot beyond the reserve: %q", why)
+		t.Fatalf("one free slot: %q", why)
+	}
+	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
+		{Name: "laptop", AtMost: 2, Fits: 1, Running: 0},
+		{Name: "ws-proof", AtMost: 2, Fits: 1, Running: 0},
+	}}
+	if ok, why := d.Room(ctx); !ok {
+		t.Fatalf("two idle nodes each fitting one: %q", why)
 	}
 	d.Cfg.BumpQuietHours = "11:00-13:00"
 	if ok, why := d.Room(ctx); ok || !strings.Contains(why, "quiet") {
@@ -62,7 +69,6 @@ func TestNoBumpWhileTheRoomIsUnreadable(t *testing.T) {
 	now := noon
 	rel := &scripted{mainOnly: bump.RequestOutcome{Outcome: "REQUESTED"}}
 	d := newDispatcher(e, rel, fixedRoom{Error: "qits-release answered 503"}, &now)
-	d.Cfg.BumpReservePerNode = 1
 	for range 3 {
 		if opened, err := d.Tick(ctx); err != nil || len(opened) != 0 || len(rel.opens) != 0 {
 			t.Fatalf("unreadable: opened %v, %v", opened, err)
@@ -72,7 +78,10 @@ func TestNoBumpWhileTheRoomIsUnreadable(t *testing.T) {
 	if s := standing(t, d); s.Outcome != "CI_UNREADABLE" || s.Owed != 4 {
 		t.Fatalf("standing = %s, %d owed", s.Outcome, s.Owed)
 	}
-	d.CIRoom = slots(3, 0)
+	d.CIRoom = fixedRoom{Readable: true, Targets: []bump.TargetInfo{
+		{Name: "laptop", AtMost: 2, Fits: 1, Running: 0},
+		{Name: "ws-proof", AtMost: 2, Fits: 1, Running: 0},
+	}}
 	if opened, err := d.Tick(ctx); err != nil || len(opened) != 2 {
 		t.Fatalf("readable again: opened %v, %v", opened, err)
 	}

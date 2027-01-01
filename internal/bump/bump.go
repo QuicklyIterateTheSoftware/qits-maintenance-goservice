@@ -844,9 +844,7 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			key: strings.SplitN(room.Error, ": ", 2)[0]}
 	}
 
-	capacity, poolFree, running, releaseTargets := 0, 0, 0, 0
-	reserve := d.Cfg.BumpReservePerNode
-	perNodeFreeSum := 0
+	capacity, poolFree, running := 0, 0, 0
 	var closed, closedWords []string
 	maintained, others := 0, 0 // of the closed nodes that offer room for releases
 	for _, t := range room.Targets {
@@ -862,12 +860,10 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 			}
 			continue
 		}
-		releaseTargets++
 		capacity += t.AtMost
-		poolFree += t.Fits
 		running += t.Running
-		if adj := t.Fits - reserve; adj > 0 {
-			perNodeFreeSum += adj
+		if t.Fits > 0 {
+			poolFree += t.Fits
 		}
 	}
 	ciQ := room.CIQueued
@@ -884,17 +880,14 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 	}
 
 	opening := d.unplacedBumps(ctx, candidates)
-	free := perNodeFreeSum - opening
-	if free < 0 {
-		free = 0
-	}
+	free := max(0, poolFree-opening)
 	capCopy := capacity
 	freeCopy := free
 	if free == 0 {
 		return decision{
 			outcome: "CI_BUSY",
-			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d running), %d per node are kept for normal development (%d node(s)), and %d bump request(s) opened wait for a node",
-				poolFree, capacity, running, reserve, releaseTargets, opening),
+			summary: fmt.Sprintf("no release room is free for a bump: the nodes take %d more of %d release request(s) at once (%d running), and %d bump request(s) opened wait for a node",
+				poolFree, capacity, running, opening),
 			capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ,
 			why: cause{text: "no node has a place free for them", detail: fmt.Sprintf("releases running: %d", running)},
 		}
@@ -922,7 +915,7 @@ func (d *Dispatcher) explain(ctx context.Context, now time.Time, candidates []Ca
 	}
 	return decision{
 		outcome:  "DISPATCH",
-		summary:  fmt.Sprintf("%s%s (%d of %d release request(s) free for bumps, %d per node kept for normal development)", verb, strings.Join(names, ", "), free, capacity, reserve),
+		summary:  fmt.Sprintf("%s%s (%d of %d release request(s) free for bumps)", verb, strings.Join(names, ", "), free, capacity),
 		capacity: &capCopy, free: &freeCopy, ciQueued: &ciQ, picks: picks,
 	}
 }
@@ -937,9 +930,8 @@ func noNodeTakes(closed []string) string {
 
 // Room answers whether another automation may open a release request now
 // under the rules the bump dispatch applies to its own (qits-3831): not in
-// the quiet hours, qits-release readable, and a release slot free beyond the
-// per-node reserve kept for normal development. When there is no room it says
-// why.
+// the quiet hours, qits-release readable, and at least one release slot free.
+// When there is no room it says why.
 func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 	now := d.now()
 	if CoversQuietHours(d.Cfg.BumpQuietHours, d.Cfg.TimeZone, now) {
@@ -952,15 +944,14 @@ func (d *Dispatcher) Room(ctx context.Context) (bool, string) {
 	if !room.Readable {
 		return false, room.Error + ", which counts as busy"
 	}
-	reserve := d.Cfg.BumpReservePerNode
 	free := 0
 	for _, t := range room.Targets {
-		if adj := t.Fits - reserve; t.AtMost > 0 && adj > 0 {
-			free += adj
+		if t.AtMost > 0 && t.Fits > 0 {
+			free += t.Fits
 		}
 	}
 	if free <= 0 {
-		return false, fmt.Sprintf("no release room is free: %d per node are kept for normal development", reserve)
+		return false, "no release room is free"
 	}
 	return true, ""
 }

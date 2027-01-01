@@ -295,7 +295,6 @@ func Start(t *testing.T) *Env {
 		SbomCheckFileTickets:  false,
 		BumpEnabled:           true,
 		BumpInternalAuto:      true,
-		BumpReservePerNode:    1,
 		BumpReleaseStateTTL:   60 * time.Second,
 		BumpRefusalTTL:        6 * time.Hour,
 		BumpNothingFoundHold:  6 * time.Hour,

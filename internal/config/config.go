@@ -62,7 +62,6 @@ type Config struct {
 	// Bumping policy.
 	BumpEnabled          bool
 	BumpInternalAuto     bool
-	BumpReservePerNode   int
 	BumpReleaseStateTTL  time.Duration
 	BumpRefusalTTL       time.Duration
 	BumpNothingFoundHold time.Duration
@@ -171,7 +170,6 @@ func Load() (Config, error) {
 
 		BumpEnabled:          envBool("QITS_MAINTENANCE_BUMP_ENABLED", true),
 		BumpInternalAuto:     envBool("QITS_MAINTENANCE_BUMP_INTERNAL_AUTO", true),
-		BumpReservePerNode:   envInt("QITS_MAINTENANCE_BUMP_DISPATCH_RESERVE_PER_NODE", 1),
 		BumpReleaseStateTTL:  envDuration("QITS_MAINTENANCE_BUMP_DISPATCH_RELEASE_STATE_TTL", 60*time.Second),
 		BumpRefusalTTL:       envDuration("QITS_MAINTENANCE_BUMP_DISPATCH_REFUSAL_TTL", 6*time.Hour),
 		BumpNothingFoundHold: envDuration("QITS_MAINTENANCE_BUMP_DISPATCH_NOTHING_FOUND_HOLD", 6*time.Hour),

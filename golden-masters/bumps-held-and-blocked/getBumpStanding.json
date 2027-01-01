@@ -2,7 +2,7 @@
   "outcome": "WAITING_ON_RELEASES",
   "summary": "all 2 owed bump(s) wait, directly or through another owed bump, on a release already on its way",
   "capacity": 5,
-  "free": 4,
+  "free": 5,
   "ciQueued": 0,
   "owed": 2,
   "held": 1,
